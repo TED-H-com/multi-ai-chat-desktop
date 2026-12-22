@@ -560,6 +560,33 @@ describe('injected engine input hardening', () => {
     expect((env.input as FakeTextAreaElement).value).toBe(blocked ? '' : 'test hydrated composer');
   });
 
+  it.each(['ur-markdown', 'legacy'])('keeps prose around embedded Meta code in a %s row', async (layout) => {
+    vi.useFakeTimers();
+    const env = createEnv({ inputKind: 'textarea' });
+    const handler = await installEngine(env);
+    dispatchAdapter(handler, {
+      provider: 'meta',
+      timing: { doneDelayMs: 50, chunkDebounceMs: 0, backupPollMs: 100, statusIntervalMs: 10000 },
+    });
+    send(handler, 'explain the example', 'meta');
+    await vi.advanceTimersByTimeAsync(PRE_SEND_DELAY_MS);
+    env.input.setVisibleText('');
+    const row = new ReplyElement(env.document, 'div');
+    row.setAttribute('class', layout);
+    row.setAttribute('data-testid', 'assistant-message');
+    row.appendChild(new ReplyElement(env.document, 'p', 'Before the example'));
+    const preview = new ReplyElement(env.document, 'pre', 'folded preview');
+    preview.setAttribute('class', 'hidden');
+    row.appendChild(preview);
+    row.appendChild(new ReplyElement(env.document, 'pre', 'return 42;'));
+    row.appendChild(new ReplyElement(env.document, 'p', 'Important caveat'));
+    env.responses = [row];
+    await vi.advanceTimersByTimeAsync(300);
+    const reply = env.emitted.find(message => message.action === 'RESPONSE_DONE')?.payload;
+    expect(reply).toMatch(/^Before the example[\s\S]+return 42;[\s\S]+Important caveat$/);
+    expect(reply).not.toContain('folded preview');
+  });
+
   it('waits for Meta streaming to end and captures visible answer fragments without thinking UI', async () => {
     vi.useFakeTimers();
     const env = createEnv({ inputKind: 'textarea' });
@@ -571,16 +598,16 @@ describe('injected engine input hardening', () => {
     send(handler, 'question', 'meta');
     await vi.advanceTimersByTimeAsync(PRE_SEND_DELAY_MS);
     env.input.setVisibleText('');
-    const row = new FakeElement(env.document, 'div');
+    const row = new ReplyElement(env.document, 'div');
     row.setAttribute('data-streaming-state', 'STREAMING');
-    const status = new FakeElement(env.document, 'div', 'Thinking');
+    const status = new ReplyElement(env.document, 'div', 'Thinking');
     status.setAttribute('data-testid', 'thinking-status');
     row.appendChild(status);
     env.responses = [row];
     await vi.advanceTimersByTimeAsync(200);
     expect(env.emitted.filter(m => m.action.startsWith('RESPONSE_'))).toEqual([]);
     for (const text of ['First', 'Second']) {
-      const body = new FakeElement(env.document, 'div', text);
+      const body = new ReplyElement(env.document, 'div', text);
       body.setAttribute('class', 'ur-markdown');
       row.appendChild(body);
     }
@@ -5194,6 +5221,17 @@ class FakeImageElement extends FakeElement {
     super(fakeDocument, 'img');
     this.complete = state.complete ?? true;
     this.naturalWidth = state.naturalWidth ?? 100;
+  }
+}
+
+// Expose the DOM traversal used by the serializer, including text nodes.
+class ReplyElement extends FakeElement {
+  get childNodes() {
+    return this.children.length ? this.children : [{ nodeType: 3, textContent: this.textContent }];
+  }
+
+  matches(selector: string) {
+    return this.matchesSelector(selector);
   }
 }
 

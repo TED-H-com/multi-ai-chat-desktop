@@ -24,6 +24,7 @@ const TABLE_SECTION_TAGS = new Set(['TBODY', 'TFOOT', 'THEAD']);
 
 interface SerializationContext {
   protectedBlocks: string[];
+  omitSelector?: string;
 }
 
 // The finish-time DOM read is authoritative even when the provider revised or shortened its
@@ -32,8 +33,8 @@ export function finalResponseText(cached: string, fresh: string | null): string 
   return fresh ?? cached;
 }
 
-export function serializeResponseText(root: Element): string {
-  const context: SerializationContext = { protectedBlocks: [] };
+export function serializeResponseText(root: Element, omitSelector?: string): string {
+  const context: SerializationContext = { protectedBlocks: [], omitSelector };
   const serialized = normalizeDocument(serializeNode(root, context));
   // A replacer function, not a replacement string: $&, $', $` and $$ inside a code block are
   // expanded by String.replace substitution rules and would rewrite the block with other content.
@@ -49,7 +50,7 @@ function serializeNode(node: Node, context: SerializationContext): string {
   if (node.nodeType !== ELEMENT_NODE && node.nodeType !== undefined) return '';
   if (typeof element.tagName !== 'string') return '';
   const tag = tagName(element);
-  if (OMITTED_TAGS.has(tag)) return '';
+  if (OMITTED_TAGS.has(tag) || (context.omitSelector && element.matches?.(context.omitSelector))) return '';
   if (isMathRoot(element, tag)) return mathText(element, tag);
   if (attribute(element, 'aria-hidden') === 'true') return '';
   if (!element.childNodes) return normalizeText(element.textContent ?? '');

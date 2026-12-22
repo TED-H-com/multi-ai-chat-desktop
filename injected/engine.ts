@@ -1351,21 +1351,12 @@ class InactiveSendOperationError extends Error {
   }
 
   function extractResponseText(response: Element): string | null {
-    if (adapter?.provider === 'meta') {
-      // Meta puts thinking UI and folded code previews beside the actual reply.
-      const fragments = response.querySelectorAll('.ur-markdown, pre');
-      if (fragments.length) {
-        const roots: Element[] = [];
-        for (const fragment of fragments) {
-          if (fragment.closest('.hidden, [hidden], [aria-hidden="true"]')) continue;
-          if (!roots.at(-1)?.contains(fragment)) roots.push(fragment);
-        }
-        return roots.map(serializeResponseText).filter(Boolean).join('\n\n') || null;
-      }
-      if (response.querySelector('[data-testid="thinking-status"]')) return null;
-    }
-    const text = serializeResponseText(response);
+    // Serialize the whole row. Meta can interleave plain prose, markdown and
+    // code blocks, with a hidden preview alongside the expanded code.
+    const meta = adapter?.provider === 'meta';
+    const text = serializeResponseText(response, meta ? '.hidden, [hidden], [data-testid="thinking-status"]' : undefined);
     if (text) return text;
+    if (meta && response.querySelector('[data-testid="thinking-status"]')) return null;
     const responseTag = typeof response.tagName === 'string' ? response.tagName.toUpperCase() : '';
     const asset = ['IMG', 'CANVAS', 'VIDEO'].includes(responseTag)
       ? response
