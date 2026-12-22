@@ -636,6 +636,21 @@ code {
   font-size: 0.88rem;
 }
 
+.install-note details {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.install-note summary {
+  cursor: pointer;
+  font-weight: 750;
+}
+
+.install-note details > :not(summary) {
+  display: block;
+  margin-top: 0.75rem;
+}
+
 .release-grid {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));

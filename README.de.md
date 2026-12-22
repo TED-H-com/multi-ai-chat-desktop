@@ -34,6 +34,16 @@ Die Ad-hoc-Signatur schützt die Bundle-Integrität und verhindert die falsche M
 
 Portable Windows-Builds zeigen keine Update-Steuerung in der App. Aktualisiere sie manuell über [GitHub Releases](https://github.com/TED-H-com/multi-ai-chat-desktop/releases/latest). Installierte Builds können nach einer neuen Version suchen und deren Downloadseite öffnen; die App lädt oder installiert Updates jedoch nicht selbst.
 
+## Änderungen am Quellcode seit v1.9.8
+
+Für diese Korrekturen muss die Desktop-App neu gebaut werden. Ein Adapter-Update allein aktualisiert die installierte Engine nicht.
+
+- **Zwei Gesprächsrunden testen.** Unter **Einstellungen** lässt sich einer der vier Anbieter durch Meta AI ersetzen. Melde dich im jeweiligen Bereich an, wähle in **Free** zwei Anbieter aus und stelle eine Frage und eine Rückfrage. Jeder Anbieter erhält pro Runde eine Anfrage. Beim Stoppen entfallen noch ausstehende Schreibvorgänge für Entwürfe.
+- **Antworten verfolgen.** Die Sentinel-Prüfung bei der ChatGPT-Anmeldung bleibt im selben Bereich. Die App erkennt neuere Antwortfelder von ChatGPT und Claude. Bei Meta AI wartet sie auf das Ende der Ausgabe und übernimmt auch die Erklärungen vor und nach Codeblöcken.
+- **Fehlende Bedienelemente prüfen.** Wähle **Melden** im Menü des Anbieters. Die Vorschau erkennt die Sendetaste von ChatGPT und das Eingabefeld von Grok nach denselben Regeln wie die Engine. Prüfe den Inhalt, bevor du GitHub öffnest. Die Update-Suche prüft Repository und Tag. Nach 15 Sekunden ohne Antwort kannst du es erneut versuchen.
+
+In Chromium sank die Zeit zum Prüfen von 100 erneut eingebundenen Antworten von **29,3 auf 1,7 ms** (Median aus je neun Durchläufen). Gemessen wurde die lokale Seitenverarbeitung. Die [Tests über zwei Runden](./docs/COMPATIBILITY.md) verwendeten simulierte Seiten aller fünf Anbieter. Tests mit angemeldeten Konten unter Windows und macOS stehen noch aus.
+
 ## Neuerungen in v1.9.8
 
 - **ChatGPT-Antworten behalten** Eine bereits erfasste gültige Antwort wird nicht mehr durch einen falschen Sendebestätigungsfehler ersetzt, wenn das passende Nutzernachrichten-Element fehlt. Alte Antworten und Prompt-Echos bleiben ausgeschlossen.

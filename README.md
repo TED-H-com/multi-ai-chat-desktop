@@ -34,6 +34,16 @@ The ad-hoc signature protects bundle integrity and avoids the false “app is da
 
 Portable Windows builds do not show in-app update controls. Update them manually from [GitHub Releases](https://github.com/TED-H-com/multi-ai-chat-desktop/releases/latest). Installed builds can check for a newer release and open its download page, but the app does not download or install updates itself.
 
+## In source since v1.9.8
+
+These changes require a new desktop build. Updating the adapter files alone leaves the installed engine unchanged.
+
+- **Try a two-turn conversation.** In **Settings**, optionally swap one of the four providers for Meta AI. Sign in inside each pane. In **Free**, select two providers and ask a follow-up. Each target receives one send per turn. Stopping a turn cancels pending draft writes.
+- **Watch the replies.** ChatGPT sign-in can continue through Sentinel inside its pane. Capture recognizes newer ChatGPT and Claude layouts. Meta AI waits for generation to finish and keeps the explanation around code blocks.
+- **Check a missing control.** Choose **Report** in the pane menu. The preview uses the same ChatGPT and Grok controls as the engine. Review it before opening GitHub. Update checks validate the repository and tag, and let you retry after a 15-second timeout.
+
+In Chromium, scanning 100 remounted replies took **1.7 ms** per sample, down from **29.3 ms** (median of nine runs per build). This measures local page processing. [Two-turn tests and benchmark details](./docs/COMPATIBILITY.md) cover simulated pages for all five providers. Signed-in Windows and macOS checks are still pending.
+
 ## What's new in v1.9.8
 
 - **Keep the ChatGPT answer** A valid captured reply no longer becomes a false send-confirmation error when the matching user-message node is missing. Historical replies and prompt echoes remain excluded.

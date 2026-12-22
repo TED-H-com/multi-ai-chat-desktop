@@ -1,6 +1,31 @@
 # Compatibility and Smoke-Test Matrix / 相容性與人工測試矩陣
 
-> Last reviewed: 2026-11-06. The 2026-09-26 review reflected live `v1.9.4` evidence from a Windows zh-TW session and automated checks of later source changes. `v1.9.5` includes the page-replacement failure and the unconditional composer-fill yield. Those fixes have automated coverage only, and there is no live field check of them yet. The 2026-09-30 notes for ChatGPT adapter v9 and Grok adapter v8 are automated coverage only. `v1.9.6` ships the engine changes for ChatGPT's Chat/Work layout and bundles ChatGPT adapter v9 and Grok adapter v8; there is no live field check of them yet. This document records evidence, not a guarantee. Provider DOM and login flows can change without notice.
+## 2026-12-22 source verification after v1.9.8
+
+These checks cover the desktop source at `30d0ba5`. The [v1.9.8 downloads](https://github.com/TED-H-com/multi-ai-chat-desktop/releases/tag/v1.9.8) predate these changes. The new detection rules ship with the engine. The adapter schema, seed versions and provider permissions are unchanged.
+
+| Path | Automated evidence | Live check still needed |
+| --- | --- | --- |
+| ChatGPT | Only the exact HTTPS Sentinel host gains provider navigation. The engine recognizes assistant rows and composer stop controls. A reply without a matching user row completed with one click. | Repeat login on macOS (#152) and send twice on Windows (#132). |
+| Claude | Adapter v5 also finds transcript roots and reply text inside assistant messages. Older CDS replies remain covered. | Verify a signed-in conversation on the layout in #154. |
+| Meta AI | The engine recognizes an editable composer after page initialization, respects disabled ancestors and waits for streaming. A mixed reply retained prose on both sides of a fenced code block. | Check sign-in, stop and session reset on an eligible account. |
+| Grok and Gemini | Grok diagnostics use the same textarea rules as input. Both providers completed two simulated turns. | Verify readiness after the provider's own sign-in and challenge screens. |
+
+### Reproduction and limits
+
+1. With the locked dependencies and native prerequisites installed, run `pnpm verify` and `pnpm build`. Run `cargo test --locked --manifest-path src-tauri/Cargo.toml`. Linux passed 862 frontend tests, 22 agent tests and 92 Rust tests, along with schema checks, type checking, ESLint, formatting and Clippy. The production JS chunk grew from 512.53 to 513.97 kB (152.58 to 153.09 kB gzip), above the 500 kB warning threshold.
+2. For a manual check, select two targets in Free. Ask for a short explanation, a code block and a closing caveat. Ask a follow-up. Check for one send per target per turn, the complete answer and no replay of old text. Stop during a pending draft and confirm it does not appear later. Preflight and execution now use the same workflow graph. Stream timing resets each turn.
+3. Open **Report** in a provider pane and review the preview locally. Diagnostics skip account, navigation and password controls, keep at most five candidates and fall back to counts when necessary. The app validates the 10 KiB digest and limits the encoded issue link to 7,500 bytes. The update check accepts a matching GitHub repository and release tag and times out after 15 seconds.
+
+A clean Linux build reached the control pane under Xvfb. In a separate Chromium run, the compiled bridge and engine used a loopback HTTP server, SQLite and simulated pages for all five providers. Ten unique submissions yielded ten completed replies with acknowledgements. No live accounts or paid inference were used.
+
+For the timing test, replace all 100 reply nodes with identical markup, warm up each build four times and alternate the order for nine samples per build. Counting matching text once per DOM sample reduced median observer time from 29.3 ms to 1.7 ms (94.2%). Both builds ignored all old rows and accepted one newly appended answer identical to the last row. Provider response time was outside the measurement.
+
+The production JavaScript audit was clean on this date. The full audit reported 10 development advisories. GitHub separately listed seven open alerts on the default branch, including GLib. These inventories overlap.
+
+## Historical evidence through 2026-11-06
+
+> The 2026-09-26 review reflected live `v1.9.4` evidence from a Windows zh-TW session and automated checks of later source changes. `v1.9.5` includes the page-replacement failure and the unconditional composer-fill yield. Those fixes have automated coverage only, and there is no live field check of them yet. The 2026-09-30 notes for ChatGPT adapter v9 and Grok adapter v8 are automated coverage only. `v1.9.6` ships the engine changes for ChatGPT's Chat/Work layout and bundles ChatGPT adapter v9 and Grok adapter v8; there is no live field check of them yet. This document records evidence, not a guarantee. Provider DOM and login flows can change without notice.
 
 ## 2026-11-06 maintenance and v1.9.8 preparation
 
@@ -8,7 +33,7 @@ The maintenance candidate includes the unpublished v1.9.7 ChatGPT/Claude fixes a
 
 PR #138 was closed without merging: its virtual list removes the `article[data-provider]` contract used by provider navigation and scroll focus, and unmounted replies cannot be reached by the existing DOM lookup. Its DOM-count assertions can pass with no visible messages. PR #144 retains the bounded event selection, frame executor reuse, and timestamp reuse; the effect-updated scroll callbacks were removed so React dependencies continue to govern handler freshness. Its benchmark now measures event selection only, not a workflow without a mocked native host.
 
-The current full JavaScript audit reports zero advisories. A paginated GitHub alert inventory still reports the existing GLib advisory #7; it has not been dismissed. Issue #130 was closed externally on 2026-11-02; no new signed-in test evidence accompanied that closure. Issue #132 remains open for a signed-in Windows retest despite its reproduced engine regression being fixed.
+The November 6 full JavaScript audit reported zero advisories. A paginated GitHub alert inventory still reports the existing GLib advisory #7; it has not been dismissed. Issue #130 was closed externally on 2026-11-02; no new signed-in test evidence accompanied that closure. Issue #132 remains open for a signed-in Windows retest despite its reproduced engine regression being fixed.
 
 Source-launch dry-run reports missing Rust, WebKitGTK, and a graphical desktop and performs zero writes. Windows and Apple Silicon candidate launch/login checks remain pending. The v1.9.7 draft still references the older `6bcf904` source; v1.9.8 is a separate candidate, so its artifacts must be built and checked independently.
 
