@@ -187,6 +187,15 @@ fn gemini_sorry_navigation_active(provider: &str, url: &tauri::Url) -> bool {
 }
 
 fn challenge_auxiliary_navigation_allowed(provider: &str, url: &tauri::Url) -> bool {
+    // WKWebView reports the login challenge frame through on_navigation (#152).
+    // Keep this exception out of popup, adapter, and engine injection scopes.
+    if provider == "chatgpt" {
+        return url.scheme() == "https"
+            && url.host_str() == Some("sentinel.openai.com")
+            && url.port().is_none()
+            && url.username().is_empty()
+            && url.password().is_none();
+    }
     provider == "grok" && url.scheme() == "about" && matches!(url.path(), "blank" | "srcdoc")
 }
 
@@ -2489,6 +2498,34 @@ mod tests {
         assert!(challenge_check < first_provider_write);
         serde_json::from_str::<serde_json::Value>(CHALLENGE_SIGNALS_JSON)
             .expect("shared challenge signals must remain valid JSON");
+    }
+
+    #[test]
+    fn chatgpt_keeps_the_sentinel_login_document_in_its_own_webview() {
+        let challenge = url("https://sentinel.openai.com/backend-api/sentinel/frame.html");
+        assert!(challenge_auxiliary_navigation_allowed(
+            "chatgpt", &challenge
+        ));
+        assert!(!crate::adapters::url_allowed_for_provider("chatgpt", &challenge).unwrap());
+        assert!(!crate::adapters::url_allowed_for_sso("chatgpt", &challenge).unwrap());
+        for provider in ["claude", "gemini", "grok", "meta"] {
+            assert!(!challenge_auxiliary_navigation_allowed(
+                provider, &challenge
+            ));
+        }
+        for other in [
+            "http://sentinel.openai.com/",
+            "https://sentinel.openai.com.example.org/",
+            "https://sentinel.openai.com:8443/",
+            "https://login@sentinel.openai.com/",
+            "https://sentinel.openai.com@example.org/",
+            "https://mac-bridge.invalid/",
+        ] {
+            assert!(!challenge_auxiliary_navigation_allowed(
+                "chatgpt",
+                &url(other)
+            ));
+        }
     }
 
     #[test]
