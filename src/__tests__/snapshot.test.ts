@@ -362,6 +362,26 @@ describe('workflow execution snapshots', () => {
     expect(host.snapshot.save).not.toHaveBeenCalled();
   });
 
+  it('saves all 48 Brainstorm turns once without leaking prompts or replies by default', async () => {
+    vi.mocked(host.provider.send).mockImplementation(async (provider) => {
+      publishBridgeMessage(done(provider, 'private reply'));
+    });
+    await runWorkflow({
+      text: 'private question', mode: 'free', presetId: 'brainstorm', snapshotPersistence: true,
+    });
+
+    expect(host.provider.send).toHaveBeenCalledTimes(48);
+    expect(host.snapshot.save).toHaveBeenCalledTimes(1);
+    const [id, json] = vi.mocked(host.snapshot.save).mock.calls[0];
+    const saved = JSON.parse(json) as ExecutionSnapshot;
+    expect(saved).toMatchObject({
+      snapshotId: id, graphId: 'brainstorm', redactionTier: 'metadata-only', completedAt: expect.any(String),
+    });
+    expect(saved.steps).toHaveLength(48);
+    expect(json).not.toMatch(/private question|private reply/);
+    expect(getLastSnapshot()?.userQuestion).toMatchObject({ kind: 'inline', text: 'private question' });
+  });
+
   it('persists redacted completed snapshots when explicitly enabled', async () => {
     vi.mocked(host.provider.send).mockImplementation(async (provider) => {
       publishBridgeMessage(done(provider, `${provider}-answer`));
