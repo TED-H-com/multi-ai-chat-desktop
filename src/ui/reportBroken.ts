@@ -1,4 +1,4 @@
-import type { ReportDigest } from '../../injected/reportDigest';
+import { DIGEST_CAP_BYTES, type ReportDigest } from '../../injected/reportDigest';
 
 export type { ReportDigest } from '../../injected/reportDigest';
 
@@ -7,6 +7,37 @@ export interface AdapterNotice {
   kind: string;
   message?: string;
   version?: number | null;
+}
+
+// The provider page can replace the collector. Validate before rendering any
+// values in React, even when the callback returned syntactically valid JSON.
+export function parseReportDigest(raw: string, provider: string): ReportDigest {
+  if (new TextEncoder().encode(raw).length > DIGEST_CAP_BYTES) throw new Error('Oversized diagnostic report');
+  const report: ReportDigest = JSON.parse(raw);
+  const fields = ['inputSelectors', 'sendButtonSelectors', 'responseSelectors', 'loginDetectors'];
+  const strings = (value: unknown) => Array.isArray(value) && value.every(item => typeof item === 'string');
+  if (
+    report?.provider !== provider ||
+    typeof report.displayName !== 'string' || typeof report.appVersion !== 'string' ||
+    !Number.isSafeInteger(report.adapterVersion) ||
+    typeof report.path !== 'string' || /[?#]/.test(report.path) ||
+    !['unknown', 'new-session', 'conversation'].includes(report.pageContext) ||
+    typeof report.composerHasText !== 'boolean' ||
+    (report.firstMissingField !== undefined && !fields.includes(report.firstMissingField)) ||
+    !Array.isArray(report.fields) || !report.fields.every(field =>
+      fields.includes(field?.field) && ['available', 'missing', 'not-rendered'].includes(field.state)
+      && strings(field.matched) && strings(field.missed)
+      && (field.counts === undefined || (Number.isSafeInteger(field.counts?.matched) && Number.isSafeInteger(field.counts?.total)))
+    ) ||
+    !Array.isArray(report.candidates) || report.candidates.length > 5 ||
+    !report.candidates.every(item =>
+      typeof item?.tag === 'string' && Number.isSafeInteger(item.textLength) &&
+      item.attrs && Object.entries(item.attrs).every(([key, value]) =>
+        ['id', 'class', 'data-testid', 'aria-label'].includes(key) && typeof value === 'string' && value.length <= 40
+      )
+    )
+  ) throw new Error('Malformed diagnostic report');
+  return report;
 }
 
 export function formatReportBody(digest: ReportDigest): string {

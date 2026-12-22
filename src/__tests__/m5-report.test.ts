@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { buildReportDigest, DIGEST_CAP_BYTES, type ReportElement, type ReportEnv } from '../../injected/reportDigest';
-import { formatReportBody } from '../ui/reportBroken';
+import { formatReportBody, parseReportDigest } from '../ui/reportBroken';
 
 interface AdapterInput {
   provider: string;
@@ -266,6 +266,18 @@ describe('M5 report diagnostics', () => {
     expect(('https://github.com/TED-H-com/multi-ai-chat-desktop/issues/new?' + query).length).toBeLessThanOrEqual(7500);
     expect(body).toContain('inputSelectors');
     expect(decodeURIComponent(encodeURIComponent(body))).toBe(body);
+  });
+
+  it('rejects malformed provider replies before mounting the preview', () => {
+    const valid = buildReportDigest(baseAdapter, fakeEnv({}));
+    expect(parseReportDigest(JSON.stringify(valid), 'chatgpt')).toEqual(valid);
+    for (const patch of [
+      { provider: 'claude' }, { path: '/?token=secret' }, { displayName: {} },
+      { firstMissingField: {} }, { fields: [{}] }, { candidates: [{ attrs: { title: 'private' } }] },
+      { appVersion: 'x'.repeat(DIGEST_CAP_BYTES) },
+    ]) {
+      expect(() => parseReportDigest(JSON.stringify({ ...valid, ...patch }), 'chatgpt')).toThrow();
+    }
   });
 
   it('bounds the URL path in the report digest', () => {

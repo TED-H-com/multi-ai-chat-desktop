@@ -119,7 +119,7 @@ import {
 } from './ui/targets';
 import { useOverlayGuard } from './ui/useOverlayGuard';
 import { buildMarkdown, exportFilename, matchingSnapshotForConversation } from './ui/exportMarkdown';
-import { formatReportBody, type AdapterNotice, type ReportDigest } from './ui/reportBroken';
+import { formatReportBody, parseReportDigest, type AdapterNotice, type ReportDigest } from './ui/reportBroken';
 import { persistSnapshotIfEnabled } from './workflow/snapshot/persistence';
 import { getLastSnapshot } from './workflow/snapshot/recorder';
 import type { ReplayPlan } from './workflow/snapshot/replay';
@@ -1744,7 +1744,7 @@ export default function App() {
       setReportBusy(true);
       try {
         const raw = await host.adapter.reportBroken(provider);
-        const digest = JSON.parse(raw) as ReportDigest;
+        const digest = parseReportDigest(raw, provider);
         setReportPreview({ provider, digest, body: formatReportBody(digest) });
       } finally {
         setReportBusy(false);
