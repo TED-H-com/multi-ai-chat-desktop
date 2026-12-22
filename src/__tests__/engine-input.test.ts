@@ -1961,6 +1961,24 @@ describe('injected engine input hardening', () => {
     expect(errorDone(env)).toBeUndefined();
   });
 
+  it('starts each response with a fresh chunk debounce window', async () => {
+    vi.useFakeTimers();
+    const env = createEnv({ inputKind: 'textarea' });
+    const handler = await installEngine(env);
+    dispatchAdapter(handler, {
+      timing: { doneDelayMs: 20, chunkDebounceMs: 500, backupPollMs: 10000, statusIntervalMs: 10000 },
+    });
+    for (const turn of ['first', 'second']) {
+      fill(handler, turn + ' question');
+      await flushMicrotasks();
+      env.responses.push(new FakeElement(env.document, 'div', turn + ' answer'));
+      FakeMutationObserver.notify();
+      await vi.advanceTimersByTimeAsync(40);
+    }
+    expect(env.emitted.filter(m => m.action === 'RESPONSE_CHUNK').map(m => m.payload))
+      .toEqual(['first answer', 'second answer']);
+  });
+
   it('releases the page-side response lock when the host stops a timed-out provider', async () => {
     vi.useFakeTimers();
     const env = createEnv({ inputKind: 'textarea' });

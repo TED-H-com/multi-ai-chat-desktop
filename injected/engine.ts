@@ -661,6 +661,7 @@ class InactiveSendOperationError extends Error {
     activeResponseGeneration = responseGeneration;
     waitingForResponse = true;
     lastResponseText = '';
+    lastChunkTime = -Infinity;
     lastCompletionActivityAt = Date.now();
     pendingPromptText = text;
     chatGptPreSendUserTurns = matchingChatGptUserTurns(activeAdapter, text);
@@ -1851,24 +1852,7 @@ class InactiveSendOperationError extends Error {
       // clears is still readable. The observer otherwise never reaches the text read.
       noteChatGptResponseGeneration();
       if (isThinking()) return;
-      const currentText = getLatestResponseText();
-      if (!currentText || currentText === lastResponseText) return;
-      clearFinishResponseTimeout();
-      lastResponseText = currentText;
-      lastCompletionActivityAt = Date.now();
-      resetChatGptTerminalGate();
-
-      const now = Date.now();
-      if (now - lastChunkTime >= timing('chunkDebounceMs', 500)) {
-        lastChunkTime = now;
-        if (adapter) bridge.emit({ v: 1, action: 'RESPONSE_CHUNK', provider: adapter.provider, payload: currentText });
-      }
-      if (responseTimeout !== undefined) window.clearTimeout(responseTimeout);
-      const expectedGeneration = activeResponseGeneration;
-      responseTimeout = window.setTimeout(
-        () => checkIfDone(expectedGeneration),
-        timing('doneDelayMs', 3000),
-      );
+      captureResponseChange(true);
     });
     observer.observe(document.body, { childList: true, subtree: true, characterData: true });
     observerInstalled = true;
@@ -1883,20 +1867,29 @@ class InactiveSendOperationError extends Error {
         return;
       }
       recordGrokGenerationActivity();
-      const currentText = getLatestResponseText();
-      if (!currentText || currentText === lastResponseText) return;
-      clearFinishResponseTimeout();
-      lastResponseText = currentText;
-      lastCompletionActivityAt = Date.now();
-      resetChatGptTerminalGate();
-      if (adapter) bridge.emit({ v: 1, action: 'RESPONSE_CHUNK', provider: adapter.provider, payload: currentText });
-      if (responseTimeout !== undefined) window.clearTimeout(responseTimeout);
-      const expectedGeneration = activeResponseGeneration;
-      responseTimeout = window.setTimeout(
-        () => checkIfDone(expectedGeneration),
-        timing('doneDelayMs', 3000),
-      );
+      captureResponseChange(false);
     }, timing('backupPollMs', 3000));
+  }
+
+  function captureResponseChange(debounce: boolean) {
+    const currentText = getLatestResponseText();
+    if (!currentText || currentText === lastResponseText) return;
+    clearFinishResponseTimeout();
+    lastResponseText = currentText;
+    lastCompletionActivityAt = Date.now();
+    resetChatGptTerminalGate();
+
+    const now = Date.now();
+    if (!debounce || now - lastChunkTime >= timing('chunkDebounceMs', 500)) {
+      if (debounce) lastChunkTime = now;
+      if (adapter) bridge.emit({ v: 1, action: 'RESPONSE_CHUNK', provider: adapter.provider, payload: currentText });
+    }
+    if (responseTimeout !== undefined) window.clearTimeout(responseTimeout);
+    const expectedGeneration = activeResponseGeneration;
+    responseTimeout = window.setTimeout(
+      () => checkIfDone(expectedGeneration),
+      timing('doneDelayMs', 3000),
+    );
   }
 
   function clearCheckDone() {
