@@ -3808,6 +3808,40 @@ describe('injected engine input hardening', () => {
     expect(env.emitted.filter(message => ['RESPONSE_CHUNK', 'RESPONSE_DONE'].includes(message.action))).toEqual([]);
   });
 
+  it('recognizes the ChatGPT assistant test ID without capturing adjacent status text', async () => {
+    vi.useFakeTimers();
+    const env = createEnv({ inputKind: 'contenteditable' });
+    mountProseMirrorComposer(env);
+    if (env.sendButton) env.sendButton.onClick = () => {
+      env.input.replaceChildren();
+      env.input.setVisibleText('');
+      const { answer } = appendChatWorkExchange(env, {
+        turnKey: 'current', prompt: CHAT_WORK_PROMPT, answer: CHAT_WORK_ANSWER,
+        status: CHAT_WORK_STATUS, actionLabel: 'Copy',
+      });
+      answer?.setAttribute('data-markdown-text-style', 'plain');
+      answer?.setAttribute('data-testid', 'assistant-message');
+    };
+    const handler = await installEngine(env);
+    dispatchAdapter(handler, bundledChatGptAdapter());
+    send(handler, CHAT_WORK_PROMPT, 'chatgpt');
+    await vi.advanceTimersByTimeAsync(CHAT_WORK_SETTLE_MS);
+    expect(env.sendButton?.clickCount).toBe(1);
+    expectChatWorkCaptured(env, CHAT_WORK_ANSWER);
+  });
+
+  it('stops a ChatGPT turn through the current composer stop button', async () => {
+    vi.useFakeTimers();
+    const env = createEnv({ inputKind: 'textarea' });
+    const control = new FakeElement(env.document, 'button');
+    control.setAttribute('data-testid', 'composer-stop-button');
+    env.document.body.appendChild(control);
+    const handler = await installEngine(env);
+    dispatchAdapter(handler, bundledChatGptAdapter());
+    (window as unknown as { __MAC_ENGINE__: { stop(): void } }).__MAC_ENGINE__.stop();
+    expect(control.clickCount).toBe(1);
+  });
+
   it('confirms a ChatGPT Chat/Work send from the user-message bubble without a second click', async () => {
     vi.useFakeTimers();
     const env = createEnv({ inputKind: 'contenteditable' });

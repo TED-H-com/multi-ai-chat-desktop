@@ -38,6 +38,18 @@ interface AdapterConfig {
 // Supplement frozen seeds in both the engine and the report preview. A newer
 // adapter controls its own selectors, including any deliberate removals.
 function effectiveAdapter(config: AdapterConfig): AdapterConfig {
+  if (config.provider === 'chatgpt' && config.adapterVersion === 9) {
+    return {
+      ...config,
+      responseSelectors: [
+        ...config.responseSelectors,
+        '[data-testid="assistant-message"]:not([data-markdown-text-tone="tertiary"])',
+        '[data-testid^="conversation-turn-"] [data-turn="assistant"] .markdown',
+        '[data-testid^="conversation-turn-"] [data-role="assistant"] .markdown',
+      ],
+      stopButtonSelectors: [...(config.stopButtonSelectors ?? []), 'button[data-testid="composer-stop-button"]'],
+    };
+  }
   if (config.provider === 'claude' && config.adapterVersion === 5) {
     return {
       ...config,
