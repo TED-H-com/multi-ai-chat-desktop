@@ -36,17 +36,15 @@ function isReleaseRepo(value: string): boolean {
   return /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(value);
 }
 
-function releaseFromJson(value: unknown): LatestRelease | null {
+function releaseFromJson(value: unknown, repo: string): LatestRelease | null {
   if (!value || typeof value !== 'object') return null;
   const release = value as Partial<Record<'tag_name' | 'html_url', unknown>>;
   if (typeof release.tag_name !== 'string' || typeof release.html_url !== 'string') return null;
 
-  try {
-    const url = new URL(release.html_url);
-    if (url.protocol !== 'https:') return null;
-  } catch {
-    return null;
-  }
+  if (!parseVersion(release.tag_name)) return null;
+  const prefix = 'https://github.com/' + repo + '/releases/tag/';
+  if (release.html_url.slice(0, prefix.length).toLowerCase() !== prefix.toLowerCase() ||
+      release.html_url.slice(prefix.length) !== release.tag_name) return null;
 
   return { tagName: release.tag_name, htmlUrl: release.html_url };
 }
@@ -64,7 +62,7 @@ export async function fetchLatestRelease(repo = DEFAULT_RELEASE_REPO, signal?: A
     if (!response.ok) return null;
 
     const data: unknown = await response.json();
-    return releaseFromJson(data);
+    return signal?.aborted ? null : releaseFromJson(data, repo);
   } catch {
     return null;
   }

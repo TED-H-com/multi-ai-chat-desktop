@@ -7,6 +7,26 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+describe('release destinations', () => {
+  const official = 'https://github.com/TED-H-com/multi-ai-chat-desktop/releases/tag/v1.9.8';
+
+  it.each([
+    'https://example.org/releases/tag/v1.9.8',
+    official.replace('TED-H-com', 'other'),
+    official.replace('github.com', 'other@github.com'),
+    official.replace('v1.9.8', 'v1.9.7'),
+    official + '?redirect=other',
+  ])('rejects mismatched download page %s', async (html_url) => {
+    vi.stubGlobal('fetch', async () => Response.json({ tag_name: 'v1.9.8', html_url }));
+    await expect(fetchLatestRelease()).resolves.toBeNull();
+  });
+
+  it('accepts the official release for the requested repository', async () => {
+    vi.stubGlobal('fetch', async () => Response.json({ tag_name: 'v1.9.8', html_url: official }));
+    await expect(fetchLatestRelease()).resolves.toEqual({ tagName: 'v1.9.8', htmlUrl: official });
+  });
+});
+
 describe('fetchLatestRelease abort signal', () => {
   it('skips fetch when the signal is already aborted', async () => {
     const fetchMock = vi.fn();
