@@ -1944,6 +1944,23 @@ describe('injected engine input hardening', () => {
     expect(env.sendButton?.clickCount).toBe(1);
   });
 
+  it('invalidates a pending native draft when stop arrives before the composer lookup resolves', async () => {
+    vi.useFakeTimers();
+    const env = createEnv({ inputKind: 'textarea' });
+    const handler = await installEngine(env);
+    dispatchAdapter(handler);
+    fill(handler, 'cancelled native draft');
+    (window as unknown as { __MAC_ENGINE__: { stop(): void } }).__MAC_ENGINE__.stop();
+    await flushMicrotasks();
+    expect(env.input.textContent).not.toBe('cancelled native draft');
+
+    send(handler, 'replacement prompt');
+    await vi.advanceTimersByTimeAsync(PRE_SEND_DELAY_MS);
+    expect(env.input.textContent).toBe('replacement prompt');
+    expect(env.sendButton?.clickCount).toBe(1);
+    expect(errorDone(env)).toBeUndefined();
+  });
+
   it('releases the page-side response lock when the host stops a timed-out provider', async () => {
     vi.useFakeTimers();
     const env = createEnv({ inputKind: 'textarea' });
@@ -4511,7 +4528,7 @@ function engineActivitySnapshot(env: FakeDomEnv): string {
 
 // The pre-strategy title turn moves challenge and release work by one microtask.
 // Wait until observable engine state stays quiet long enough for the trailing
-// releaseFillOperation / releaseSendOperation bookkeeping, which changes no message.
+// releaseSendOperation bookkeeping, which changes no message.
 async function drainUntilSettled(env: FakeDomEnv) {
   let snapshot = engineActivitySnapshot(env);
   let stablePasses = 0;

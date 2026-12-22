@@ -293,7 +293,6 @@ class InactiveSendOperationError extends Error {
   let activeResponseGeneration = 0;
   let nextSendOperation = 0;
   let activeSendOperation: number | undefined;
-  let draftStaging = false;
   let lastResponseText = '';
   let lastCompletionActivityAt = 0;
   let lastGrokThinking: boolean | undefined;
@@ -374,13 +373,10 @@ class InactiveSendOperationError extends Error {
       return;
     }
     if (message.action === 'FILL_DRAFT' && (!adapter || !message.provider || message.provider === adapter.provider)) {
-      if (!beginFillOperation(message.provider)) return;
-      if (abortAutomationForChallenge(message.provider, false, 'fill')) {
-        releaseFillOperation();
-        return;
-      }
+      const operation = beginSendOperation(message.provider, 'fill');
+      if (operation === undefined) return;
       const payload = message.payload as { text?: string } | undefined;
-      void fillDraft(payload?.text ?? '', message.provider).finally(releaseFillOperation);
+      void fillDraft(payload?.text ?? '', message.provider, operation).finally(() => releaseSendOperation(operation));
       return;
     }
     if (message.action === 'CHECK_STATUS') {
@@ -514,7 +510,6 @@ class InactiveSendOperationError extends Error {
       // page-side generation too, or beginSendOperation() rejects every later Retry until reload.
       cancelResponseWait();
       activeSendOperation = undefined;
-      draftStaging = false;
     }
   }
 
@@ -591,29 +586,14 @@ class InactiveSendOperationError extends Error {
     return true;
   }
 
-  function beginSendOperation(providerHint?: AIProvider): number | undefined {
-    if (activeSendOperation !== undefined || draftStaging || waitingForResponse) {
-      logEngine(`${providerHint ?? adapter?.provider ?? 'provider'} send rejected: response in flight`);
+  function beginSendOperation(providerHint: AIProvider | undefined, action: 'send' | 'fill' = 'send'): number | undefined {
+    if (activeSendOperation !== undefined || waitingForResponse) {
+      logEngine(`${providerHint ?? adapter?.provider ?? 'provider'} ${action} rejected: response in flight`);
       return undefined;
     }
     nextSendOperation += 1;
     activeSendOperation = nextSendOperation;
     return nextSendOperation;
-  }
-
-  function beginFillOperation(providerHint?: AIProvider): boolean {
-    if (activeSendOperation !== undefined || draftStaging || waitingForResponse) {
-      logEngine(`${providerHint ?? adapter?.provider ?? 'provider'} fill rejected: response in flight`);
-      return false;
-    }
-    draftStaging = true;
-    return true;
-  }
-
-  function releaseFillOperation() {
-    void Promise.resolve().then(() => {
-      draftStaging = false;
-    });
   }
 
   function isActiveSendOperation(sendOperation: number): boolean {
@@ -630,11 +610,11 @@ class InactiveSendOperationError extends Error {
 
   async function stageDraftForResponse(
     text: string,
-    providerHint?: AIProvider,
-    challengeErrorAsDone = true,
-    sendOperation?: number,
+    providerHint: AIProvider | undefined,
+    challengeErrorAsDone: boolean,
+    sendOperation: number,
   ): Promise<{ activeAdapter: AdapterConfig; input: Element; injectionStartedAt: number } | undefined> {
-    if (sendOperation !== undefined && !isActiveSendOperation(sendOperation)) return undefined;
+    if (!isActiveSendOperation(sendOperation)) return undefined;
     if (
       abortAutomationForChallenge(
         providerHint,
@@ -654,7 +634,7 @@ class InactiveSendOperationError extends Error {
       intervalMs: SELECTOR_RETRY_INTERVAL_MS,
       timeoutMs: INPUT_SELECTOR_TIMEOUT_MS,
     });
-    if (sendOperation !== undefined && !isActiveSendOperation(sendOperation)) return undefined;
+    if (!isActiveSendOperation(sendOperation)) return undefined;
     if (!input) {
       doneWithError(`${activeAdapter.provider} input element not found`, activeAdapter.provider, sendOperation);
       return undefined;
@@ -669,7 +649,7 @@ class InactiveSendOperationError extends Error {
     ) {
       return undefined;
     }
-    if (sendOperation !== undefined && rejectSendWhileProviderGenerating(activeAdapter.provider, sendOperation)) {
+    if (challengeErrorAsDone && rejectSendWhileProviderGenerating(activeAdapter.provider, sendOperation)) {
       return undefined;
     }
 
@@ -695,7 +675,7 @@ class InactiveSendOperationError extends Error {
     const injectionStartedAt = Date.now();
     const operation = challengeErrorAsDone ? 'send' : 'fill';
     const assertCanMutate = () => {
-      if (sendOperation !== undefined && !isActiveSendOperation(sendOperation)) {
+      if (!isActiveSendOperation(sendOperation)) {
         throw new InactiveSendOperationError();
       }
       if (
@@ -717,8 +697,8 @@ class InactiveSendOperationError extends Error {
       await syncFillTitleTurn();
       assertCanMutate();
       await inputStrategies[activeAdapter.inputStrategy](input, text, assertCanMutate);
-      emitComposerFill('done', fillChars, Math.max(0, Date.now() - fillStartedAt));
       assertCanMutate();
+      emitComposerFill('done', fillChars, Math.max(0, Date.now() - fillStartedAt));
       assertInputLanded(input, text, activeAdapter.inputStrategy);
     } catch (error) {
       if (error instanceof ChallengeActiveError) {
@@ -760,8 +740,8 @@ class InactiveSendOperationError extends Error {
     }, preSendDelayMs);
   }
 
-  async function fillDraft(text: string, providerHint?: AIProvider) {
-    const staged = await stageDraftForResponse(text, providerHint, false);
+  async function fillDraft(text: string, providerHint: AIProvider | undefined, operation: number) {
+    const staged = await stageDraftForResponse(text, providerHint, false, operation);
     if (!staged) return;
     logEngine(`${staged.activeAdapter.provider} fill: draft staged, awaiting native send`);
   }
