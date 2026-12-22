@@ -50,6 +50,18 @@ function effectiveAdapter(config: AdapterConfig): AdapterConfig {
       stopButtonSelectors: [...(config.stopButtonSelectors ?? []), 'button[data-testid="composer-stop-button"]'],
     };
   }
+  if (config.provider === 'meta' && config.adapterVersion === 3) {
+    const hydrated = [
+      '[data-testid="composer-input"][contenteditable="true"]',
+      'textarea[data-testid="composer-input"]',
+      'input[data-testid="composer-input"]',
+    ];
+    return {
+      ...config,
+      inputSelectors: [...hydrated, ...config.inputSelectors],
+      loginDetectors: [...hydrated, ...config.loginDetectors],
+    };
+  }
   if (config.provider === 'claude' && config.adapterVersion === 5) {
     return {
       ...config,
@@ -509,7 +521,9 @@ class InactiveSendOperationError extends Error {
       !html.hasAttribute('readonly') &&
       html.getAttribute('aria-readonly') !== 'true' &&
       !html.inert &&
-      !element.closest('[inert]')
+      !element.closest(
+        '[inert], [disabled], [data-disabled="true"], [readonly], [aria-readonly="true"], [aria-disabled="true"], [aria-hidden="true"]',
+      )
     );
   }
 

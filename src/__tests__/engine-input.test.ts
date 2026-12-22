@@ -542,6 +542,24 @@ describe('injected engine input hardening', () => {
     expect(errorDone(env)).toBeUndefined();
   });
 
+  it.each([true, false])('checks ancestor gating on hydrated Meta composers (blocked=%s)', async (blocked) => {
+    vi.useFakeTimers();
+    const env = createEnv({ inputKind: 'textarea' });
+    const wrapper = new FakeElement(env.document, 'div');
+    wrapper.setAttribute('aria-disabled', String(blocked));
+    env.input.setAttribute('data-testid', 'composer-input');
+    wrapper.appendChild(env.input);
+    env.document.body.appendChild(wrapper);
+    env.detectorElements.set(META_SEND_BUTTON_SELECTOR, env.sendButton ? [env.sendButton] : []);
+    const handler = await installEngine(env);
+    dispatchAdapter(handler, metaAdapter({ adapterVersion: 3 }));
+    expect(env.emitted.at(-1)?.payload).toMatchObject({ login: blocked ? 'logged_out' : 'logged_in' });
+    send(handler, 'test hydrated composer', 'meta');
+    await vi.advanceTimersByTimeAsync(PRE_SEND_DELAY_MS);
+    expect(env.sendButton?.clickCount).toBe(blocked ? 0 : 1);
+    expect((env.input as FakeTextAreaElement).value).toBe(blocked ? '' : 'test hydrated composer');
+  });
+
   it('reports Meta AI logged in when a usable composer remains beside a visible login control', async () => {
     const env = createEnv({ inputKind: 'input' });
     const input = env.input as FakeInputElement;
