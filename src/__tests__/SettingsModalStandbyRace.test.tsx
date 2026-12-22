@@ -16,6 +16,7 @@ vi.mock('../i18n/context', () => ({
 }));
 
 afterEach(() => {
+  vi.useRealTimers();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
@@ -67,6 +68,25 @@ function harness(initial: AppSettings) {
   };
   return { render, onSaved, onClose };
 }
+
+it('aborts a stalled update check and makes the Settings action available again', async () => {
+  vi.useFakeTimers();
+  vi.stubGlobal('window', { setTimeout, clearTimeout });
+  vi.spyOn(host.app, 'version').mockResolvedValue('1.9.8');
+  const fetchMock = vi.fn((_url: string, init: RequestInit) => new Promise((_resolve, reject) => {
+    init.signal?.addEventListener('abort', () => reject(new Error('aborted')), { once: true });
+  }));
+  vi.stubGlobal('fetch', fetchMock);
+  const ui = harness(defaultSettings());
+  const checkButton = () => control(ui.render(), element =>
+    element.type === 'button' && element.props.children === t('settings.checkForUpdates', 'en'));
+  checkButton()!.props.onClick!();
+  await vi.advanceTimersByTimeAsync(15_000);
+  expect(fetchMock.mock.calls[0][1].signal?.aborted).toBe(true);
+  expect(checkButton()).toBeDefined();
+  expect(control(ui.render(), element => element.props.children === t('settings.releasesUnavailable', 'en'))).toBeDefined();
+  expect(vi.getTimerCount()).toBe(0);
+});
 
 describe('SettingsModal standby save ordering', () => {
   it('coalesces Save clicks and keeps the modal open while a standby save is in flight', async () => {
