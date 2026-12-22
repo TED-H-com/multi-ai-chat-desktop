@@ -1,5 +1,6 @@
 export interface ReportElement {
   tagName: string;
+  closest?(selector: string): unknown;
   getAttribute(name: string): string | null;
   textContent: string | null;
   value?: string;
@@ -138,16 +139,19 @@ function collectCandidates(env: ReportEnv, field: string): CandidateSummary[] {
   const out: CandidateSummary[] = [];
   const seen = new Set<ReportElement>();
   const probes = CANDIDATE_PROBES[field] ?? CANDIDATE_PROBES.inputSelectors;
+  const newest = field === 'responseSelectors';
   for (const probe of probes) {
-    for (const el of queryAll(env, probe)) {
+    const elements = queryAll(env, probe);
+    for (let i = 0; i < elements.length; i += 1) {
+      const el = elements[newest ? elements.length - i - 1 : i];
       if (seen.has(el)) continue;
+      if (el.closest?.('nav, aside, [role="navigation"], [data-testid*="profile" i], [data-testid*="account" i], input[type="password"]')) continue;
       seen.add(el);
       out.push(summarize(el));
-      if (out.length >= 50) break;
+      if (out.length === 5) return newest ? out.reverse() : out;
     }
-    if (out.length >= 50) break;
   }
-  return field === 'responseSelectors' ? out.slice(-5) : out.slice(0, 5);
+  return newest ? out.reverse() : out;
 }
 
 function summarize(el: ReportElement): CandidateSummary {
@@ -174,6 +178,7 @@ function classifyPageContext(provider: string, path: string): ReportDigest['page
     claude: ['/new'],
     gemini: ['/app'],
     grok: ['/'],
+    meta: ['/'],
   };
   if (newSessionPaths[provider]?.includes(normalized)) return 'new-session';
   const conversationPrefixes: Record<string, string[]> = {

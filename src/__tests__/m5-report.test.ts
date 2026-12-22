@@ -280,6 +280,25 @@ describe('M5 report diagnostics', () => {
     }
   });
 
+  it('samples the latest five response candidates and excludes account regions', () => {
+    const articles = Array.from({ length: 90 }, (_, i) => fakeElement('ARTICLE', { id: String(i) }, 'reply'));
+    const account = {
+      ...fakeElement('ARTICLE', { 'aria-label': 'private account' }, ''),
+      closest: (selector: string) => selector.includes('profile') ? {} : null,
+    };
+    const digest = buildReportDigest({ ...baseAdapter, inputSelectors: [], sendButtonSelectors: [] },
+      fakeEnv({ article: [...articles, account] }));
+    expect(digest.candidates.map(item => item.attrs.id)).toEqual(['85', '86', '87', '88', '89']);
+    expect(JSON.stringify(digest)).not.toContain('private account');
+  });
+
+  it('does not flag a missing answer on a new Meta session', () => {
+    const digest = buildReportDigest({ ...baseAdapter, provider: 'meta' },
+      fakeEnv({ '#prompt': [fakeElement('INPUT', {}, '')] }, 'https://www.meta.ai/'));
+    expect(digest.firstMissingField).toBeUndefined();
+    expect(digest.pageContext).toBe('new-session');
+  });
+
   it('bounds the URL path in the report digest', () => {
     const href = `https://chatgpt.com/${'very-long-path/'.repeat(100)}?token=secret#frag`;
     const digest = buildReportDigest(baseAdapter, fakeEnv({ '#prompt': [fakeElement('TEXTAREA', {}, '')] }, href));
