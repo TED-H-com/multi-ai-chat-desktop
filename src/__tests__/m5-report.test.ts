@@ -250,6 +250,24 @@ describe('M5 report diagnostics', () => {
     expect(byteLength(formatReportBody(digest))).toBeLessThanOrEqual(DIGEST_CAP_BYTES);
   });
 
+  it('preserves counts when selectors alone exceed the digest cap', () => {
+    const misses = Array.from({ length: 100 }, (_, i) => '#missing-' + i + '字'.repeat(80));
+    const digest = buildReportDigest({ ...baseAdapter, inputSelectors: misses }, fakeEnv({}));
+    expect(byteLength(JSON.stringify(digest))).toBeLessThanOrEqual(DIGEST_CAP_BYTES);
+    expect(formatReportBody(digest)).toContain('0/100 ordered fallbacks matched');
+  });
+
+  it('keeps the exact preview within the native URL limit after form encoding', () => {
+    const digest = buildReportDigest({
+      ...baseAdapter, inputSelectors: ['#' + '🔍'.repeat(1100)],
+    }, fakeEnv({}));
+    const body = formatReportBody(digest);
+    const query = new URLSearchParams({ labels: 'adapter-broken', title: '[adapter-broken] chatgpt', body });
+    expect(('https://github.com/TED-H-com/multi-ai-chat-desktop/issues/new?' + query).length).toBeLessThanOrEqual(7500);
+    expect(body).toContain('inputSelectors');
+    expect(decodeURIComponent(encodeURIComponent(body))).toBe(body);
+  });
+
   it('bounds the URL path in the report digest', () => {
     const href = `https://chatgpt.com/${'very-long-path/'.repeat(100)}?token=secret#frag`;
     const digest = buildReportDigest(baseAdapter, fakeEnv({ '#prompt': [fakeElement('TEXTAREA', {}, '')] }, href));

@@ -1,4 +1,4 @@
-import { DIGEST_CAP_BYTES, type ReportDigest } from '../../injected/reportDigest';
+import type { ReportDigest } from '../../injected/reportDigest';
 
 export type { ReportDigest } from '../../injected/reportDigest';
 
@@ -22,9 +22,9 @@ export function formatReportBody(digest: ReportDigest): string {
   lines.push('');
   lines.push('### Selector health');
   for (const field of digest.fields) {
-    const total = field.matched.length + field.missed.length;
+    const total = field.counts?.total ?? field.matched.length + field.missed.length;
     if (field.state === 'available') {
-      lines.push(`- **${field.field}** - available; ${field.matched.length}/${total} ordered fallbacks matched`);
+      lines.push(`- **${field.field}** - available; ${field.counts?.matched ?? field.matched.length}/${total} ordered fallbacks matched`);
       continue;
     }
     if (field.state === 'not-rendered') {
@@ -54,9 +54,13 @@ export function formatReportBody(digest: ReportDigest): string {
   lines.push('');
   lines.push('_Selector-structural diagnostics only - no page text, input values, cookies, or storage (SPEC §10.2)._');
   const body = lines.join('\n');
-  if (byteLength(body) <= DIGEST_CAP_BYTES) return body;
-  const marker = '\n\n_Truncated to satisfy the 10 KB §10.2 privacy cap._';
-  return clampToBytes(body, DIGEST_CAP_BYTES - byteLength(marker)) + marker;
+  // Rust caps the whole GitHub issue URL at 7500 bytes. Reserve 200 for
+  // the fixed path, labels, title and provider. The encoded body is ASCII
+  // and always at least as long as the UTF-8 input, so this also meets §10.2.
+  const limit = 7300;
+  if (encodedLength(body) <= limit) return body;
+  const marker = '\n\n_Truncated to fit the GitHub issue link._';
+  return clampToEncodedLength(body, limit - encodedLength(marker)) + marker;
 }
 
 function observationReason(reason: 'composer-empty' | 'new-session' | undefined): string {
@@ -65,18 +69,16 @@ function observationReason(reason: 'composer-empty' | 'new-session' | undefined)
   return 'conditional page state';
 }
 
-function byteLength(value: string): number {
-  return new TextEncoder().encode(value).byteLength;
+function encodedLength(value: string): number {
+  return new URLSearchParams({ body: value }).toString().length - 'body='.length;
 }
 
-// clamp a string to at most `max` UTF-8 bytes without splitting a multi-byte char (binary search on char len)
-function clampToBytes(value: string, max: number): string {
-  if (byteLength(value) <= max) return value;
+function clampToEncodedLength(value: string, max: number): string {
   let lo = 0;
   let hi = value.length;
   while (lo < hi) {
     const mid = (lo + hi + 1) >> 1;
-    if (byteLength(value.slice(0, mid)) <= max) lo = mid;
+    if (encodedLength(value.slice(0, mid)) <= max) lo = mid;
     else hi = mid - 1;
   }
   // avoid ending on a lone high surrogate (would otherwise encode as a U+FFFD replacement char)

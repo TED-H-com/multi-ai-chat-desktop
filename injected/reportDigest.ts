@@ -15,6 +15,7 @@ export interface FieldHealth {
   field: string;
   matched: string[];
   missed: string[];
+  counts?: { matched: number; total: number };
   state: 'available' | 'missing' | 'not-rendered';
   reason?: 'composer-empty' | 'new-session';
 }
@@ -104,6 +105,13 @@ export function buildReportDigest(adapter: AdapterLike, env: ReportEnv): ReportD
   };
   if (byteLength(JSON.stringify(digest)) > DIGEST_CAP_BYTES) {
     digest = { ...digest, candidates: [] };
+  }
+  if (byteLength(JSON.stringify(digest)) > DIGEST_CAP_BYTES) {
+    digest.fields = fields.map(({ matched, missed, ...field }) => ({
+      ...field, matched: [], missed: [],
+      counts: { matched: matched.length, total: matched.length + missed.length },
+    }));
+    if (byteLength(JSON.stringify(digest)) > DIGEST_CAP_BYTES) throw new Error('Report metadata exceeds the size limit');
   }
   return digest;
 }
