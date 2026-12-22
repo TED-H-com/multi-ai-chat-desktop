@@ -2321,6 +2321,27 @@ describe('injected engine input hardening', () => {
     expect(env.emitted.some((message) => String(message.payload).includes('候選回答 A'))).toBe(false);
   });
 
+  it('accepts an identical new answer only when it exceeds the remounted history count', async () => {
+    vi.useFakeTimers();
+    const env = createEnv({ inputKind: 'textarea' });
+    const answer = () => new FakeElement(env.document, 'div', 'same answer');
+    env.responses = [answer(), answer()];
+    const handler = await installEngine(env);
+    dispatchAdapter(handler, {
+      timing: { doneDelayMs: 10, chunkDebounceMs: 0, statusIntervalMs: 10000, backupPollMs: 10 },
+    });
+    send(handler, 'new question');
+    await flushMicrotasks();
+    env.responses = [answer(), answer()];
+    await vi.advanceTimersByTimeAsync(40);
+    expect(env.emitted.filter(message => message.action.startsWith('RESPONSE_'))).toEqual([]);
+    env.responses.push(answer());
+    await vi.advanceTimersByTimeAsync(30);
+    expect(env.emitted.filter(message => message.action === 'RESPONSE_DONE')).toEqual([
+      { v: 1, action: 'RESPONSE_DONE', provider: 'grok', payload: 'same answer' },
+    ]);
+  });
+
   it('does not emit a previous answer when its DOM element remounts for a new turn', async () => {
     vi.useFakeTimers();
     const env = createEnv({ inputKind: 'textarea' });

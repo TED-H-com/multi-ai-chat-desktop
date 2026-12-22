@@ -1263,14 +1263,23 @@ class InactiveSendOperationError extends Error {
     // through to the baseline filters below instead of staying silent.
     if (adapter.provider === 'chatgpt' && !chatGptAnchor && !chatGptMayReadResponseWithoutAnchor()) return null;
     const responseEls = Array.from(document.querySelectorAll(adapter.responseSelectors.join(', ')));
-    if (responseEls.length === 0) return null;
+    let currentCounts: Map<string, number> | undefined;
     for (let index = responseEls.length - 1; index >= 0; index -= 1) {
       const response = responseEls[index];
       if (chatGptAnchor && !elementFollows(chatGptAnchor, response)) continue;
       if (!chatGptAnchor && waitingForResponse && responseBaselineEls.has(response)) continue;
       if (isUserMessageElement(response)) continue;
       const text = extractResponseText(response);
-      if (!chatGptAnchor && waitingForResponse && text && !responseTextIsBeyondBaseline(text, responseEls)) continue;
+      if (!chatGptAnchor && waitingForResponse && text) {
+        const key = compactVisibleText(text);
+        const baseline = responseBaselineTextCounts.get(key);
+        if (baseline !== undefined) {
+          // A remount can replace every node at once. Count duplicate answers once per
+          // DOM sample, only when a candidate actually collides with the baseline.
+          currentCounts ??= countResponseTextKeys(responseEls);
+          if ((currentCounts.get(key) ?? 0) <= baseline) continue;
+        }
+      }
       if (text && !isLikelyPromptEcho(text, pendingPromptText)) return { element: response, text };
     }
     return null;
@@ -2042,21 +2051,6 @@ class InactiveSendOperationError extends Error {
       counts.set(key, (counts.get(key) ?? 0) + 1);
     }
     return counts;
-  }
-
-  function responseTextIsBeyondBaseline(text: string, responses: Element[]): boolean {
-    const key = compactVisibleText(text);
-    const baselineCount = responseBaselineTextCounts.get(key) ?? 0;
-    if (baselineCount === 0) return true;
-    let currentCount = 0;
-    for (const response of responses) {
-      if (isUserMessageElement(response)) continue;
-      const currentText = extractResponseText(response);
-      if (!currentText || compactVisibleText(currentText) !== key) continue;
-      currentCount += 1;
-      if (currentCount > baselineCount) return true;
-    }
-    return false;
   }
 
   function initialSendConfirmationDelay(activeAdapter: AdapterConfig): number {
