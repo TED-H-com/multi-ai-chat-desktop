@@ -3858,6 +3858,22 @@ describe('injected engine input hardening', () => {
     expect(env.emitted.filter(message => ['RESPONSE_CHUNK', 'RESPONSE_DONE'].includes(message.action))).toEqual([]);
   });
 
+  it('reports the same Grok textarea and ChatGPT send controls used by the engine', async () => {
+    const env = createEnv({ inputKind: 'textarea' });
+    env.input.setAttribute('aria-label', 'Ask Grok anything');
+    env.document.body.appendChild(env.input);
+    env.sendButton?.setAttribute('data-testid', 'composer-submit-button');
+    if (env.sendButton) env.document.body.appendChild(env.sendButton);
+    await installEngine(env);
+    const report = (window as unknown as {
+      __MAC_REPORT__: { collect(adapter: unknown, version: string): import('../../injected/reportDigest').ReportDigest };
+    }).__MAC_REPORT__;
+    const grok = report.collect(grokAdapterSeed, 'test');
+    expect(grok.fields.find(f => f.field === 'inputSelectors')?.state).toBe('available');
+    const chat = report.collect(chatgptAdapterSeed, 'test');
+    expect(chat.fields.find(f => f.field === 'sendButtonSelectors')?.matched).toContain(CHATGPT_COMPOSER_SUBMIT_SELECTOR);
+  });
+
   it('recognizes the ChatGPT assistant test ID without capturing adjacent status text', async () => {
     vi.useFakeTimers();
     const env = createEnv({ inputKind: 'contenteditable' });

@@ -35,12 +35,22 @@ interface AdapterConfig {
   };
 }
 
-// Supplement frozen seeds in both the engine and the report preview. A newer
-// adapter controls its own selectors, including any deliberate removals.
+// Resolve live controls once for both capture and diagnostics. Scope layout-specific
+// additions to the bundled versions so newer adapters can replace those selectors.
 function effectiveAdapter(config: AdapterConfig): AdapterConfig {
-  if (config.provider === 'chatgpt' && config.adapterVersion === 9) {
+  if (config.provider === 'grok') {
     return {
       ...config,
+      inputSelectors: [...GROK_LIVE_TEXTAREA_SELECTORS, ...config.inputSelectors],
+      loginDetectors: [...config.loginDetectors, ...GROK_LIVE_TEXTAREA_SELECTORS],
+    };
+  }
+  if (config.provider === 'chatgpt') {
+    const sendButtonSelectors = [...config.sendButtonSelectors, ...CHATGPT_LIVE_SEND_BUTTON_SELECTORS];
+    if (config.adapterVersion !== 9) return { ...config, sendButtonSelectors };
+    return {
+      ...config,
+      sendButtonSelectors,
       responseSelectors: [
         ...config.responseSelectors,
         '[data-testid="assistant-message"]:not([data-markdown-text-tone="tertiary"])',
@@ -112,6 +122,8 @@ const CHATGPT_USER_MESSAGE_SELECTORS = [
 const CHATGPT_USER_MESSAGE_SELECTOR = CHATGPT_USER_MESSAGE_SELECTORS.join(', ');
 const CHATGPT_LIVE_SEND_BUTTON_SELECTORS = [
   'button[data-testid="composer-submit-button"]',
+  'button[id="composer-submit-button"]:not([data-testid="composer-stop-button"])',
+  'button[data-testid="composer-send-button"]',
   'button[aria-label="Send message"]',
 ];
 const CHATGPT_COLLAPSED_PROMPT_MIN_SOURCE_CHARS = 512;
@@ -529,7 +541,7 @@ class InactiveSendOperationError extends Error {
 
   function queryInput(activeAdapter: AdapterConfig): Element | null {
     if (activeAdapter.provider === 'grok') {
-      return queryLastVisible([...GROK_LIVE_TEXTAREA_SELECTORS, ...activeAdapter.inputSelectors]);
+      return queryLastVisible(activeAdapter.inputSelectors);
     }
     if (activeAdapter.provider === 'meta') {
       return queryFirstUsable(activeAdapter.inputSelectors);
@@ -2156,10 +2168,7 @@ class InactiveSendOperationError extends Error {
   }
 
   function querySendButton(activeAdapter: AdapterConfig, input: Element): Element | null {
-    const selectors =
-      activeAdapter.provider === 'chatgpt'
-        ? [...activeAdapter.sendButtonSelectors, ...CHATGPT_LIVE_SEND_BUTTON_SELECTORS]
-        : activeAdapter.sendButtonSelectors;
+    const selectors = activeAdapter.sendButtonSelectors;
     const closest = (input as Element & { closest?: (selectors: string) => Element | null }).closest;
     if (typeof closest === 'function') {
       const container = closest.call(input, 'form, fieldset, [data-testid*="composer"]');
