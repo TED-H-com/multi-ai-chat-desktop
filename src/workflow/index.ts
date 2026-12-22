@@ -1,5 +1,5 @@
 import type { AIProvider, ChatMode, ModeRoles, WorkflowPresetId } from '../../shared/types';
-import { AI_PROVIDERS, CHAT_MODES, DEFAULT_FREE_TARGET_PROVIDERS } from '../../shared/constants';
+import { AI_PROVIDERS, DEFAULT_FREE_TARGET_PROVIDERS } from '../../shared/constants';
 import { getRuntimeAppVersion } from '../appVersion';
 import { host } from '../host';
 import type { Locale } from '../i18n/resolve';
@@ -76,38 +76,21 @@ async function runPreparedWorkflow({
         persistSnapshotIfEnabled(snapshot, snapshotOptions),
       ...(appVersion ? { appVersion } : {}),
     };
-    if (presetId === 'brainstorm') {
-      const graph = workflowGraphs.brainstorm;
+    const graph = workflowGraphs[presetId === 'brainstorm' ? presetId : mode];
+    const common = { text, context, checkpoints, locale, responseLanguagePolicy };
+    if (graph.preflight.kind === 'free') {
+      const snapshot = await host.connections.get();
+      const sendable = new Set(snapshot.filter(isSendable).map((state) => state.provider));
+      const active = activeProviders ?? DEFAULT_FREE_TARGET_PROVIDERS;
+      const selected = [...new Set(targets ?? sendable)].filter(
+        (provider) => sendable.has(provider) && active.includes(provider),
+      );
+      await executeGraph(graph, { ...common, targets: selected }, graphOptions);
+    } else {
       const preflight = await preflightGraph(graph, roles, activeProviders);
       if (!preflight.ok) return { ok: false, preflight };
-
-      await executeGraph(graph, { text, context, roles, checkpoints, locale, responseLanguagePolicy }, graphOptions);
-      return { ok: true };
+      await executeGraph(graph, { ...common, roles }, graphOptions);
     }
-
-    if (!CHAT_MODES[mode].serial) {
-      const snapshot = await host.connections.get();
-      const sendable = snapshot.filter(isSendable).map((state) => state.provider);
-      const active = activeProviders ?? DEFAULT_FREE_TARGET_PROVIDERS;
-      const targetSet =
-        targets === undefined
-          ? sendable.filter((provider) => active.includes(provider))
-          : targets.filter((provider) => sendable.includes(provider) && active.includes(provider));
-      await executeGraph(
-        workflowGraphs.free,
-        { text, context, targets: targetSet, checkpoints, locale, responseLanguagePolicy },
-        graphOptions,
-      );
-      return { ok: true };
-    }
-
-    const serialMode = mode as Exclude<ChatMode, 'free'>;
-    const graph = workflowGraphs[serialMode];
-    const preflight = await preflightGraph(graph, roles, activeProviders);
-    if (!preflight.ok) return { ok: false, preflight };
-
-    await executeGraph(graph, { text, context, roles, checkpoints, locale, responseLanguagePolicy }, graphOptions);
-
     return { ok: true };
   } catch (error) {
     await tearDownWaiters(getInFlightProviders(), { stopClick: true });

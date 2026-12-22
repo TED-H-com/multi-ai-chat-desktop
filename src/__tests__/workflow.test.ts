@@ -22,7 +22,7 @@ import { host } from '../host';
 import { abortWorkflow, getInFlightProviders, resetCancelState } from '../workflow/cancel';
 import { hasPendingCheckpoint, onCheckpoint, resetCheckpointForTests, resolveCheckpoint, type PendingCheckpoint } from '../workflow/checkpoint';
 import { emitSystemError } from '../workflow/events';
-import { preflightSerialMode } from '../workflow/preflight';
+import { consultGraph, debateGraph, preflightGraph } from '../workflow/graph';
 import { isSendable } from '../workflow/sendability';
 import { sendAndWait } from '../workflow/sendAndWait';
 import { flushSessionCheckpointForTests, resetSessionCheckpointForTests } from '../workflow/sessionCheckpoint';
@@ -255,12 +255,12 @@ describe('workflow engine', () => {
 
   it('blocks serial preflight for unavailable providers and same-provider consult aliasing', async () => {
     vi.mocked(host.connections.get).mockResolvedValue([state('chatgpt'), state('claude', false), state('gemini'), state('grok')]);
-    await expect(preflightSerialMode('debate', { pro: 'chatgpt', con: 'claude', judge: 'grok', summary: 'gemini' })).resolves.toMatchObject({
+    await expect(preflightGraph(debateGraph, { pro: 'chatgpt', con: 'claude', judge: 'grok', summary: 'gemini' })).resolves.toMatchObject({
       ok: false,
       unavailable: ['claude'],
     });
     await expect(
-      preflightSerialMode('consult', { first: 'chatgpt', second: 'chatgpt', reviewer: 'claude', summary: 'gemini' }),
+      preflightGraph(consultGraph, { first: 'chatgpt', second: 'chatgpt', reviewer: 'claude', summary: 'gemini' }),
     ).resolves.toMatchObject({ ok: false, aliased: ['chatgpt'] });
   });
 
@@ -366,6 +366,14 @@ describe('workflow engine', () => {
     unsubscribe();
     expect(host.provider.send).not.toHaveBeenCalled();
     expect(statuses).toEqual(['']);
+  });
+
+  it('sends only once per free target and preserves first selection order', async () => {
+    vi.mocked(host.provider.send).mockImplementation(async (provider) => {
+      publishBridgeMessage(done(provider, provider));
+    });
+    await runWorkflow({ text: 'once', mode: 'free', targets: ['claude', 'chatgpt', 'claude'] });
+    expect(vi.mocked(host.provider.send).mock.calls.map(([provider]) => provider)).toEqual(['claude', 'chatgpt']);
   });
 
   it('drops an explicitly selected standby provider even when stale state says it is sendable', async () => {
