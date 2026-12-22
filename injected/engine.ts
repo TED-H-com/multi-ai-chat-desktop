@@ -1339,6 +1339,19 @@ class InactiveSendOperationError extends Error {
   }
 
   function extractResponseText(response: Element): string | null {
+    if (adapter?.provider === 'meta') {
+      // Meta puts thinking UI and folded code previews beside the actual reply.
+      const fragments = response.querySelectorAll('.ur-markdown, pre');
+      if (fragments.length) {
+        const roots: Element[] = [];
+        for (const fragment of fragments) {
+          if (fragment.closest('.hidden, [hidden], [aria-hidden="true"]')) continue;
+          if (!roots.at(-1)?.contains(fragment)) roots.push(fragment);
+        }
+        return roots.map(serializeResponseText).filter(Boolean).join('\n\n') || null;
+      }
+      if (response.querySelector('[data-testid="thinking-status"]')) return null;
+    }
     const text = serializeResponseText(response);
     if (text) return text;
     const responseTag = typeof response.tagName === 'string' ? response.tagName.toUpperCase() : '';
@@ -1739,6 +1752,12 @@ class InactiveSendOperationError extends Error {
 
   function lastTurnIncomplete(): boolean {
     if (!waitingForResponse || !adapter || !lastResponseText) return false;
+    if (adapter.provider === 'meta') {
+      const row = getLatestResponseCandidate()?.element;
+      const state = row?.getAttribute('data-streaming-state')
+        ?? row?.querySelector('[data-streaming-state]')?.getAttribute('data-streaming-state');
+      return Boolean(state && state !== 'DONE');
+    }
     const signal = TURN_COMPLETION_SIGNALS[adapter.provider];
     if (!signal) return false;
     const response = getLatestResponseCandidate();

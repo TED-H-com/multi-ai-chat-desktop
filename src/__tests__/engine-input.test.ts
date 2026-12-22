@@ -560,6 +560,38 @@ describe('injected engine input hardening', () => {
     expect((env.input as FakeTextAreaElement).value).toBe(blocked ? '' : 'test hydrated composer');
   });
 
+  it('waits for Meta streaming to end and captures visible answer fragments without thinking UI', async () => {
+    vi.useFakeTimers();
+    const env = createEnv({ inputKind: 'textarea' });
+    const handler = await installEngine(env);
+    dispatchAdapter(handler, {
+      provider: 'meta',
+      timing: { doneDelayMs: 50, chunkDebounceMs: 0, backupPollMs: 100, statusIntervalMs: 10000 },
+    });
+    send(handler, 'question', 'meta');
+    await vi.advanceTimersByTimeAsync(PRE_SEND_DELAY_MS);
+    env.input.setVisibleText('');
+    const row = new FakeElement(env.document, 'div');
+    row.setAttribute('data-streaming-state', 'STREAMING');
+    const status = new FakeElement(env.document, 'div', 'Thinking');
+    status.setAttribute('data-testid', 'thinking-status');
+    row.appendChild(status);
+    env.responses = [row];
+    await vi.advanceTimersByTimeAsync(200);
+    expect(env.emitted.filter(m => m.action.startsWith('RESPONSE_'))).toEqual([]);
+    for (const text of ['First', 'Second']) {
+      const body = new FakeElement(env.document, 'div', text);
+      body.setAttribute('class', 'ur-markdown');
+      row.appendChild(body);
+    }
+    await vi.advanceTimersByTimeAsync(1500);
+    expect(env.emitted.filter(m => m.action === 'RESPONSE_DONE')).toEqual([]);
+    row.setAttribute('data-streaming-state', 'DONE');
+    await vi.advanceTimersByTimeAsync(1500);
+    expect(env.emitted.filter(m => m.action === 'RESPONSE_DONE').map(m => m.payload))
+      .toEqual(['First\n\nSecond']);
+  });
+
   it('reports Meta AI logged in when a usable composer remains beside a visible login control', async () => {
     const env = createEnv({ inputKind: 'input' });
     const input = env.input as FakeInputElement;
