@@ -35,6 +35,22 @@ interface AdapterConfig {
   };
 }
 
+// Supplement frozen seeds in both the engine and the report preview. A newer
+// adapter controls its own selectors, including any deliberate removals.
+function effectiveAdapter(config: AdapterConfig): AdapterConfig {
+  if (config.provider === 'claude' && config.adapterVersion === 5) {
+    return {
+      ...config,
+      responseSelectors: [
+        ...config.responseSelectors,
+        '[data-testid="assistant-message"] [data-transcript-engine-root]',
+        '[data-testid="assistant-message"] [data-perf-reply-text]',
+      ],
+    };
+  }
+  return config;
+}
+
 interface MacEngineState {
   bootId: string;
   adapterVersion: number;
@@ -318,7 +334,7 @@ class InactiveSendOperationError extends Error {
     collect(adapterJson: unknown, appVersion: string) {
       try {
         const adapter = typeof adapterJson === 'string' ? JSON.parse(adapterJson) : adapterJson;
-        return buildReportDigest(adapter as Parameters<typeof buildReportDigest>[0], {
+        return buildReportDigest(effectiveAdapter(adapter), {
           href: location.href,
           appVersion,
           querySelectorAll: (selector: string) =>
@@ -387,7 +403,7 @@ class InactiveSendOperationError extends Error {
   function installAdapter(next: AdapterConfig) {
     const state = window.__MAC_ENGINE__ as MacEngineState;
     if (adapter && next.adapterVersion < adapter.adapterVersion) return;
-    adapter = next;
+    adapter = effectiveAdapter(next);
     state.adapterVersion = next.adapterVersion;
     if (statusInterval !== undefined) window.clearInterval(statusInterval);
     reportStatus();

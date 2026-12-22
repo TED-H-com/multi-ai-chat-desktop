@@ -3735,7 +3735,7 @@ describe('injected engine input hardening', () => {
     expectGrokLogin(env, 'logged_in');
   });
 
-  it.each(['cds', 'legacy'] as const)('captures only the Claude %s reply after streaming ends', async (layout) => {
+  it.each(['cds', 'legacy', 'transcript', 'reply'] as const)('captures only the Claude %s reply after streaming ends', async (layout) => {
     vi.useFakeTimers();
     const env = createEnv({ inputKind: 'contenteditable' });
     mountProseMirrorComposer(env);
@@ -3784,8 +3784,10 @@ describe('injected engine input hardening', () => {
       env.input.setVisibleText('');
       const user = new FakeElement(env.document, 'div');
       user.setAttribute('data-cds', 'UserMessage');
+      user.setAttribute('data-testid', 'user-message');
       const prose = new FakeElement(env.document, 'div', 'User content');
       prose.setAttribute('data-perf-reply-text', '');
+      prose.setAttribute('data-transcript-engine-root', '');
       user.appendChild(prose);
       env.document.body.appendChild(user);
       const turn = new FakeElement(env.document, 'div');
@@ -4246,15 +4248,17 @@ const CHAT_WORK_SETTLE_MS =
 // Structural fixture only: new CDS reply body, surrounding status, and action controls.
 // Provenance: infinitr0us/chat-md-exporter, tests/fixtures/claude-2026-10-sample.html
 // at 3ee09d9d39600adf8c592637e91cdbd9ae32769d (synthetic; not a live login test).
-function appendClaudeReply(env: FakeDomEnv, layout: 'cds' | 'legacy', answer: string) {
+function appendClaudeReply(env: FakeDomEnv, layout: 'cds' | 'legacy' | 'transcript' | 'reply', answer: string) {
   const turn = new FakeElement(env.document, 'div');
   turn.setAttribute('data-is-streaming', 'false');
+  if (layout === 'transcript' || layout === 'reply') turn.setAttribute('data-testid', 'assistant-message');
   if (layout === 'cds') turn.setAttribute('data-cds', 'AssistantMessage');
   const status = new FakeElement(env.document, 'div', 'Searched the web');
   status.setAttribute('data-cds', 'TurnStatus');
   turn.appendChild(status);
   const text = new FakeElement(env.document, 'div', answer);
-  if (layout === 'cds') text.setAttribute('data-perf-reply-text', '');
+  if (layout === 'transcript') text.setAttribute('data-transcript-engine-root', '');
+  else if (layout === 'cds' || layout === 'reply') text.setAttribute('data-perf-reply-text', '');
   else text.setAttribute('class', 'font-claude-response');
   turn.appendChild(text);
   const actions = new FakeElement(env.document, 'div', 'Copy Retry');
