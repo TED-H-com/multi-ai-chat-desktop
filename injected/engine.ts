@@ -746,10 +746,10 @@ class InactiveSendOperationError extends Error {
       return undefined;
     }
 
-    const existingResponses = responseGroups(activeAdapter);
-    lastSeenResponseEl = existingResponses.at(-1)?.[0] ?? null;
-    responseBaselineEls = new Set(existingResponses.map(group => group[0]));
-    responseBaselineTextCounts = countResponseTextKeys(existingResponses);
+    const existingResponses = document.querySelectorAll(activeAdapter.responseSelectors.join(', '));
+    lastSeenResponseEl = existingResponses[existingResponses.length - 1] ?? null;
+    responseBaselineEls = new Set(existingResponses);
+    responseBaselineTextCounts = countResponseTextKeys(responseGroups(existingResponses));
     responseGeneration += 1;
     activeResponseGeneration = responseGeneration;
     waitingForResponse = true;
@@ -1339,11 +1339,13 @@ class InactiveSendOperationError extends Error {
   // querySelectorAll visits each subtree contiguously, parent first. Keep the path of
   // matched ancestors common to all its leaves. After a fork the path can only shrink.
   // Each match is pushed and popped at most once, even for a long transcript.
-  function responseGroups(config: AdapterConfig): Element[][] {
+  function responseGroups(matches: NodeListOf<Element>, exclude?: Set<Element>): Element[][] {
     const groups: Element[][] = [];
     let path: Element[] = [];
     let branched = false;
-    for (const match of document.querySelectorAll(config.responseSelectors.join(', '))) {
+    for (const match of matches) {
+      // A new body can appear inside a placeholder or a reused history wrapper.
+      if (exclude?.has(match)) continue;
       if (!path.length || !path[0].contains(match)) {
         path = [match];
         groups.push(path);
@@ -1380,22 +1382,23 @@ class InactiveSendOperationError extends Error {
     // A missing anchor used to hard-stop ChatGPT reads. After generation has been seen, fall
     // through to the baseline filters below instead of staying silent.
     if (adapter.provider === 'chatgpt' && !chatGptAnchor && !chatGptMayReadResponseWithoutAnchor()) return null;
-    const groups = responseGroups(adapter);
+    const matches = document.querySelectorAll(adapter.responseSelectors.join(', '));
+    const useBaseline = !chatGptAnchor && waitingForResponse;
+    const groups = responseGroups(matches, useBaseline ? responseBaselineEls : undefined);
     let currentCounts: Map<string, number> | undefined;
     for (let index = groups.length - 1; index >= 0; index -= 1) {
       const group = groups[index];
       if (chatGptAnchor && !elementFollows(chatGptAnchor, group[0])) continue;
-      if (!chatGptAnchor && waitingForResponse && responseBaselineEls.has(group[0])) continue;
       const candidate = readResponseGroup(group);
       if (!candidate) continue;
       const { text } = candidate;
-      if (!chatGptAnchor && waitingForResponse) {
+      if (useBaseline) {
         const key = compactVisibleText(text);
         const baseline = responseBaselineTextCounts.get(key);
         if (baseline !== undefined) {
           // A remount can replace every node at once. Count duplicate answers once per
           // DOM sample, only when a candidate actually collides with the baseline.
-          currentCounts ??= countResponseTextKeys(groups);
+          currentCounts ??= countResponseTextKeys(responseGroups(matches));
           if ((currentCounts.get(key) ?? 0) <= baseline) continue;
         }
       }
@@ -2215,7 +2218,8 @@ class InactiveSendOperationError extends Error {
       return !chatGptPendingDraftStillInComposer(activeAdapter);
     }
     if (isThinking()) return true;
-    const latest = responseGroups(activeAdapter).at(-1)?.[0];
+    const matches = document.querySelectorAll(activeAdapter.responseSelectors.join(', '));
+    const latest = matches[matches.length - 1];
     if (latest && latest !== lastSeenResponseEl) return true;
     const currentInput = queryInput(activeAdapter);
     if (activeAdapter.provider === 'grok') {

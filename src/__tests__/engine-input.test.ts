@@ -2515,6 +2515,34 @@ describe('injected engine input hardening', () => {
     expect(env.emitted).toContainEqual({ v: 1, action: 'RESPONSE_DONE', provider: 'grok', payload: 'native answer' });
   });
 
+  it('keeps Grok history out of a native draft when a hot update narrows response selectors', async () => {
+    vi.useFakeTimers();
+    const env = createEnv({ inputKind: 'textarea' });
+    env.input.setAttribute('aria-label', 'Ask Grok anything');
+    const wrapper = new ReplyElement(env.document, 'div');
+    wrapper.setAttribute('data-testid', 'assistant-message');
+    for (const text of ['First', 'Second']) {
+      const body = new ReplyElement(env.document, 'div', text);
+      body.setAttribute('class', 'response-content-markdown');
+      wrapper.appendChild(body);
+    }
+    env.document.body.appendChild(wrapper);
+    const handler = await installEngine(env);
+    dispatchAdapter(handler, bundledGrokAdapter());
+    fill(handler, 'native draft');
+    await vi.advanceTimersByTimeAsync(PRE_SEND_DELAY_MS);
+    expect(env.input.textContent).toBe('native draft');
+    dispatchAdapter(handler, {
+      ...bundledGrokAdapter(),
+      adapterVersion: 9,
+      responseSelectors: ['.response-content-markdown'],
+    });
+    await vi.advanceTimersByTimeAsync(15_000);
+    expect(env.sendButton?.clickCount).toBe(0);
+    expect(keyEventCount(env.input)).toBe(0);
+    expect(env.emitted.filter(m => m.action.startsWith('RESPONSE_'))).toEqual([]);
+  });
+
   it('ignores a newly rendered user prompt until the provider answer starts', async () => {
     vi.useFakeTimers();
     const env = createEnv({ inputKind: 'textarea' });
@@ -2629,6 +2657,59 @@ describe('injected engine input hardening', () => {
         .toEqual([expected, expected]);
     },
   );
+
+  it('captures a new markdown body inside a pre-existing Gemini placeholder', async () => {
+    vi.useFakeTimers();
+    const env = createEnv({ inputKind: 'textarea' });
+    const wrapper = new ReplyElement(env.document, 'div');
+    wrapper.setAttribute('class', 'model-response-text');
+    env.document.body.appendChild(wrapper);
+    const handler = await installEngine(env);
+    dispatchAdapter(handler, {
+      provider: 'gemini',
+      responseSelectors: ['.model-response-text .markdown', '.model-response-text'],
+      timing: { doneDelayMs: 50, chunkDebounceMs: 0, statusIntervalMs: 10000, backupPollMs: 50 },
+    });
+    send(handler, 'new question', 'gemini');
+    await vi.advanceTimersByTimeAsync(PRE_SEND_DELAY_MS);
+    expect(env.sendButton?.clickCount).toBe(1);
+    env.input.setVisibleText('');
+    const body = new ReplyElement(env.document, 'div', 'New answer');
+    body.setAttribute('class', 'markdown');
+    wrapper.appendChild(body);
+    await vi.advanceTimersByTimeAsync(150);
+    expect(env.emitted.filter(m => m.action.startsWith('RESPONSE_')).map(m => m.payload))
+      .toEqual(['New answer', 'New answer']);
+  });
+
+  it('reads only the new body in a reused Grok wrapper without retrying a retained draft', async () => {
+    vi.useFakeTimers();
+    const env = createEnv({ inputKind: 'textarea' });
+    const wrapper = new ReplyElement(env.document, 'div');
+    wrapper.setAttribute('data-testid', 'assistant-message');
+    const appendBody = (text: string) => {
+      const body = new ReplyElement(env.document, 'div', text);
+      body.setAttribute('class', 'response-content-markdown');
+      wrapper.appendChild(body);
+    };
+    appendBody('Previous answer');
+    env.document.body.appendChild(wrapper);
+    const handler = await installEngine(env);
+    dispatchAdapter(handler, {
+      adapterVersion: 8,
+      responseSelectors: grokAdapterSeed.responseSelectors,
+      timing: grokAdapterSeed.timing,
+    });
+    send(handler, 'new question');
+    await vi.advanceTimersByTimeAsync(PRE_SEND_DELAY_MS);
+    expect(env.sendButton?.clickCount).toBe(1);
+    appendBody('New answer');
+    await vi.advanceTimersByTimeAsync(12_000);
+    expect(env.sendButton?.clickCount).toBe(1);
+    expect(keyEventCount(env.input)).toBe(0);
+    expect(env.emitted.filter(m => m.action.startsWith('RESPONSE_')).map(m => m.payload))
+      .toEqual(['New answer', 'New answer']);
+  });
 
   it.each([true, false])('counts remounted history once per reply (nested before send = %s)', async (nested) => {
     vi.useFakeTimers();
