@@ -57,7 +57,7 @@ The ad-hoc signature lets macOS check that the app was not altered, which avoids
 
 ## What's new in v1.9.9
 
-- **Replies from current ChatGPT and Claude pages.** The app now reads replies on ChatGPT's current page layout, and Claude adapter v6 reads Claude's transcript layout. ChatGPT's extra security check during sign-in now stays inside the pane. These changes were tested on simulated pages, not yet on signed-in accounts.
+- **Replies from current ChatGPT and Claude pages.** The app now reads replies on ChatGPT's current page layout, and Claude adapter v6 reads Claude's transcript layout. ChatGPT's extra security check during sign-in now stays inside the pane. These changes were tested with simulated pages and automated tests, not yet on signed-in accounts.
 - **Partial replies are kept.** After Stop or a timeout, the transcript keeps the partial reply and labels it. Replies still queued from that turn are discarded before the next turn starts.
 - **Saved history is protected.** When the app's local storage is full, the oldest saved conversations are removed first. The conversation you are working in is never removed; if it still does not fit, its newest changes are not saved and the app asks you to export it. Unreadable saved history is copied aside first when there is room, and an unreadable settings file is normally kept as `settings.json.unreadable-1` before it is replaced.
 - **Stricter adapter updates.** Adapter updates are downloaded only from the HTTPS source set in Settings, are limited to 64 KiB each, and cannot let a provider page open sites the app does not already allow. Switching to another source drops the adapters cached from the old one.
