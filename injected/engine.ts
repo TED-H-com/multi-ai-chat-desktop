@@ -718,18 +718,11 @@ class InactiveSendOperationError extends Error {
   async function stageDraftForResponse(
     text: string,
     providerHint: AIProvider | undefined,
-    challengeErrorAsDone: boolean,
+    operation: 'send' | 'fill',
     sendOperation: number,
   ): Promise<{ activeAdapter: AdapterConfig; input: Element; injectionStartedAt: number } | undefined> {
     if (!isActiveSendOperation(sendOperation)) return undefined;
-    if (
-      abortAutomationForChallenge(
-        providerHint,
-        challengeErrorAsDone,
-        challengeErrorAsDone ? 'send' : 'fill',
-        sendOperation,
-      )
-    ) {
+    if (abortAutomationForChallenge(providerHint, true, operation, sendOperation)) {
       return undefined;
     }
     const activeAdapter = adapter;
@@ -746,17 +739,10 @@ class InactiveSendOperationError extends Error {
       doneWithError(`${activeAdapter.provider} input element not found`, activeAdapter.provider, sendOperation);
       return undefined;
     }
-    if (
-      abortAutomationForChallenge(
-        activeAdapter.provider,
-        challengeErrorAsDone,
-        challengeErrorAsDone ? 'send' : 'fill',
-        sendOperation,
-      )
-    ) {
+    if (abortAutomationForChallenge(activeAdapter.provider, true, operation, sendOperation)) {
       return undefined;
     }
-    if (challengeErrorAsDone && rejectSendWhileProviderGenerating(activeAdapter.provider, sendOperation)) {
+    if (operation === 'send' && rejectSendWhileProviderGenerating(activeAdapter.provider, sendOperation)) {
       return undefined;
     }
 
@@ -781,19 +767,11 @@ class InactiveSendOperationError extends Error {
     startResponsePolling();
 
     const injectionStartedAt = Date.now();
-    const operation = challengeErrorAsDone ? 'send' : 'fill';
     const assertCanMutate = () => {
       if (!isActiveSendOperation(sendOperation)) {
         throw new InactiveSendOperationError();
       }
-      if (
-        abortAutomationForChallenge(
-          activeAdapter.provider,
-          challengeErrorAsDone,
-          operation,
-          sendOperation,
-        )
-      ) {
+      if (abortAutomationForChallenge(activeAdapter.provider, true, operation, sendOperation)) {
         throw new ChallengeActiveError();
       }
     };
@@ -810,7 +788,6 @@ class InactiveSendOperationError extends Error {
       assertInputLanded(input, text, activeAdapter.inputStrategy);
     } catch (error) {
       if (error instanceof ChallengeActiveError) {
-        if (!challengeErrorAsDone) cancelResponseWait();
         return undefined;
       }
       if (error instanceof InactiveSendOperationError) {
@@ -828,7 +805,7 @@ class InactiveSendOperationError extends Error {
   }
 
   async function sendMessage(text: string, providerHint: AIProvider | undefined, sendOperation: number) {
-    const staged = await stageDraftForResponse(text, providerHint, true, sendOperation);
+    const staged = await stageDraftForResponse(text, providerHint, 'send', sendOperation);
     if (!staged) return;
     if (!isActiveSendOperation(sendOperation)) return;
     const { activeAdapter, input, injectionStartedAt } = staged;
@@ -849,7 +826,7 @@ class InactiveSendOperationError extends Error {
   }
 
   async function fillDraft(text: string, providerHint: AIProvider | undefined, operation: number) {
-    const staged = await stageDraftForResponse(text, providerHint, false, operation);
+    const staged = await stageDraftForResponse(text, providerHint, 'fill', operation);
     if (!staged) return;
     logEngine(`${staged.activeAdapter.provider} fill: draft staged, awaiting native send`);
   }

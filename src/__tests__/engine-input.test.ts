@@ -226,7 +226,7 @@ describe('injected engine input hardening', () => {
     expect(env.sendButton?.clickCount).toBe(0);
   });
 
-  it('refuses FILL_DRAFT without mutation or an unsolicited error DONE', async () => {
+  it('refuses FILL_DRAFT without mutation and completes the native waiter with one challenge error', async () => {
     vi.useFakeTimers();
     const env = createEnv({ inputKind: 'textarea' });
     const handler = await installEngine(env);
@@ -239,7 +239,8 @@ describe('injected engine input hardening', () => {
     expect(env.input.textContent).toBe('');
     expect(env.sendButton?.clickCount).toBe(0);
     expect(keyEventCount(env.input)).toBe(0);
-    expect(errorDone(env)).toBeUndefined();
+    expect(env.emitted.filter((message) => message.action === 'RESPONSE_DONE').map((message) => message.payload))
+      .toEqual(['[Error: grok security challenge is active]']);
   });
 
   it('does not click or press Enter when a challenge appears during the pre-send delay', async () => {
@@ -304,6 +305,7 @@ describe('injected engine input hardening', () => {
     expect(env.input.textContent).toBe('');
     expect(env.sendButton?.clickCount).toBe(0);
     expect(keyEventCount(env.input)).toBe(0);
+    expect(errorDone(env)?.payload).toBe('[Error: grok security challenge is active]');
     env.cloudflareChallenge = false;
     env.input.onDispatch = undefined;
 
@@ -313,7 +315,7 @@ describe('injected engine input hardening', () => {
 
     expect(env.input.textContent).toBe('later send');
     expect(env.sendButton?.clickCount).toBe(1);
-    expect(errorDone(env)).toBeUndefined();
+    expect(env.emitted.filter((message) => message.action === 'RESPONSE_DONE')).toHaveLength(1);
   });
 
   it('reports ChatGPT logged out when the login form and a stale composer coexist', async () => {
