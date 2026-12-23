@@ -3,7 +3,7 @@ import type { AIProvider } from '../../shared/types';
 import type { Locale } from '../i18n/resolve';
 import { t as translateKey } from '../i18n/t';
 import { ModalDialog } from './ModalDialog';
-import type { ReportDigest } from './reportBroken';
+import { hasActionableMiss, type ReportDigest } from './reportBroken';
 
 export function ReportPreviewDialog({
   preview,
@@ -19,6 +19,7 @@ export function ReportPreviewDialog({
   locale: Locale;
 }) {
   const digest = preview.digest;
+  const actionable = hasActionableMiss(digest);
   const [status, setStatus] = useState<'opening' | 'error'>();
   const inFlight = useRef(false);
   const generation = useRef(0);
@@ -29,7 +30,7 @@ export function ReportPreviewDialog({
     onCancel();
   };
   const openIssue = async () => {
-    if (inFlight.current || busy || !digest.firstMissingField) return;
+    if (inFlight.current || busy || !actionable) return;
     inFlight.current = true;
     const request = ++generation.current;
     setStatus('opening');
@@ -70,10 +71,10 @@ export function ReportPreviewDialog({
             {translateKey('reportPreview.path', locale)}: {digest.path}
           </div>
           <div className="sm:col-span-2">
-            {translateKey('reportPreview.firstMissingField', locale)}: {digest.firstMissingField ?? translateKey('reportPreview.none', locale)}
+            {translateKey('reportPreview.firstMissingField', locale)}: {actionable ? digest.firstMissingField : translateKey('reportPreview.none', locale)}
           </div>
         </div>
-        {!digest.firstMissingField ? (
+        {!actionable ? (
           <div className="mt-4 border border-sky-200 bg-sky-50 p-3 text-xs leading-relaxed text-sky-900 dark:border-sky-900 dark:bg-sky-950 dark:text-sky-100">
             {translateKey('reportPreview.noStructuralFailure', locale)}
           </div>
@@ -94,7 +95,7 @@ export function ReportPreviewDialog({
             type="button"
             className="border border-emerald-300 dark:border-emerald-700 bg-emerald-50 dark:bg-emerald-950 px-3 py-1.5 text-sm text-emerald-700 dark:text-emerald-100 hover:bg-emerald-100 dark:hover:bg-emerald-900 disabled:cursor-not-allowed disabled:opacity-50"
             onClick={() => void openIssue()}
-            disabled={busy || status === 'opening' || !digest.firstMissingField}
+            disabled={busy || status === 'opening' || !actionable}
           >
             {translateKey(status === 'error' ? 'provider.retry' : 'reportPreview.openGithubIssue', locale)}
           </button>

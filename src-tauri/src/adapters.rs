@@ -116,12 +116,23 @@ pub async fn adapter_push(
     crate::webviews::push_engine_and_adapter(&app, &provider)
 }
 
+// The callback can be replaced by the page. Return provenance separately
+// using the exact adapter snapshot passed to the collector.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReportReply {
+    raw: String,
+    app_version: String,
+    adapter_version: u32,
+    selector_counts: [usize; 4],
+}
+
 #[tauri::command]
 pub async fn report_broken(
     app: tauri::AppHandle,
     webview: tauri::Webview,
     provider: String,
-) -> Result<String, String> {
+) -> Result<ReportReply, String> {
     crate::webviews::ensure_control_webview(&webview)?;
     let adapter = get_adapter(&provider)?;
     let adapter_json = serde_json::to_string(&adapter).map_err(|error| error.to_string())?;
@@ -135,7 +146,17 @@ pub async fn report_broken(
     if raw.trim() == "null" {
         return Err("diagnostics unavailable - open the provider and try again".to_string());
     }
-    Ok(raw)
+    Ok(ReportReply {
+        raw,
+        app_version: app.package_info().version.to_string(),
+        adapter_version: adapter.adapter_version,
+        selector_counts: [
+            adapter.input_selectors.len(),
+            adapter.send_button_selectors.len(),
+            adapter.response_selectors.len(),
+            adapter.login_detectors.len(),
+        ],
+    })
 }
 
 #[tauri::command]

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { buildReportDigest, DIGEST_CAP_BYTES, type ReportElement, type ReportEnv } from '../../injected/reportDigest';
-import { formatReportBody, parseReportDigest } from '../ui/reportBroken';
+import { AI_PROVIDERS } from '../../shared/constants';
+import { formatReportBody, parseReportDigest, type ReportReply } from '../ui/reportBroken';
 
 interface AdapterInput {
   provider: string;
@@ -32,6 +33,10 @@ function fakeEnv(matches: Record<string, ReportElement[]>, href = 'https://chatg
 
 function byteLength(value: string): number {
   return new TextEncoder().encode(value).byteLength;
+}
+
+function parseReply(raw: string, provider: string) {
+  return parseReportDigest({ raw, appVersion: '0.1.0', adapterVersion: 3, selectorCounts: [1, 1, 1, 1] }, provider);
 }
 
 const baseAdapter: AdapterInput = {
@@ -214,19 +219,22 @@ describe('M5 report diagnostics', () => {
     ['claude', '/new', '/new', 'new-session'],
     ['meta', '/profile/alice', '', 'unknown'],
     ['chatgpt', '/accounts/alice%40example.org', '', 'unknown'],
-  ])('keeps only the route pattern for %s %s', (provider, route, path, pageContext) => {
+  ] as const)('keeps only the route pattern for %s %s', (provider, route, path, pageContext) => {
     const digest = buildReportDigest({ ...baseAdapter, provider }, fakeEnv({},
       'https://example.org' + route + '?token=secret#frag'));
     expect(digest).toMatchObject({ path, pageContext });
     const serialized = JSON.stringify(digest);
     expect(serialized + formatReportBody(digest)).not.toMatch(/example.org|abc|alice|private-prompt|custom-name|secret|frag/);
-    expect(parseReportDigest(serialized, provider)).toEqual(digest);
+    expect(parseReply(serialized, provider)).toEqual({
+      ...digest, displayName: AI_PROVIDERS[provider].name,
+      fields: digest.fields.map(field => ({ ...field, missed: [], counts: { matched: 0, total: 1 } })),
+    });
   });
 
   it('rejects arbitrary or inconsistent paths supplied by the page', () => {
     const valid = buildReportDigest(baseAdapter, fakeEnv({}));
     for (const path of ['/c/abc', '/chat/…', '/profile/alice', '/', '/c/…?token=secret']) {
-      expect(() => parseReportDigest(JSON.stringify({ ...valid, path }), 'chatgpt')).toThrow();
+      expect(() => parseReply(JSON.stringify({ ...valid, path }), 'chatgpt')).toThrow();
     }
   });
 
@@ -343,15 +351,125 @@ describe('M5 report diagnostics', () => {
     expect(decodeURIComponent(encodeURIComponent(body))).toBe(body);
   });
 
+  it('rejects incomplete, repeated or contradictory failure observations', () => {
+    const valid = buildReportDigest(baseAdapter, fakeEnv({}));
+    const [input, send, response, login] = valid.fields;
+    for (const fields of [
+      [], [input], [input, send, response, response], [login, send, response, input],
+      [{ ...input, missed: [] }, send, response, login],
+      [{ ...input, missed: [''] }, send, response, login],
+      [{ ...input, matched: ['#prompt'] }, send, response, login],
+      [{ ...input, state: 'available' }, send, response, login],
+      [input, { ...send, state: 'missing', reason: undefined }, response, login],
+      [input, { ...send, reason: 'new-session' }, response, login],
+      [input, send, { ...response, reason: 'private text' }, login],
+    ]) {
+      const raw = JSON.stringify({ ...valid, fields });
+      expect(() => parseReply(raw, 'chatgpt')).toThrow();
+    }
+    for (const firstMissingField of [undefined, 'loginDetectors', 'sendButtonSelectors', 'responseSelectors']) {
+      const raw = JSON.stringify({ ...valid, firstMissingField });
+      expect(() => parseReply(raw, 'chatgpt')).toThrow();
+    }
+  });
+
+  it('does not let the collector promote a conditional miss to an issue', () => {
+    const valid = buildReportDigest(baseAdapter, fakeEnv({
+      '#prompt': [fakeElement('TEXTAREA', {}, '')],
+    }, 'https://chatgpt.com/'));
+    for (const firstMissingField of ['sendButtonSelectors', 'responseSelectors']) {
+      const fields = valid.fields.map(f => f.field === firstMissingField ? { ...f, state: 'missing', reason: undefined } : f);
+      expect(() => parseReply(JSON.stringify({ ...valid, fields, firstMissingField }), 'chatgpt')).toThrow();
+    }
+    const candidates = [{ tag: 'button', attrs: {}, textLength: 2 }];
+    expect(() => parseReply(JSON.stringify({ ...valid, candidates }), 'chatgpt')).toThrow();
+  });
+
+  it('requires every configured fallback and allows extra engine observations', () => {
+    const valid = buildReportDigest(baseAdapter, fakeEnv({}));
+    const reply: ReportReply = {
+      raw: JSON.stringify(valid), appVersion: '1.9.9', adapterVersion: 42, selectorCounts: [1, 2, 1, 1],
+    };
+    expect(() => parseReportDigest(reply, 'chatgpt')).toThrow();
+    valid.fields[1].missed.push('.also-missing', '.engine-fallback');
+    const parsed = parseReportDigest({ ...reply, raw: JSON.stringify(valid) }, 'chatgpt');
+    expect(parsed).toMatchObject({ appVersion: '1.9.9', adapterVersion: 42 });
+    expect(parsed.fields[1].counts).toEqual({ matched: 0, total: 3 });
+  });
+
+  it('accepts real conditional and compact all-fallback results', () => {
+    const valid = buildReportDigest(baseAdapter, fakeEnv({
+      '#prompt': [fakeElement('TEXTAREA', {}, '')],
+    }, 'https://chatgpt.com/'));
+    expect(parseReply(JSON.stringify(valid), 'chatgpt').firstMissingField).toBeUndefined();
+    const large = buildReportDigest({ ...baseAdapter, inputSelectors: ['#' + 'x'.repeat(DIGEST_CAP_BYTES)] }, fakeEnv({}));
+    expect(parseReply(JSON.stringify(large), 'chatgpt')).toEqual(large);
+  });
+
+  it('keeps the first actionable field after a partial match and a conditional miss', () => {
+    const digest = buildReportDigest({ ...baseAdapter, inputSelectors: ['#old', '#prompt'] },
+      fakeEnv({ '#prompt': [fakeElement('TEXTAREA', {}, '')] }));
+    const parsed = parseReply(JSON.stringify(digest), 'chatgpt');
+    expect(parsed.fields[0].counts).toEqual({ matched: 1, total: 2 });
+    expect(parsed.fields[1].reason).toBe('composer-empty');
+    expect(parsed.firstMissingField).toBe('responseSelectors');
+  });
+
+  it('requires positive totals and internally consistent compact counts', () => {
+    const valid = buildReportDigest(baseAdapter, fakeEnv({}));
+    const fields = valid.fields.map(f => ({ ...f, missed: [], counts: { matched: 0, total: 1 } }));
+    expect(parseReply(JSON.stringify({ ...valid, fields }), 'chatgpt').firstMissingField).toBe('inputSelectors');
+    for (const patch of [
+      { counts: { matched: -1, total: 1 } }, { counts: { matched: 0, total: 0 } },
+      { counts: { matched: 2, total: 1 } }, { counts: { matched: 1, total: 1 } },
+      { counts: { matched: 0, total: Number.MAX_SAFE_INTEGER } },
+      { missed: ['#prompt'] }, { matched: ['#prompt'] },
+    ]) {
+      const raw = JSON.stringify({ ...valid, fields: [{ ...fields[0], ...patch }, ...fields.slice(1)] });
+      expect(() => parseReply(raw, 'chatgpt')).toThrow();
+    }
+  });
+
+  it('keeps provider text out of the validated digest and GitHub Markdown', () => {
+    const valid = buildReportDigest(baseAdapter, fakeEnv({}));
+    const privateText = 'Alice Smith @alice `\n[visit](https://evil.example)';
+    const raw = JSON.stringify({
+      ...valid, displayName: privateText, appVersion: privateText, adapterVersion: 999, extra: privateText,
+      fields: valid.fields.map(f => ({ ...f, missed: [privateText], extra: privateText })),
+    });
+    const parsed = parseReply(raw, 'chatgpt');
+    expect(parsed).toMatchObject({ displayName: 'ChatGPT', appVersion: '0.1.0', adapterVersion: 3 });
+    expect(JSON.stringify(parsed) + formatReportBody(parsed)).not.toMatch(/alice|evil|visit/i);
+    expect(formatReportBody(parsed)).toContain('0/1 ordered fallbacks matched');
+  });
+
+  it('neutralizes Markdown links, mentions and code breaks at formatting time', () => {
+    const digest = buildReportDigest(baseAdapter, fakeEnv({}));
+    const unsafe = '`\n@mention [link](https://evil.example)';
+    digest.displayName = unsafe;
+    digest.appVersion = unsafe;
+    digest.path = unsafe;
+    digest.fields[0].missed = [unsafe];
+    digest.candidates = [{ tag: 'button', attrs: { id: unsafe }, textLength: 0 }];
+    const body = formatReportBody(digest);
+    expect(body).not.toContain('@mention');
+    expect(body).not.toContain('[link](');
+    expect(body).not.toContain(unsafe);
+  });
+
   it('rejects malformed provider replies before mounting the preview', () => {
     const valid = buildReportDigest(baseAdapter, fakeEnv({}));
-    expect(parseReportDigest(JSON.stringify(valid), 'chatgpt')).toEqual(valid);
+    expect(parseReply(JSON.stringify(valid), 'chatgpt')).toEqual({
+      ...valid, fields: valid.fields.map(field => ({
+        ...field, missed: [], counts: { matched: 0, total: 1 },
+      })),
+    });
     for (const patch of [
       { provider: 'claude' }, { path: '/?token=secret' }, { displayName: {} },
       { firstMissingField: {} }, { fields: [{}] }, { candidates: [{ attrs: { title: 'private' } }] },
       { appVersion: 'x'.repeat(DIGEST_CAP_BYTES) },
     ]) {
-      expect(() => parseReportDigest(JSON.stringify({ ...valid, ...patch }), 'chatgpt')).toThrow();
+      expect(() => parseReply(JSON.stringify({ ...valid, ...patch }), 'chatgpt')).toThrow();
     }
   });
 
@@ -363,7 +481,7 @@ describe('M5 report diagnostics', () => {
       { textLength: -1 }, { privateText: 'Alice' },
     ]) {
       const raw = JSON.stringify({ ...valid, candidates: [{ ...candidate, ...patch }] });
-      expect(() => parseReportDigest(raw, 'chatgpt')).toThrow();
+      expect(() => parseReply(raw, 'chatgpt')).toThrow();
     }
   });
 

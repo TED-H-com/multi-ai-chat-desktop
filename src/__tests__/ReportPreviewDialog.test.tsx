@@ -26,8 +26,12 @@ function harness(onOpenIssue: () => void | Promise<void>) {
   const onCancel = vi.fn();
   const digest: ReportDigest = {
     provider: 'meta', displayName: 'Meta AI', adapterVersion: 1, appVersion: '1.8.9',
-    path: '/', pageContext: 'unknown', composerHasText: false,
-    fields: [], candidates: [], firstMissingField: 'inputSelectors',
+    path: '/', pageContext: 'new-session', composerHasText: false,
+    fields: ['inputSelectors', 'sendButtonSelectors', 'responseSelectors', 'loginDetectors'].map((field, i) => ({
+      field, matched: [], missed: [], counts: { matched: i === 0 ? 0 : 1, total: 1 },
+      state: i === 0 ? 'missing' : 'available',
+    })),
+    candidates: [], firstMissingField: 'inputSelectors',
   };
   const render = (busy = false) => {
     let index = 0;
@@ -88,6 +92,16 @@ describe('ReportPreviewDialog issue recovery', () => {
     expect(openIssue).toHaveBeenCalledTimes(2);
     second.resolve();
     await vi.waitFor(() => expect(ui.onCancel).toHaveBeenCalledTimes(1));
+  });
+
+  it('requires observations behind the claimed failure even on a direct click', () => {
+    const openIssue = vi.fn();
+    const ui = harness(openIssue);
+    ui.digest.fields = [];
+    const open = button(ui.render(), 'Open GitHub issue')!;
+    expect(open.props.disabled).toBe(true);
+    open.props.onClick();
+    expect(openIssue).not.toHaveBeenCalled();
   });
 
   it('does not open an issue without a structural failure or while busy', () => {

@@ -3,7 +3,7 @@ import { getVersion } from '@tauri-apps/api/app';
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { onBridgeMessage } from '../bridge/bus';
-import type { AdapterNotice } from '../ui/reportBroken';
+import type { AdapterNotice, ReportReply } from '../ui/reportBroken';
 
 export interface StoredSnapshotInfo {
   id: string;
@@ -93,7 +93,7 @@ export const host = {
   },
   adapter: {
     push: (provider: AIProvider, _cfg: unknown): Promise<void> => invoke('adapter_push', { provider }),
-    reportBroken: (provider: AIProvider): Promise<string> => invoke('report_broken', { provider }),
+    reportBroken: (provider: AIProvider): Promise<ReportReply> => invoke('report_broken', { provider }),
     openIssue: (provider: AIProvider, body: string): Promise<void> =>
       invoke('open_adapter_issue', { provider, body }),
     onNotice: async (handler: (notice: AdapterNotice) => void): Promise<() => void> => {

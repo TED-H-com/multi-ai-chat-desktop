@@ -118,7 +118,7 @@ export function buildReportDigest(adapter: AdapterLike, env: ReportEnv): ReportD
   return digest;
 }
 
-function fieldObservation(
+export function fieldObservation(
   field: string,
   selectorCount: number,
   matchedCount: number,
