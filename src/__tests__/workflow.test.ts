@@ -921,6 +921,21 @@ describe('workflow engine', () => {
     expect(host.provider.send).toHaveBeenCalledTimes(2);
   });
 
+  it('replaces a failed role with its successful retry on the same trace row', async () => {
+    let trace = createProcessTrace('debate');
+    onBridgeMessage((message) => { trace = reduceProcessTraceEvent(trace, message); });
+    vi.mocked(host.provider.send).mockImplementationOnce(async (provider) => {
+      publishBridgeMessage(done(provider, `[Error: ${provider} send was not accepted; draft is still in composer]`));
+    }).mockImplementation(async (provider) => publishBridgeMessage(done(provider, 'recovered')));
+    const run = runWorkflow({ mode: 'debate', text: 'retry' });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(trace.steps[0].status).toBe('error');
+    await vi.advanceTimersByTimeAsync(SEND_REJECTION_RETRY_DELAY_MS);
+    await run;
+    expect(trace.steps).toHaveLength(4);
+    expect(trace.steps[0]).toMatchObject({ status: 'done', content: 'recovered' });
+  });
+
   it('stops after one automatic retry when the provider still rejects the send', async () => {
     vi.mocked(host.provider.send).mockImplementation(async (provider) => {
       publishBridgeMessage(done(provider, `[Error: ${provider} send was not accepted; draft is still in composer]`));
@@ -1141,6 +1156,8 @@ describe('workflow engine', () => {
   );
 
   it('keeps free fan-out provider errors isolated without opening serial recovery UI', async () => {
+    let trace = createProcessTrace('free', ['chatgpt', 'claude']);
+    onBridgeMessage((message) => { trace = reduceProcessTraceEvent(trace, message); });
     const timeoutEvents: { provider: string; remainingMs: number; timedOut: boolean }[] = [];
     const unsubscribe = onStepTimeoutEvent((event) => timeoutEvents.push(event));
     vi.mocked(host.provider.send).mockImplementation(async (provider) => {
@@ -1155,6 +1172,7 @@ describe('workflow engine', () => {
     expect(host.provider.send).toHaveBeenCalledTimes(2);
     expect(timeoutEvents.some((event) => event.timedOut)).toBe(false);
     expect(getLastSnapshot()?.steps.map((step) => step.status).sort()).toEqual(['done', 'error']);
+    expect(trace.steps.map((step) => step.status)).toEqual(['error', 'error', 'done']);
   });
 
   it('stops an unfinished Consult sibling immediately after another structured step fails', async () => {
@@ -1476,6 +1494,8 @@ describe('workflow engine', () => {
   });
 
   it('checkpoint skip does not send and flows SKIP_RESPONSE downstream with skipped status', async () => {
+    let trace = createProcessTrace('debate');
+    onBridgeMessage((message) => { trace = reduceProcessTraceEvent(trace, message); });
     const sent: { provider: AIProvider; prompt: string }[] = [];
     const unsubscribeCheckpoint = onCheckpoint((pending) => {
       if (!pending) return;
@@ -1500,6 +1520,7 @@ describe('workflow engine', () => {
     expect(host.provider.fill).not.toHaveBeenCalled();
     const skipped = getLastSnapshot()?.steps.find((step) => step.nodeId === 'pro');
     expect(skipped).toMatchObject({ status: 'skipped', outputRef: { text: SKIP_RESPONSE } });
+    expect(trace.steps[0].status).toBe('skipped');
   });
 
   it('does not checkpoint consult parallel first/second steps when checkpoints are enabled', async () => {

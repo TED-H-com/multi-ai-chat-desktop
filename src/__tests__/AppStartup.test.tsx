@@ -9,6 +9,10 @@ import { ConversationSidebar } from '../ui/ConversationSidebar';
 import { createConversationSession } from '../ui/conversationSessions';
 import { buildConversationReplayContext } from '../ui/conversationContinuity';
 import { publishBridgeMessage } from '../bridge/bus';
+import { abandonProviderResponse, resetBridgePullForTests } from '../bridge/pull';
+import { chooseStepTimeoutAction } from '../workflow';
+import { STEP_TIMEOUT_MS } from '../workflow/waitForResponse';
+import { DEFAULT_CONSULT_ROLES, DEFAULT_FREE_TARGET_PROVIDERS } from '../../shared/constants';
 import { host } from '../host';
 import { t } from '../i18n/t';
 import { FocusPane } from '../ui/FocusPane';
@@ -52,6 +56,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  resetBridgePullForTests();
   vi.useRealTimers();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
@@ -235,6 +240,70 @@ it('exports the new snapshot after replay only in the originating conversation',
   app.render().exportMarkdown();
   await vi.advanceTimersByTimeAsync(0);
   expect(save.mock.calls[1][1]).not.toContain('Latest snapshot:');
+  app.unmount();
+});
+
+it.each(['provider error', 'dispatch rejection'] as const)('preserves a failed Free partial on %s', async (failure) => {
+  const app = await mountReadyApp();
+  vi.mocked(host.provider.send).mockImplementationOnce(async (provider) => {
+    publishBridgeMessage({ v: 1, action: 'RESPONSE_CHUNK', provider, payload: 'partial', transport: 'pull' });
+    if (failure === 'dispatch rejection') throw new Error('send failed');
+    publishBridgeMessage({ v: 1, action: 'RESPONSE_DONE', provider, payload: '[Error: bridge degraded]', transport: 'pull' });
+  });
+  await app.render().input.onSend('next');
+  await vi.advanceTimersByTimeAsync(0);
+  const { focus, messages } = app.render();
+  expect(messages.at(-1)).toMatchObject({ content: 'partial', final: true, modeRole: expect.stringContaining('Failed') });
+  expect(buildConversationReplayContext(messages)).not.toContain('partial');
+  expect(focus.processTrace?.steps.map((step) => step.status)).toEqual(['error', 'error']);
+  app.unmount();
+});
+
+it('reports a failed pre-send drain instead of completing a wholly unsent replay', async () => {
+  const app = await mountReadyApp();
+  abandonProviderResponse('claude');
+  vi.spyOn(host.provider, 'evalWithCallback').mockRejectedValue(new Error('unreadable outbox'));
+  const replay = replaySnapshot({ snapshot: getLastSnapshot()! }, app.render().replay).catch((error: Error) => error);
+  await vi.advanceTimersByTimeAsync(1000);
+  const result = await replay;
+  expect(host.provider.send).toHaveBeenCalledTimes(1);
+  const { focus, messages } = app.render();
+  expect(focus.processTrace?.steps.map((step) => step.status)).toEqual(['error', 'error']);
+  expect(messages.at(-1)).toMatchObject({ provider: 'claude', final: true, content: expect.stringContaining('[Error:') });
+  expect(messages.at(-2)).toMatchObject({ role: 'user', final: false });
+  expect(result).toBeInstanceOf(Error);
+  app.unmount();
+});
+
+it.each(['debate', 'consult'] as const)('finalizes interrupted %s partials on timeout cancellation or peer failure', async (mode) => {
+  vi.mocked(host.connections.get).mockResolvedValue(DEFAULT_FREE_TARGET_PROVIDERS.map((provider) => ({
+    provider, webview: 'loaded', login: 'logged_in', dom: 'ready', thinking: false, lastStatusAt: 1,
+  })));
+  vi.spyOn(host.provider, 'stop').mockResolvedValue(undefined);
+  vi.spyOn(host.provider, 'eval').mockResolvedValue(undefined);
+  vi.spyOn(host.provider, 'evalWithCallback').mockResolvedValue('[]');
+  vi.spyOn(host.provider, 'send').mockImplementation(async (provider) => {
+    if (mode === 'consult' && provider === DEFAULT_CONSULT_ROLES.first) {
+      publishBridgeMessage({ v: 1, action: 'RESPONSE_DONE', provider, payload: '[Error: adapter not installed]', transport: 'pull' });
+    } else {
+      publishBridgeMessage({ v: 1, action: 'RESPONSE_CHUNK', provider, payload: 'partial', transport: 'pull' });
+    }
+  });
+  const app = mountApp();
+  app.render().sidebar.onSelectSession(createConversationSession({ mode }));
+  await vi.advanceTimersByTimeAsync(0);
+  expect(await app.render().input.onSend('question')).toBe(true);
+  if (mode === 'debate') {
+    await vi.advanceTimersByTimeAsync(STEP_TIMEOUT_MS);
+    expect(chooseStepTimeoutAction('cancel')).toBe(true);
+  }
+  await vi.advanceTimersByTimeAsync(0);
+  const { focus, messages } = app.render();
+  expect(messages.find((message) => message.content === 'partial')).toMatchObject({
+    final: true, modeRole: expect.stringContaining('Cancelled'),
+  });
+  expect(buildConversationReplayContext(messages)).toBe('User:\nquestion');
+  expect(focus.processTrace?.steps.map((step) => step.status)).toEqual(mode === 'debate' ? ['error'] : ['error', 'error']);
   app.unmount();
 });
 

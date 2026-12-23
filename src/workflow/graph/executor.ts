@@ -251,23 +251,25 @@ function prepareStepNode(
           sendError = error;
           return undefined;
         });
-        if (sendError instanceof ResponseTimeoutError) {
-          publishBridgeMessage({
-            v: 1, action: 'RESPONSE_DONE', provider, transport: 'local',
-            payload: { status: 'error', text: t('stepTimeout.title', context.locale) },
-          });
-        }
         if (result) confirmContextDelivery(context, provider, prompt, result.response);
-        const output = result?.response ?? (sendError ? snapshotErrorText(sendError) : '');
+        const output = result?.response ?? snapshotErrorText(sendError);
         recordStep({
           nodeId,
           provider,
           input: prompt,
           output,
-          status: sendError ? 'error' : snapshotStepStatus(output),
+          status: result ? snapshotStepStatus(output) : 'error',
           startedAt,
           completedAt: snapshotTimestamp(),
         });
+        if (!result) {
+          // Stop already finalized this turn and may have released the sidebar.
+          checkAborted();
+          publishBridgeMessage({
+            v: 1, action: 'RESPONSE_DONE', provider, transport: 'local',
+            payload: { status: 'error', text: t(sendError instanceof ResponseTimeoutError ? 'stepTimeout.title' : 'input.sendFailed', context.locale) },
+          });
+        }
         return { nodeId, output: { text: result?.response ?? '', provider, turn: result?.turn } };
       },
     };
@@ -293,6 +295,7 @@ function prepareStepNode(
           checkAborted();
           if (decision.action === 'skip') {
             clearActiveTurn(provider, turn);
+            publishSkippedStep(provider, context.locale);
             recordStep({
               nodeId,
               provider,
@@ -334,12 +337,7 @@ function prepareStepNode(
             : await runStep(provider, input, turn, { recoverProviderErrors: context.graph.id === 'brainstorm' });
         const responseError = providerResponseError(provider, result.response);
         if (responseError) throw responseError;
-        if (result.turn === -1) {
-          publishBridgeMessage({
-            v: 1, action: 'RESPONSE_DONE', provider, transport: 'local',
-            payload: { status: 'skipped', text: t('processTrace.skipped', context.locale) },
-          });
-        }
+        if (result.turn === -1) publishSkippedStep(provider, context.locale);
         confirmContextDelivery(context, provider, input, result.response);
         recordStep({
           nodeId,
@@ -370,6 +368,13 @@ function prepareStepNode(
       }
     },
   };
+}
+
+function publishSkippedStep(provider: AIProvider, locale: Locale): void {
+  publishBridgeMessage({
+    v: 1, action: 'RESPONSE_DONE', provider, transport: 'local',
+    payload: { status: 'skipped', text: t('processTrace.skipped', locale) },
+  });
 }
 
 function prepareFanoutNode(nodeId: NodeId, node: FanoutNode, context: ExecutionContext): PreparedNode {

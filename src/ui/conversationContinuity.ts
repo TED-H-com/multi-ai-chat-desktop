@@ -119,7 +119,7 @@ export function questionWithConversationContext(question: string, context?: stri
 
 // Role labels are persisted in the language of the original conversation.
 const interruptedLabels = new Set(LANGUAGE_SETTINGS.flatMap((locale) => locale === 'system' ? [] : [
-  t('chat.cancelled', locale), t('stepTimeout.title', locale), t('processTrace.skipped', locale),
+  t('chat.cancelled', locale), t('stepTimeout.title', locale), t('processTrace.skipped', locale), t('processTrace.error', locale),
 ]));
 
 function isReplayableMessage(message: ReplayableConversationMessage): boolean {

@@ -56,7 +56,7 @@ import { MarkdownText } from './ui/MarkdownText';
 import { makeFileDragGuard } from './ui/fileDrop';
 import { PreflightDialog } from './ui/PreflightDialog';
 import { PresetCatalog } from './ui/PresetCatalog';
-import { createProcessTrace, reduceProcessTraceEvent, settleProcessTrace, type ProcessTraceState } from './ui/processTraceModel';
+import { createProcessTrace, reduceProcessTraceEvent, responseInterruption, settleProcessTrace, type ProcessTraceState } from './ui/processTraceModel';
 import { ReplayPanel, type ReplaySource } from './ui/ReplayPanel';
 import { SessionCheckpointNotice } from './ui/SessionCheckpointNotice';
 import { loadSessionSidebarCollapsed, saveSessionSidebarCollapsed } from './ui/sessionSidebarPreference';
@@ -718,6 +718,18 @@ export default function App() {
     };
   }, [setLanguage]);
 
+  const finalizeInterruptedResponses = useCallback(() => {
+    if (!activeResponses.current.size) return;
+    const interrupted = new Set([...activeResponses.current.values()].map(({ id }) => id));
+    const cancelled = translateKey('chat.cancelled', localeRef.current);
+    setMessages((current) => current.map((bubble) =>
+      bubble.role === 'ai' && !bubble.final && interrupted.has(bubble.id)
+        ? { ...bubble, final: true, modeRole: [bubble.modeRole, cancelled].filter(Boolean).join(' · ') }
+        : bubble,
+    ));
+    activeResponses.current.clear();
+  }, []);
+
   useEffect(() => {
     const handleBridgeMessage = (message: BridgeMessage) => {
       recordEventLog(eventFromBridgeMessage(message));
@@ -746,6 +758,7 @@ export default function App() {
         setWorkflowStatus(status);
         setProcessTrace((current) => (current ? reduceProcessTraceEvent(current, message, localeRef.current) : current));
         if (status === '') {
+          finalizeInterruptedResponses();
           setManualFocusLock(undefined);
           setStepTimeout((current) => nextStepTimeoutState(current, { type: 'settle' }));
         }
@@ -787,8 +800,10 @@ export default function App() {
         activeResponses.current.set(message.provider, active);
       }
       const { content, truncated } = renderablePayload(message.payload);
-      const outcome = message.transport === 'local' ? (message.payload as { status?: unknown })?.status : undefined;
-      const interrupted = outcome === 'error' || outcome === 'skipped';
+      const outcome = responseInterruption(message);
+      const interrupted = outcome !== undefined;
+      const interruptionLabel = outcome === 'error' && content !== translateKey('stepTimeout.title', localeRef.current)
+        ? translateKey('processTrace.error', localeRef.current) : content;
       if (
         message.action === 'RESPONSE_DONE' &&
         isGeneratedImageResponse(content) &&
@@ -805,7 +820,7 @@ export default function App() {
               ? {
                   ...bubble,
                   content: interrupted ? bubble.content : content,
-                  modeRole: interrupted ? [bubble.modeRole, content].filter(Boolean).join(' · ') : bubble.modeRole,
+                  modeRole: interrupted ? [bubble.modeRole, interruptionLabel].filter(Boolean).join(' · ') : bubble.modeRole,
                   truncated: interrupted ? bubble.truncated : truncated,
                   final: message.action === 'RESPONSE_DONE' ? true : bubble.final,
                 }
@@ -822,7 +837,8 @@ export default function App() {
             role: 'ai',
             provider: message.provider,
             modeRole: active.label,
-            content: outcome === 'error' ? `[Error: ${content}]` : content,
+            content: outcome === 'error' && message.transport === 'local' && typeof message.payload === 'object'
+              ? `[Error: ${content}]` : content,
             truncated,
             final: message.action === 'RESPONSE_DONE',
           },
@@ -873,7 +889,7 @@ export default function App() {
       dispose();
       cleanupTimeout();
     };
-  }, [setCenterSurfaceMode, setManualFocusLock]);
+  }, [finalizeInterruptedResponses, setCenterSurfaceMode, setManualFocusLock]);
 
   const handleTargetsChange = useCallback((nextTargets: AIProvider[]) => {
     setTargetSelection((current) => markFreeTargetsTouched(current, nextTargets));
@@ -1565,7 +1581,7 @@ export default function App() {
       setStepTimeout(undefined);
       setCheckpoint(undefined);
       setCheckpointDraft('');
-      activeResponses.current.clear();
+      finalizeInterruptedResponses();
       setIsProcessing(processingAfterSettle());
     } finally {
       releaseWorkflowExecution();
@@ -1709,14 +1725,7 @@ export default function App() {
     setStepTimeout(undefined);
     setCheckpoint(undefined);
     setCheckpointDraft('');
-    const interrupted = new Set([...activeResponses.current.values()].map(({ id }) => id));
-    const cancelled = translate('chat.cancelled');
-    setMessages((current) => current.map((bubble) =>
-      bubble.role === 'ai' && !bubble.final && interrupted.has(bubble.id)
-        ? { ...bubble, final: true, modeRole: [bubble.modeRole, cancelled].filter(Boolean).join(' · ') }
-        : bubble,
-    ));
-    activeResponses.current.clear();
+    finalizeInterruptedResponses();
     setProcessTrace((current) => (current ? settleProcessTrace(current) : current));
   };
 
@@ -2013,10 +2022,12 @@ export default function App() {
     // send owns the controls as soon as it starts preparing.
     if (replayExecutionGenerationRef.current !== workflowExecutionGenerationRef.current) return;
     replayExecutionGenerationRef.current = undefined;
+    finalizeInterruptedResponses();
+    setProcessTrace((current) => (current ? settleProcessTrace(current) : current));
     setManualFocusLock(undefined);
     setStepTimeout(undefined);
     setIsProcessing(processingAfterSettle());
-  }, [setManualFocusLock]);
+  }, [finalizeInterruptedResponses, setManualFocusLock]);
 
   const layoutWidth = gridRef.current?.getBoundingClientRect().width ?? (typeof window === 'undefined' ? 1280 : window.innerWidth);
   const focusPaneMaxWidth = Math.max(

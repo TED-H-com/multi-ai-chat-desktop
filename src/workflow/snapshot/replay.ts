@@ -3,7 +3,9 @@ import type { AIProvider } from '../../../shared/types';
 import { getRuntimeAppVersion } from '../../appVersion';
 import { host } from '../../host';
 import type { Locale } from '../../i18n/resolve';
+import { t } from '../../i18n/t';
 import { loadConversationSessions } from '../../ui/conversationSessions';
+import { hasDispatched } from '../state';
 import { executeGraph, preflightGraph, resolveRequiredRoles, workflowGraphs } from '../graph';
 import type { WorkflowGraph } from '../graph';
 import type { PreflightResult } from '../preflight';
@@ -230,6 +232,8 @@ async function replayPreparedSnapshot(input: ReplayInput, options: ReplayOptions
       },
     );
 
+    // Free isolates individual errors, but every target can fail before dispatch.
+    if (targets?.length && !hasDispatched()) throw new Error(t('input.sendFailed', options.locale ?? 'en'));
     return { ok: true, plan, newSnapshotId: getLastSnapshot()?.snapshotId };
   } finally {
     options.onReplaySettled?.();

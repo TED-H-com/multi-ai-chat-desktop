@@ -59,13 +59,19 @@ export function reduceProcessTraceEvent(trace: ProcessTraceState, message: Bridg
   }
 
   if (isTraceResponse(message) && isKnownProvider(message.provider)) {
-    const outcome = message.transport === 'local' ? (message.payload as { status?: unknown })?.status : undefined;
-    const status = message.action === 'RESPONSE_CHUNK' ? 'active'
-      : outcome === 'error' || outcome === 'skipped' ? outcome : 'done';
+    const status = message.action === 'RESPONSE_CHUNK' ? 'active' : responseInterruption(message) ?? 'done';
     return applyProviderResponse(trace, message.provider, status, responsePayloadText(message.payload), locale);
   }
 
   return trace;
+}
+
+export function responseInterruption(message: BridgeMessage): 'error' | 'skipped' | undefined {
+  if (message.action !== 'RESPONSE_DONE') return;
+  const outcome = message.transport === 'local' ? (message.payload as { status?: unknown })?.status : undefined;
+  if (outcome === 'error' || outcome === 'skipped') return outcome;
+  const text = responsePayloadText(message.payload).trim();
+  if (/^\[Error:\s*[\s\S]*?\]$/.test(text) || text.startsWith('Error:')) return 'error';
 }
 
 export function settleProcessTrace(trace: ProcessTraceState): ProcessTraceState {
@@ -73,18 +79,18 @@ export function settleProcessTrace(trace: ProcessTraceState): ProcessTraceState 
     ...trace,
     currentStatus: '',
     steps: refreshFreeAggregate(
-      trace.steps.map((step) => (step.status === 'active' || step.status === 'pending' ? { ...step, status: 'done' } : step)),
+      trace.steps.map((step) => {
+        if (step.status === 'pending') return { ...step, status: 'skipped' };
+        if (step.status === 'active') return { ...step, status: 'error' };
+        return step;
+      }),
     ),
   };
 }
 
 function applyWorkflowStatus(trace: ProcessTraceState, status: string): ProcessTraceState {
   if (!status) return settleProcessTrace(trace);
-  const steps =
-    trace.currentStatus && trace.currentStatus !== status
-      ? trace.steps.map((step) => (step.kind === 'role' && step.status === 'active' ? { ...step, status: 'done' as const } : step))
-      : trace.steps;
-  return { ...trace, currentStatus: status, steps };
+  return { ...trace, currentStatus: status };
 }
 
 function addRoleStep(
@@ -120,7 +126,9 @@ function applyProviderResponse(
   let matchIndex = -1;
   for (let index = trace.steps.length - 1; index >= 0; index -= 1) {
     const step = trace.steps[index];
-    if (step.provider === provider && (step.kind === 'role' || step.kind === 'response') && (step.status === 'active' || step.status === 'pending' || nextStatus === 'skipped')) {
+    // A retry reuses the current role without another assignment.
+    if (step.provider === provider && (step.kind === 'role' || step.kind === 'response') &&
+        (step.status === 'active' || step.status === 'pending' || step.status === 'error' || nextStatus === 'skipped')) {
       matchIndex = index;
       break;
     }
@@ -145,7 +153,8 @@ function refreshFreeAggregate(steps: ProcessTraceStep[]): ProcessTraceStep[] {
   if (responseRows.length === 0) return steps;
   const aggregateStatus: ProcessTraceStepStatus = responseRows.some((step) => step.status === 'pending' || step.status === 'active')
     ? 'active'
-    : responseRows.some((step) => step.status === 'error') ? 'error' : 'done';
+    : responseRows.some((step) => step.status === 'error') ? 'error'
+    : responseRows.some((step) => step.status === 'skipped') ? 'skipped' : 'done';
   return steps.map((step) => (step.kind === 'fanout' ? { ...step, status: aggregateStatus } : step));
 }
 

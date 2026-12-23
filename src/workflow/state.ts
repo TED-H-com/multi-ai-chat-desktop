@@ -6,6 +6,10 @@ let nextTurn = 0;
 let dispatched = false;
 const dispatchListeners = new Set<() => void>();
 
+export function hasDispatched(): boolean {
+  return dispatched;
+}
+
 export function onFirstDispatch(listener: () => void): () => void {
   dispatchListeners.add(listener);
   return () => dispatchListeners.delete(listener);
