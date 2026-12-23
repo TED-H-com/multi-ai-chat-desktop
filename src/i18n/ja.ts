@@ -226,6 +226,7 @@ export const ja: Record<I18nKey, string> = {
   'conversation.empty': '保存された会話はまだありません。',
   'conversation.delete': 'この会話を削除',
   'conversation.deleteConfirm': '削除？',
+  'conversation.saveFailed': '会話の変更を一部保存できませんでした。アプリを閉じる前に該当する会話をエクスポートしてください。',
   'settings.title': '設定',
   'settings.close': '閉じる',
   'settings.general': '一般',

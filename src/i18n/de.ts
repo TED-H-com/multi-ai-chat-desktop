@@ -226,6 +226,7 @@ export const de: Record<I18nKey, string> = {
   'conversation.empty': 'Noch keine gespeicherten Unterhaltungen.',
   'conversation.delete': 'Diese Unterhaltung löschen',
   'conversation.deleteConfirm': 'Löschen?',
+  'conversation.saveFailed': 'Einige Änderungen konnten nicht gespeichert werden. Exportiere die betroffenen Unterhaltungen vor dem Schließen der App.',
   'settings.title': 'Einstellungen',
   'settings.close': 'Schließen',
   'settings.general': 'Allgemein',

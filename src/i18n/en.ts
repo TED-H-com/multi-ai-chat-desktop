@@ -224,6 +224,7 @@ export const en: Record<I18nKey, string> = {
   'conversation.empty': 'No saved conversations yet.',
   'conversation.delete': 'Delete this conversation',
   'conversation.deleteConfirm': 'Delete?',
+  'conversation.saveFailed': 'Some conversation changes could not be saved. Export affected conversations before closing the app.',
   'settings.title': 'Settings',
   'settings.close': 'Close',
   'settings.general': 'General',

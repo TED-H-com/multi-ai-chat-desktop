@@ -169,7 +169,7 @@ function conversationMessages(messages: readonly Bubble[]): ConversationSessionM
   }));
 }
 
-function persistConversationSessions(sessions: readonly ConversationSession[]): ConversationSession[] {
+function persistConversationSessions(sessions: readonly ConversationSession[]) {
   const result = saveConversationSessionsWithQuotaRecovery(sessions);
   if (!result.saved) {
     recordEventLog({
@@ -177,16 +177,8 @@ function persistConversationSessions(sessions: readonly ConversationSession[]): 
       summary: 'Conversation history save failed; recent messages may be lost on restart',
       detail: { sessions: sessions.length, reason: result.reason ?? 'unknown' },
     });
-    return [...sessions];
   }
-  if (result.evictedSessionIds.length > 0) {
-    recordEventLog({
-      kind: 'workflow-error',
-      summary: 'Oldest conversation history was removed to stay within local storage quota',
-      detail: { evictedSessionIds: result.evictedSessionIds.join(',') },
-    });
-  }
-  return result.sessions;
+  return result;
 }
 
 function bubblesFromSession(session: ConversationSession): Bubble[] {
@@ -294,7 +286,7 @@ export default function App() {
       ]),
     ) as Record<AIProvider, ProviderState>,
   );
-  const [sessions, setSessions] = useState<ConversationSession[]>(initialConversation.sessions);
+  const [{ sessions, saved: historySaved }, setSessions] = useState({ sessions: initialConversation.sessions, saved: true });
   const [activeSessionId, setActiveSessionId] = useState(initialConversation.active.id);
   const [sessionSidebarCollapsed, setSessionSidebarCollapsed] = useState(loadSessionSidebarCollapsed);
   const [messages, setMessages] = useState<Bubble[]>(() => bubblesFromSession(initialConversation.active));
@@ -495,11 +487,12 @@ export default function App() {
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
-      setSessions((current) => {
+      setSessions((history) => {
+        const current = history.sessions;
         const existing = current.find((session) => session.id === activeSessionId);
         const storedMessages = conversationMessages(messages);
         const storedPresetId = conversationPresetId(presetId, mode);
-        if (existing && !sessionContentChanged(existing, storedMessages, mode, storedPresetId)) return current;
+        if (existing && !sessionContentChanged(existing, storedMessages, mode, storedPresetId)) return history;
         const base = existing ?? createConversationSession({ id: activeSessionId, mode, presetId: storedPresetId });
         const next = upsertConversationSession(current, {
           ...base,
@@ -2145,6 +2138,11 @@ export default function App() {
               onReplay={sessionCheckpointNotice.replaySnapshot ? replayStartupSessionCheckpoint : undefined}
               locale={locale}
             />
+          ) : null}
+          {!historySaved ? (
+            <div role="alert" className="mt-3 border border-amber-500 px-3 py-2 text-xs">
+              {translate('conversation.saveFailed')}
+            </div>
           ) : null}
           {shareNotice ? (
             <div

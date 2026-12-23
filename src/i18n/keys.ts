@@ -207,6 +207,7 @@ export const I18N_KEYS = [
   'conversation.empty',
   'conversation.delete',
   'conversation.deleteConfirm',
+  'conversation.saveFailed',
   'settings.title',
   'settings.close',
   'settings.general',

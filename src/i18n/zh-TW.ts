@@ -214,6 +214,7 @@ export const zhTW: Record<I18nKey, string> = {
   'conversation.empty': '目前還沒有已儲存的對話。',
   'conversation.delete': '刪除這段對話',
   'conversation.deleteConfirm': '刪除？',
+  'conversation.saveFailed': '部分對話變更無法儲存。請在關閉應用程式前匯出受影響的對話。',
   'settings.title': '設定',
   'settings.close': '關閉',
   'settings.general': '一般',

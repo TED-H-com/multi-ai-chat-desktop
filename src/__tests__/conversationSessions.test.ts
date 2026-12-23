@@ -251,7 +251,7 @@ describe('conversation sessions', () => {
     expect(JSON.parse(storage.value ?? '[]')).toHaveLength(MAX_CONVERSATION_SESSIONS);
   });
 
-  it('recovers only from quota errors and reports the exact sessions that were persisted', () => {
+  it('keeps the last good history when the complete update exceeds quota', () => {
     const storage = memoryStorage();
     const sessions = [session('newest', 30), session('middle', 20), session('oldest', 10)];
     const twoSessionLength = JSON.stringify(normalizeConversationSessions(sessions.slice(0, 2))).length;
@@ -263,13 +263,44 @@ describe('conversation sessions', () => {
       },
     };
 
+    expect(saveConversationSessions(sessions.slice(1), quotaStorage)).toBe(true);
     expect(saveConversationSessionsWithQuotaRecovery(sessions, quotaStorage)).toEqual({
-      saved: true,
-      sessions: normalizeConversationSessions(sessions.slice(0, 2)),
-      evictedSessionIds: ['oldest'],
+      saved: false,
+      sessions,
+      evictedSessionIds: [],
       reason: 'quota',
     });
-    expect(loadConversationSessions(storage).map((entry) => entry.id)).toEqual(['newest', 'middle']);
+    expect(loadConversationSessions(storage).map((entry) => entry.id)).toEqual(['middle', 'oldest']);
+  });
+
+  it('preserves other sessions and the last good copy after starting over with an oversized chat', () => {
+    const original = [session('active', 20), session('older', 10)];
+    const storage = memoryStorage(JSON.stringify(original));
+    const messages = [{ id: 'a', role: 'ai' as const, content: 'x'.repeat(2 * 1024 * 1024) }];
+    const { sessions, active } = beginNewConversationSession({
+      sessions: original, activeSessionId: 'active', messages, mode: 'free', now: 30,
+    });
+    const result = saveConversationSessionsWithQuotaRecovery(sessions, storage);
+    expect(result.saved).toBe(false);
+    expect(result.sessions).toEqual(sessions);
+    expect(result.evictedSessionIds).toEqual([]);
+    expect(loadConversationSessions(storage)).toEqual([active, ...original]);
+  });
+
+  it('keeps a large legacy record loadable and saves other conversations alongside it', () => {
+    const legacy = session('legacy', 20, {
+      messages: [{ id: 'a', role: 'ai', content: 'x'.repeat(2 * 1024 * 1024) }],
+    });
+    const storage = memoryStorage(JSON.stringify([legacy]));
+    const next = [session('new', 30), ...loadConversationSessions(storage)];
+    expect(saveConversationSessionsWithQuotaRecovery(next, storage).saved).toBe(true);
+    expect(loadConversationSessions(storage)).toEqual(next);
+  });
+
+  it('does not overwrite unreadable history with a fresh conversation', () => {
+    const storage = memoryStorage('{broken');
+    expect(saveConversationSessionsWithQuotaRecovery([session('empty', 10)], storage).saved).toBe(false);
+    expect(storage.value).toBe('{broken');
   });
 
   it('does not evict history for non-quota storage failures', () => {

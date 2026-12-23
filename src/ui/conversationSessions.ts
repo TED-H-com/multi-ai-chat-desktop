@@ -3,6 +3,8 @@ import { createUniqueSuffix } from './uniqueId';
 
 export const CONVERSATION_SESSIONS_STORAGE_KEY = 'multi-ai-chat:conversation-sessions:v1';
 export const MAX_CONVERSATION_SESSIONS = 30;
+// Bound new writes in UTF-16 code units. Older, larger v1 records remain readable.
+const MAX_STORED_SESSION_LENGTH = 2 * 1024 * 1024;
 export const MAX_CONVERSATION_SESSION_TITLE_LENGTH = 48;
 export const DEFAULT_CONVERSATION_SESSION_TITLE = 'New conversation';
 
@@ -275,18 +277,7 @@ export function saveConversationSessions(
   sessions: readonly ConversationSession[],
   storage?: ConversationSessionStorage,
 ): boolean {
-  const target = storage ?? defaultStorage();
-  if (!target) return false;
-
-  try {
-    target.setItem(
-      CONVERSATION_SESSIONS_STORAGE_KEY,
-      JSON.stringify(normalizeConversationSessions(sessions)),
-    );
-    return true;
-  } catch {
-    return false;
-  }
+  return saveConversationSessionsWithQuotaRecovery(sessions, storage).saved;
 }
 
 export function saveConversationSessionsWithQuotaRecovery(
@@ -299,28 +290,33 @@ export function saveConversationSessionsWithQuotaRecovery(
     return { saved: false, sessions: normalized, evictedSessionIds: [], reason: 'storage-unavailable' };
   }
 
-  let candidate = normalized;
-  const evictedSessionIds: string[] = [];
-  for (;;) {
-    try {
-      target.setItem(CONVERSATION_SESSIONS_STORAGE_KEY, JSON.stringify(candidate));
-      return {
-        saved: true,
-        sessions: candidate,
-        evictedSessionIds,
-        ...(evictedSessionIds.length > 0 ? { reason: 'quota' as const } : {}),
-      };
-    } catch (error) {
-      if (!isQuotaExceededError(error)) {
-        return { saved: false, sessions: normalized, evictedSessionIds: [], reason: 'write-error' };
-      }
-      if (candidate.length <= 1) {
-        return { saved: false, sessions: normalized, evictedSessionIds: [], reason: 'quota' };
-      }
-      const evicted = candidate[candidate.length - 1];
-      evictedSessionIds.push(evicted.id);
-      candidate = candidate.slice(0, -1);
+  try {
+    const stored = target.getItem(CONVERSATION_SESSIONS_STORAGE_KEY);
+    const previous: unknown = stored === null ? [] : JSON.parse(stored);
+    if (!Array.isArray(previous)) {
+      return { saved: false, sessions: normalized, evictedSessionIds: [], reason: 'write-error' };
     }
+
+    let oversized = false;
+    const candidate: ConversationSession[] = [];
+    for (const session of normalized) {
+      if (session.messages.reduce((size, message) => size + message.content.length, 0) <= MAX_STORED_SESSION_LENGTH
+        && JSON.stringify(session).length <= MAX_STORED_SESSION_LENGTH) {
+        candidate.push(session);
+        continue;
+      }
+
+      const prior = normalizeConversationSessions(previous).find((entry) => entry.id === session.id);
+      if (prior) candidate.push(prior);
+      if (!prior || prior.updatedAt !== session.updatedAt || prior.title !== session.title
+        || sessionContentChanged(prior, session.messages, session.mode, session.presetId)) oversized = true;
+    }
+
+    // setItem is atomic. Retrying with fewer records can erase the whole history.
+    target.setItem(CONVERSATION_SESSIONS_STORAGE_KEY, JSON.stringify(candidate));
+    return { saved: !oversized, sessions: normalized, evictedSessionIds: [], ...(oversized ? { reason: 'quota' as const } : {}) };
+  } catch (error) {
+    return { saved: false, sessions: normalized, evictedSessionIds: [], reason: isQuotaExceededError(error) ? 'quota' : 'write-error' };
   }
 }
 
