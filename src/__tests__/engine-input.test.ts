@@ -4093,6 +4093,82 @@ describe('injected engine input hardening', () => {
     expect(env.emitted.filter(message => ['RESPONSE_CHUNK', 'RESPONSE_DONE'].includes(message.action))).toEqual([]);
   });
 
+  it('lets a newer Grok adapter retire the old textarea and stop control', async () => {
+    vi.useFakeTimers();
+    const env = createEnv({ inputKind: 'textarea' });
+    const legacy = new FakeTextAreaElement(env.document, 'textarea');
+    legacy.setAttribute('aria-label', 'Ask Grok anything');
+    const oldStop = new FakeElement(env.document, 'button');
+    oldStop.setAttribute('data-testid', 'chat-stop-button');
+    const replacement = new FakeElement(env.document, 'button');
+    replacement.setAttribute('class', 'new-stop');
+    const handler = await installEngine(env);
+    dispatchAdapter(handler, bundledGrokAdapter());
+    dispatchAdapter(handler, {
+      adapterVersion: grokAdapterSeed.adapterVersion + 1,
+      stopButtonSelectors: ['.new-stop'], thinkingDetectors: ['.new-thinking'],
+    });
+    send(handler, 'new editor only');
+    await vi.advanceTimersByTimeAsync(PRE_SEND_DELAY_MS);
+    expect(env.input.textContent).toBe('new editor only');
+    expect(legacy.textContent).toBe('');
+    expect(env.sendButton?.clickCount).toBe(1);
+    expect(env.emitted.at(-1)).toMatchObject({ payload: { thinking: false } });
+    (window as unknown as { __MAC_ENGINE__: { stop(): void } }).__MAC_ENGINE__.stop();
+    expect(oldStop.clickCount).toBe(0);
+    expect(replacement.clickCount).toBe(1);
+  });
+
+  it('does not click a retired ChatGPT submit control after a hot update', async () => {
+    vi.useFakeTimers();
+    const env = createEnv({ inputKind: 'textarea', sendButton: null });
+    const legacy = new FakeElement(env.document, 'button');
+    legacy.setAttribute('data-testid', 'composer-submit-button');
+    const handler = await installEngine(env);
+    dispatchAdapter(handler, bundledChatGptAdapter());
+    dispatchAdapter(handler, {
+      provider: 'chatgpt', adapterVersion: chatgptAdapterSeed.adapterVersion + 1,
+      sendButtonSelectors: ['button.replacement'],
+    });
+    send(handler, 'wait for replacement', 'chatgpt');
+    await vi.advanceTimersByTimeAsync(PRE_SEND_DELAY_MS);
+    expect(legacy.clickCount).toBe(0);
+    const replacement = new FakeElement(env.document, 'button');
+    replacement.setAttribute('class', 'replacement');
+    await vi.advanceTimersByTimeAsync(SELECTOR_RETRY_INTERVAL_MS);
+    expect(replacement.clickCount).toBe(1);
+  });
+
+  it('honors the replacement ChatGPT stop selector when checking activity', async () => {
+    vi.useFakeTimers();
+    const env = createEnv({ inputKind: 'textarea' });
+    const legacy = new FakeElement(env.document, 'button');
+    legacy.setAttribute('data-testid', 'composer-stop-button');
+    const handler = await installEngine(env);
+    dispatchAdapter(handler, {
+      provider: 'chatgpt', adapterVersion: 10, stopButtonSelectors: ['.replacement-stop'],
+    });
+    send(handler, 'unblocked', 'chatgpt');
+    await vi.advanceTimersByTimeAsync(PRE_SEND_DELAY_MS);
+    expect(env.sendButton?.clickCount).toBe(1);
+  });
+
+  it('uses only replacement selectors for hot adapter diagnostics', async () => {
+    const env = createEnv({ inputKind: 'textarea' });
+    await installEngine(env);
+    const report = (window as unknown as {
+      __MAC_REPORT__: { collect(adapter: unknown, version: string): import('../../injected/reportDigest').ReportDigest };
+    }).__MAC_REPORT__;
+    for (const [provider, adapterVersion] of [['grok', 9], ['chatgpt', 10], ['meta', 4], ['claude', 6]] as const) {
+      const digest = report.collect({
+        provider, adapterVersion, inputSelectors: ['.new-input'], loginDetectors: ['.new-login'],
+        sendButtonSelectors: ['.new-send'], responseSelectors: ['.new-response'],
+      }, 'test');
+      expect(digest.fields.flatMap(field => [...field.matched, ...field.missed]).sort())
+        .toEqual(['.new-input', '.new-login', '.new-response', '.new-send']);
+    }
+  });
+
   it('reports the same Grok textarea and ChatGPT send controls used by the engine', async () => {
     const env = createEnv({ inputKind: 'textarea' });
     env.input.setAttribute('aria-label', 'Ask Grok anything');
@@ -4893,7 +4969,8 @@ async function installEngine(env: FakeDomEnv): Promise<(message: BridgeMessage) 
 function dispatchAdapter(handler: (message: BridgeMessage) => void, overrides: Partial<TestAdapter> = {}) {
   const adapter: TestAdapter = {
     provider: 'grok',
-    adapterVersion: 1,
+    // v1.8.7 shipped v7 of Grok and ChatGPT, the first live-control fixtures.
+    adapterVersion: !overrides.provider || overrides.provider === 'grok' || overrides.provider === 'chatgpt' ? 7 : 1,
     inputSelectors: ['#editor'],
     sendButtonSelectors: ['button.send'],
     responseSelectors: ['.response'],

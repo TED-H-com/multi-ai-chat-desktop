@@ -35,22 +35,35 @@ interface AdapterConfig {
   };
 }
 
-// Resolve live controls once for both capture and diagnostics. Scope layout-specific
-// additions to the bundled versions so newer adapters can replace those selectors.
+// The live controls first shipped against v7 of both providers. Newer hot
+// adapters must be able to retire them, including the separate activity checks.
+function usesGrokLiveControls(config: AdapterConfig): boolean {
+  return config.provider === 'grok' && [7, 8].includes(config.adapterVersion);
+}
+
+function usesChatGptLiveControls(config: AdapterConfig): boolean {
+  return config.provider === 'chatgpt' && [7, 8, 9].includes(config.adapterVersion);
+}
+
+// Resolve live controls once for both capture and diagnostics.
 function effectiveAdapter(config: AdapterConfig): AdapterConfig {
-  if (config.provider === 'grok') {
+  if (usesGrokLiveControls(config)) {
     return {
       ...config,
       inputSelectors: [...GROK_LIVE_TEXTAREA_SELECTORS, ...config.inputSelectors],
       loginDetectors: [...config.loginDetectors, ...GROK_LIVE_TEXTAREA_SELECTORS],
     };
   }
-  if (config.provider === 'chatgpt') {
-    const sendButtonSelectors = [...config.sendButtonSelectors, ...CHATGPT_LIVE_SEND_BUTTON_SELECTORS];
-    if (config.adapterVersion !== 9) return { ...config, sendButtonSelectors };
+  if (usesChatGptLiveControls(config)) {
+    if (config.adapterVersion !== 9) {
+      return {
+        ...config,
+        sendButtonSelectors: [...config.sendButtonSelectors, CHATGPT_SUBMIT_BUTTON, CHATGPT_SEND_MESSAGE_BUTTON],
+      };
+    }
     return {
       ...config,
-      sendButtonSelectors,
+      sendButtonSelectors: [...config.sendButtonSelectors, ...CHATGPT_LIVE_SEND_BUTTON_SELECTORS],
       responseSelectors: [
         ...config.responseSelectors,
         '[data-testid="assistant-message"]:not([data-markdown-text-tone="tertiary"])',
@@ -120,11 +133,13 @@ const CHATGPT_USER_MESSAGE_SELECTORS = [
   '[data-user-message-bubble]',
 ];
 const CHATGPT_USER_MESSAGE_SELECTOR = CHATGPT_USER_MESSAGE_SELECTORS.join(', ');
+const CHATGPT_SUBMIT_BUTTON = 'button[data-testid="composer-submit-button"]';
+const CHATGPT_SEND_MESSAGE_BUTTON = 'button[aria-label="Send message"]';
 const CHATGPT_LIVE_SEND_BUTTON_SELECTORS = [
-  'button[data-testid="composer-submit-button"]',
+  CHATGPT_SUBMIT_BUTTON,
   'button[id="composer-submit-button"]:not([data-testid="composer-stop-button"])',
   'button[data-testid="composer-send-button"]',
-  'button[aria-label="Send message"]',
+  CHATGPT_SEND_MESSAGE_BUTTON,
 ];
 const CHATGPT_COLLAPSED_PROMPT_MIN_SOURCE_CHARS = 512;
 const CHATGPT_COLLAPSED_PROMPT_MIN_VISIBLE_CHARS = 80;
@@ -561,7 +576,7 @@ class InactiveSendOperationError extends Error {
     try {
       if (adapter && !abortAutomationForChallenge(adapter.provider, false, 'stop')) {
         const liveGrokButton =
-          adapter.provider === 'grok' ? queryFirstVisible([GROK_LIVE_STOP_BUTTON_SELECTOR]) : null;
+          usesGrokLiveControls(adapter) ? queryFirstVisible([GROK_LIVE_STOP_BUTTON_SELECTOR]) : null;
         const button = liveGrokButton ?? queryFirstVisible(adapter.stopButtonSelectors ?? []);
         (button as HTMLElement | null)?.click?.();
       }
@@ -610,7 +625,7 @@ class InactiveSendOperationError extends Error {
       login = 'logged_out';
     } else if (
       hasDetector(adapter.loginDetectors) ||
-      (adapter.provider === 'grok' &&
+      (usesGrokLiveControls(adapter) &&
         (queryInput(adapter) !== null || queryFirstVisible([GROK_LIVE_STOP_BUTTON_SELECTOR]) !== null))
     ) {
       login = 'logged_in';
@@ -1544,7 +1559,9 @@ class InactiveSendOperationError extends Error {
 
   function chatGptHasStrongActivity(turn?: Element | null): boolean {
     const activeTurn = turn ?? latestChatGptTurn();
-    if (queryFirstVisible(CHATGPT_STRONG_STOP_SELECTORS)) return true;
+    const stopSelectors = adapter?.provider === 'chatgpt' && !usesChatGptLiveControls(adapter)
+      ? adapter.stopButtonSelectors : CHATGPT_STRONG_STOP_SELECTORS;
+    if (queryFirstVisible(stopSelectors)) return true;
     if (activeTurn && queryFirstVisibleWithin(activeTurn, CHATGPT_STRONG_ACTIVITY_SELECTORS)) return true;
     if (activeTurn && chatGptTurnHasActiveProgress(activeTurn)) return true;
     if (chatGptHasPlainActivityLabel(activeTurn)) return true;
@@ -1787,7 +1804,7 @@ class InactiveSendOperationError extends Error {
 
   function isThinking(): boolean {
     if (hasDetector(adapter?.thinkingDetectors)) return true;
-    return adapter?.provider === 'grok' && queryFirstVisible([GROK_LIVE_STOP_BUTTON_SELECTOR]) !== null;
+    return Boolean(adapter && usesGrokLiveControls(adapter) && queryFirstVisible([GROK_LIVE_STOP_BUTTON_SELECTOR]));
   }
 
   // Response completion asks this instead of isThinking(). The split is deliberate: sendStarted()
