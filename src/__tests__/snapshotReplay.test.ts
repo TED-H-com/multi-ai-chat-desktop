@@ -728,22 +728,34 @@ describe('snapshot replay', () => {
     }
   });
 
-  it('never substitutes legacy text for a missing link or an omitted question', async () => {
+  it.each([1, 2])('requires a unique v1.9.8 metadata-only turn (candidate count %i)', async (count) => {
+    const user = { id: 'user-old', role: 'user' as const, content: 'private question' };
+    const reply = { id: 'ai', role: 'ai' as const, provider: 'claude', content: 'answer' };
+    const messages = [user, reply];
+    const session = { ...createConversationSession({ id: 'a', messages, now: 1 }), updatedAt: Date.parse('2026-07-07') };
+    const sessions = [session, { ...session, id: 'b' }].slice(0, count);
+    const omitted = omittedRef('metadata-only');
+    const snapshot = buildSnapshot({
+      graphId: 'free', graphVersion: 2, roleMap: {}, redactionTier: 'metadata-only',
+      steps: [step('fanout:0', { provider: 'claude', input: omitted, output: omitted })],
+    });
+    expect(await matchesReplayConversation(snapshot, user.content, 'a', messages, sessions)).toBe(count === 1);
+    expect(await matchesReplayConversation(snapshot, user.content, 'a', [user, { ...reply, provider: 'grok' }], sessions)).toBe(false);
+    expect(await matchesReplayConversation(snapshot, user.content, 'a', [user], sessions)).toBe(false);
+    expect(await matchesReplayConversation({ ...snapshot, steps: [] }, user.content, 'a', [user], sessions)).toBe(false);
+  });
+
+  it('never substitutes legacy text for a missing link', async () => {
     const messages = [
       { id: 'user-old', role: 'user' as const, content: 'private question' },
       { id: 'ai', role: 'ai' as const, provider: 'claude', content: 'answer' },
     ];
     const session = { ...createConversationSession({ id: 'a', messages, now: 1 }), updatedAt: Date.parse('2026-07-07') };
-    const snapshot = buildSnapshot({
-      graphId: 'free', graphVersion: 2, roleMap: {}, redactionTier: 'metadata-only',
-      steps: [
-        step('fanout:0', { provider: 'claude', output: omittedRef('metadata-only') }),
-        { ...step('fanout:1', { provider: 'grok', output: omittedRef('metadata-only') }), status: 'error' },
-      ],
+    const linked = buildSnapshot({
+      snapshotId: 'snapshot-linked-original', userQuestion: inlineRef('private question'),
+      graphId: 'free', graphVersion: 2, roleMap: {},
+      steps: [step('fanout:0', { provider: 'claude', output: inlineRef('answer') })],
     });
-    expect(await matchesReplayConversation(snapshot, 'private question', 'a', messages, [session])).toBe(false);
-    const linked = { ...snapshot, snapshotId: 'snapshot-linked-original', userQuestion: inlineRef('private question'),
-      steps: [step('fanout:0', { provider: 'claude', output: inlineRef('answer') })] };
     expect(await matchesReplayConversation(linked, 'private question', 'a', messages, [session])).toBe(false);
     const question = snapshotQuestionMessage(linked);
     expect(await matchesReplayConversation(linked, 'private question', 'a', [question], [session])).toBe(true);

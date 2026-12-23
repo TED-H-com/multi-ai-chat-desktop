@@ -44,9 +44,8 @@ export async function matchesReplayConversation(
   if (links.length) {
     return links.length === 1 && links[0].sessionId === activeSessionId && links[0].content === question;
   }
-  // A deleted link cannot turn a new snapshot into a legacy run. Older
-  // metadata-only records carry no independent question evidence either.
-  if (snapshot.snapshotId.startsWith(LINKED_PREFIX) || snapshot.userQuestion?.kind === 'omitted') return false;
+  // A deleted link cannot turn a new snapshot into a legacy run.
+  if (snapshot.snapshotId.startsWith(LINKED_PREFIX)) return false;
   const createdAt = Date.parse(snapshot.createdAt);
   let legacyIndex = -1;
   let candidates = 0;
@@ -73,7 +72,8 @@ export async function matchesReplayConversation(
   }
   // A first-step failure may have no provider bubble. In that case the
   // snapshot itself must corroborate the unique question.
-  if (!snapshot.steps.some((step) => step.status === 'done') && !snapshot.userQuestion) return false;
+  if (!snapshot.steps.some((step) => step.status === 'done')
+    && (!snapshot.userQuestion || snapshot.userQuestion.kind === 'omitted')) return false;
   if (snapshot.userQuestion && !(await matchesRef(snapshot.userQuestion, question))) return false;
   let failed = snapshot.steps.length === 0;
   for (const { provider, outputRef, status } of snapshot.steps) {
@@ -95,6 +95,8 @@ export async function matchesReplayConversation(
 }
 
 async function matchesRef(ref: RedactedValueRef, text: string): Promise<boolean> {
+  // Legacy metadata-only snapshots can corroborate providers but carry no text to compare.
+  if (ref.kind === 'omitted') return true;
   if (ref.kind === 'inline') return ref.text === text;
   return ref.kind === 'hash' && await sha256Hex(text) === ref.sha256;
 }
