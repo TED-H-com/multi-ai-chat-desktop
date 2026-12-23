@@ -80,6 +80,8 @@ pub(crate) fn check_write_size(bytes: &[u8], limit: usize) -> Result<(), String>
 
 pub fn read_settings(path: &Path) -> Result<Value, String> {
     match read_bounded(path, SETTINGS_CAP) {
+        // A blank file configures nothing and holds nothing to keep, like a missing one.
+        Ok(content) if content.trim().is_empty() => Ok(Value::Object(Map::new())),
         Ok(content) => serde_json::from_str::<Map<String, Value>>(&content)
             .map(Value::Object)
             .map_err(|error| error.to_string()),
@@ -576,7 +578,7 @@ mod tests {
         let path = dir.join("settings.json");
         let mut large = br#"{"standbyProvider":"grok"}"#.to_vec();
         large.resize(super::SETTINGS_CAP + 1, b' ');
-        for original in [&large[..], b"{broken", b"[]", b"null", b"  "] {
+        for original in [&large[..], b"{broken", b"[]", b"null"] {
             std::fs::write(&path, original).unwrap();
             assert_eq!(read_settings_for_provider_guard(&path), json!({}));
             super::save_settings(&path, json!({}), |_| Ok(()), |_, _| {}).unwrap();
@@ -590,6 +592,21 @@ mod tests {
             }));
         }
         assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 4);
+        // A blank file is not damage: no backup and no adapter refresh restart.
+        std::fs::write(&path, "  \n").unwrap();
+        assert_eq!(read_settings(&path).unwrap(), json!({}));
+        super::save_settings(
+            &path,
+            json!({}),
+            |_| Ok(()),
+            |_, _| panic!("a blank settings file is not a repair"),
+        )
+        .unwrap();
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 4);
+        for generation in 1..=3 {
+            let backup = path.with_extension(format!("json.unreadable-{generation}"));
+            assert_ne!(std::fs::read(backup).unwrap(), b"  \n");
+        }
         std::fs::remove_dir_all(dir).unwrap();
     }
 
