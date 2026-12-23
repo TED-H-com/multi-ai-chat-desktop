@@ -2781,6 +2781,45 @@ describe('injected engine input hardening', () => {
     });
   });
 
+  it.each([
+    'inputSelectors', 'sendButtonSelectors', 'responseSelectors', 'loginDetectors',
+    'loggedOutDetectors', 'thinkingDetectors', 'stopButtonSelectors',
+  ])('retains the working adapter after invalid CSS in %s', async (field) => {
+    vi.useFakeTimers();
+    const env = createEnv({ inputKind: 'textarea' });
+    const handler = await installEngine(env);
+    dispatchAdapter(handler, {
+      adapterVersion: 8,
+      timing: { doneDelayMs: 50, chunkDebounceMs: 0, statusIntervalMs: 10000, backupPollMs: 50 },
+    });
+    const bad = field === 'loggedOutDetectors' || field === 'thinkingDetectors' ? { selector: '[' } : '[';
+    expect(() => dispatchAdapter(handler, { adapterVersion: 9, [field]: ['#editor', bad] })).not.toThrow();
+    expect((window as unknown as { __MAC_ENGINE__: { adapterVersion: number } }).__MAC_ENGINE__.adapterVersion).toBe(8);
+    send(handler, 'use last good selectors');
+    await vi.advanceTimersByTimeAsync(PRE_SEND_DELAY_MS);
+    expect(env.sendButton?.clickCount).toBe(1);
+    env.input.setVisibleText('');
+    env.responses = [new ReplyElement(env.document, 'p', 'Still working')];
+    await vi.advanceTimersByTimeAsync(150);
+    expect(env.emitted.filter(m => m.action === 'RESPONSE_DONE').map(m => m.payload)).toEqual(['Still working']);
+  });
+
+  it('recovers from a malformed initial adapter without holding a send operation', async () => {
+    vi.useFakeTimers();
+    const env = createEnv({ inputKind: 'textarea' });
+    const handler = await installEngine(env);
+    dispatchAdapter(handler, { adapterVersion: 9, responseSelectors: ['['] });
+    expect((window as unknown as { __MAC_ENGINE__: { adapterVersion: number } }).__MAC_ENGINE__.adapterVersion).toBe(0);
+    send(handler, 'cannot send yet');
+    await flushMicrotasks();
+    expect(errorDone(env)?.payload).toBe('[Error: adapter not installed]');
+    dispatchAdapter(handler, { adapterVersion: 8 });
+    send(handler, 'recovered');
+    await vi.advanceTimersByTimeAsync(PRE_SEND_DELAY_MS);
+    expect(env.input.textContent).toBe('recovered');
+    expect(env.sendButton?.clickCount).toBe(1);
+  });
+
   it('FILL_DRAFT with no adapter emits adapter-not-installed DONE', async () => {
     vi.useFakeTimers();
     const env = createEnv({ inputKind: 'textarea' });
@@ -5131,6 +5170,7 @@ function splitSelectorList(selector: string, separator: ',' | ' '): string[] {
     }
     current += character;
   }
+  if (bracket || paren || quote) throw new DOMException('Unclosed selector', 'SyntaxError');
   if (current.trim()) parts.push(current.trim());
   return parts;
 }

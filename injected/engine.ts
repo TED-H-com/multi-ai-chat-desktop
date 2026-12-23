@@ -462,7 +462,28 @@ class InactiveSendOperationError extends Error {
   function installAdapter(next: AdapterConfig) {
     const state = window.__MAC_ENGINE__ as MacEngineState;
     if (adapter && next.adapterVersion < adapter.adapterVersion) return;
-    adapter = effectiveAdapter(next);
+    // Parse every fallback with this webview's CSS parser before replacing the
+    // working adapter. A detached probe avoids querying the live transcript.
+    try {
+      const candidate = effectiveAdapter(next);
+      const probe = document.createElement('div');
+      for (const detector of [
+        ...candidate.inputSelectors,
+        ...candidate.sendButtonSelectors,
+        ...candidate.responseSelectors,
+        ...candidate.loginDetectors,
+        ...(candidate.loggedOutDetectors ?? []),
+        ...(candidate.thinkingDetectors ?? []),
+        ...(candidate.stopButtonSelectors ?? []),
+      ]) {
+        probe.querySelector(typeof detector === 'string' ? detector : detector.selector);
+      }
+      probe.querySelectorAll(candidate.responseSelectors.join(', '));
+      adapter = candidate;
+    } catch {
+      logEngine('adapter update rejected: invalid selector');
+      return;
+    }
     state.adapterVersion = next.adapterVersion;
     if (statusInterval !== undefined) window.clearInterval(statusInterval);
     reportStatus();
