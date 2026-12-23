@@ -78,6 +78,28 @@ describe('M5 report diagnostics', () => {
     expect(JSON.stringify(digest)).not.toMatch(/alice|private|draft/i);
   });
 
+  it('keeps structural candidates under Tailwind container classes through the report preview', () => {
+    const main = fakeElement('MAIN', { class: 'flex @container @container/main' }, '');
+    const form = fakeElement('FORM', { class: '@md:flex @lg/main:grid' }, '', main);
+    const digest = buildReportDigest(baseAdapter, fakeEnv({
+      '#prompt': [fakeElement('TEXTAREA', {}, 'private draft', form)],
+      button: [
+        fakeElement('BUTTON', { class: '@md:block alice@example.org' }, 'private', form),
+        fakeElement('BUTTON', { class: '@container @alice' }, 'private', form),
+        fakeElement('BUTTON', { 'aria-label': '@container' }, 'private', form),
+        fakeElement('BUTTON', {}, 'private', fakeElement('DIV', { class: '@container profile' }, '', form)),
+        fakeElement('BUTTON', { class: '@md:inline-flex', id: 'send-control' }, 'Send', form),
+      ],
+    }));
+    const parsed = parseReply(JSON.stringify(digest), 'chatgpt');
+    expect(parsed.firstMissingField).toBe('sendButtonSelectors');
+    expect(parsed.candidates).toEqual([{ tag: 'button', attrs: { class: '…', id: '…' }, textLength: 4 }]);
+    const body = formatReportBody(parsed);
+    expect(body).toContain('0/1 ordered fallbacks matched');
+    expect(body).not.toContain('unmatched fallback:');
+    expect(JSON.stringify(parsed) + body).not.toMatch(/@|alice|example\.org|send-control|private|button\.send/i);
+  });
+
   it('skips password, email and username inputs and arbitrary custom tags', () => {
     const controls = [
       fakeElement('INPUT', { type: 'password' }, '', composerForm),

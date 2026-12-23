@@ -53,6 +53,7 @@ interface AdapterLike {
 export const CANDIDATE_TAGS = ['input', 'textarea', 'button', 'div', 'span', 'article', 'section', 'model-response', 'message-content'];
 export const CANDIDATE_ATTRS = ['id', 'class', 'data-testid'];
 const REGION_ATTRS = [...CANDIDATE_ATTRS, 'aria-label', 'aria-labelledby', 'name', 'type', 'autocomplete', 'title', 'href'];
+const CONTAINER_CLASS = /^@(?:container(?:\/[\w-]+)?|[\w-]+(?:\/[\w-]+)?:[^@]+)$/;
 const CANDIDATE_PROBES: Record<string, string[]> = {
   inputSelectors: ['textarea', '[contenteditable="true"]', '[role="textbox"]'],
   sendButtonSelectors: ['button', '[role="button"]'],
@@ -165,7 +166,13 @@ function isCandidate(el: ReportElement, field: string): boolean {
     for (const attr of REGION_ATTRS) {
       const value = node.getAttribute(attr);
       if (!value) continue;
-      if (/profile|account|user|avatar|e-?mail|password|login|sign[- ]?in|@/i.test(value)) return false;
+      if (/profile|account|user|avatar|e-?mail|password|login|sign[- ]?in/i.test(value)) return false;
+      // Tailwind container utilities and variants use @ as a class prefix.
+      // Keep excluding handles, addresses and @ in all other attributes.
+      if (value.includes('@')) {
+        if (attr !== 'class') return false;
+        if (value.split(/\s+/).some(token => token.includes('@') && !CONTAINER_CLASS.test(token))) return false;
+      }
       if (/composer|chat-input|input-area/i.test(value)) relevant = true;
     }
     if (tag === 'form' || tag === 'fieldset') relevant = true;
