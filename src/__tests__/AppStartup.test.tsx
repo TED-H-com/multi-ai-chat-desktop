@@ -420,6 +420,40 @@ it.each(['debate', 'consult'] as const)('finalizes interrupted %s partials on ti
   app.unmount();
 });
 
+it('shows a late Free recipient as skipped and resets it before its first restored prompt', async () => {
+  const claude = {
+    provider: 'claude' as const, webview: 'loaded' as const, login: 'logged_in' as const,
+    dom: 'ready' as const, thinking: false, lastStatusAt: 1,
+  };
+  const grok = { ...claude, provider: 'grok' as const };
+  vi.mocked(host.connections.get).mockResolvedValueOnce([claude, { ...grok, login: 'logged_out' }])
+    .mockResolvedValue([claude, grok]);
+  const app = mountApp();
+  await vi.advanceTimersByTimeAsync(0);
+  app.render().sidebar.onSelectSession(createConversationSession({
+    messages: [{ role: 'user', id: 'old', content: 'saved topic' }],
+  }));
+  const reset = vi.spyOn(host.provider, 'newSession').mockImplementation(async (provider) => {
+    if (provider === 'claude') {
+      vi.mocked(host.connections.onUpdate).mock.calls[0][0](grok);
+      app.render();
+    }
+  });
+  const send = vi.spyOn(host.provider, 'send').mockImplementation(async (provider) => {
+    publishBridgeMessage({ v: 1, action: 'RESPONSE_DONE', provider, payload: 'answer', transport: 'pull' });
+  });
+  await app.render().input.onSend('first');
+  await vi.advanceTimersByTimeAsync(0);
+  expect(send.mock.calls.map(([provider]) => provider)).toEqual(['claude']);
+  const trace = app.render().focus.processTrace;
+  expect(trace?.steps.find((step) => step.provider === 'grok')?.status).toBe('skipped');
+  await app.render().input.onSend('second');
+  await vi.advanceTimersByTimeAsync(0);
+  expect(reset.mock.calls).toEqual([['claude'], ['grok']]);
+  expect(send.mock.calls.at(-1)).toEqual(['grok', expect.stringContaining('saved topic')]);
+  app.unmount();
+});
+
 it('keeps a stopped question local across a switch and a follow-up to another provider', async () => {
   const claude = {
     provider: 'claude' as const, webview: 'loaded' as const, login: 'logged_in' as const,

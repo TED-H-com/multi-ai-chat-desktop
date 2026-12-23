@@ -28,6 +28,7 @@ export function createProcessTrace(
   targets: AIProvider[] = [],
   locale: Locale = 'en',
   presetId?: WorkflowPresetId,
+  skippedTargets: AIProvider[] = [],
 ): ProcessTraceState {
   if (mode !== 'free' || presetId === 'brainstorm') return { mode, currentStatus: '', steps: [] };
 
@@ -43,6 +44,7 @@ export function createProcessTrace(
         status: targets.length > 0 ? 'active' : 'done',
       },
       ...targets.map((provider) => responseStep(provider, 'pending', locale)),
+      ...skippedTargets.map((provider) => responseStep(provider, 'skipped', locale)),
     ],
   };
 }
@@ -80,7 +82,7 @@ export function settleProcessTrace(trace: ProcessTraceState): ProcessTraceState 
     currentStatus: '',
     steps: refreshFreeAggregate(
       trace.steps.map((step) => {
-        if (step.status === 'pending') return { ...step, status: 'skipped' };
+        if (step.status === 'pending') return { ...step, status: 'skipped', detail: undefined };
         if (step.status === 'active') return { ...step, status: 'error' };
         return step;
       }),
@@ -164,7 +166,7 @@ function responseStep(provider: AIProvider, status: ProcessTraceStepStatus, loca
     kind: 'response',
     provider,
     label: `${AI_PROVIDERS[provider].name} ${t('processTrace.response', locale)}`,
-    detail: content ? oneLinePreview(content) : t('processTrace.waitingForResponse', locale),
+    detail: content ? oneLinePreview(content) : status === 'skipped' ? undefined : t('processTrace.waitingForResponse', locale),
     content: content || undefined,
     status,
   };

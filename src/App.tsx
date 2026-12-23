@@ -1524,7 +1524,9 @@ export default function App() {
     setMessages((current) => current.map((bubble) => bubble.id === id ? { ...bubble, final: true } : bubble));
   }), []);
 
-  const executeSend = async (trimmed: string, workflowTargets: AIProvider[] | undefined, isCurrent: () => boolean) => {
+  const executeSend = async (
+    trimmed: string, workflowTargets: AIProvider[] | undefined, skippedTargets: AIProvider[], isCurrent: () => boolean,
+  ) => {
     const brainstorm = presetId === 'brainstorm';
     const previousWorkflowExecution = workflowExecutionTailRef.current;
     let releaseWorkflowExecution = () => {};
@@ -1543,7 +1545,7 @@ export default function App() {
       // Keep the submitted text even if availability changes during preflight.
       const snapshotId = createLinkedSnapshotId();
       appendWorkflowQuestion({ snapshotId, userQuestion: { text: trimmed } });
-      setProcessTrace(createProcessTrace(mode, workflowTargets ?? [], localeRef.current, presetId));
+      setProcessTrace(createProcessTrace(mode, workflowTargets ?? [], localeRef.current, presetId, skippedTargets));
       const workflowStartedAt = Date.now();
       const snapshotSettings = settingsRef.current;
       const workflowRoles = defaultRolesForPreset(mode, presetId, snapshotSettings.modeRoles);
@@ -1681,15 +1683,16 @@ export default function App() {
 
     // A selected provider can become ready while another provider resets.
     // Leave it pending for its own reset before sharing this conversation.
-    const workflowTargets = serialGraph ? undefined : freeModeTargets(targets, statesRef.current)
-      .filter((provider) => !pendingProviderResetRef.current.has(provider));
+    const readyTargets = serialGraph ? undefined : freeModeTargets(targets, statesRef.current);
+    const skippedTargets = readyTargets?.filter((provider) => pendingProviderResetRef.current.has(provider)) ?? [];
+    const workflowTargets = readyTargets?.filter((provider) => !skippedTargets.includes(provider));
     if (workflowTargets?.length === 0) {
       setWorkflowStatus(translate('input.sendFailed'));
       setIsProcessing(false);
       return false;
     }
 
-    void executeSend(trimmed, workflowTargets, isCurrent);
+    void executeSend(trimmed, workflowTargets, skippedTargets, isCurrent);
     return true;
   };
 
