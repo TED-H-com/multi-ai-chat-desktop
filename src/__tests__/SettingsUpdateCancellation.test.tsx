@@ -49,16 +49,6 @@ describe('fetchLatestRelease abort signal', () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(fetchMock.mock.calls[0]?.[1]?.signal).toBe(controller.signal);
   });
-
-  it('does not start fetch when aborted between version and release lookup', async () => {
-    const controller = new AbortController();
-    const fetchMock = vi.fn();
-    vi.stubGlobal('fetch', fetchMock);
-    const isCurrent = () => !controller.signal.aborted;
-    controller.abort();
-    if (isCurrent()) await fetchLatestRelease(undefined, controller.signal);
-    expect(fetchMock).not.toHaveBeenCalled();
-  });
 });
 
 describe('SettingsModal update-check abort wiring', () => {

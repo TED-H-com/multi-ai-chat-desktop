@@ -4,6 +4,7 @@ import type { AIProvider, ProviderState } from '../../shared/types';
 import { host } from '../host';
 import { t } from '../i18n/t';
 import { SettingsModal } from '../ui/SettingsModal';
+import * as updateCheck from '../ui/updateCheck';
 import { defaultSettings, type AppSettings } from '../ui/settingsModel';
 import { createSettingsPersistence } from '../ui/settingsPersistence';
 
@@ -68,6 +69,31 @@ function harness(initial: AppSettings) {
   };
   return { render, onSaved, onClose };
 }
+
+it('does not start fetch when aborted between version and release lookup', async () => {
+  vi.useFakeTimers();
+  vi.stubGlobal('window', { setTimeout, clearTimeout });
+  const fetchMock = vi.fn();
+  vi.stubGlobal('fetch', fetchMock);
+  // The helper also checks for aborts, so observe calls to it as well as network requests.
+  const lookup = vi.spyOn(updateCheck, 'fetchLatestRelease');
+  let resolveVersion!: (version: string) => void;
+  const version = vi.spyOn(host.app, 'version').mockReturnValue(new Promise((resolve) => { resolveVersion = resolve; }));
+  const ui = harness(defaultSettings());
+  const tree = ui.render();
+  const click = (label: string) => control(tree, (element) =>
+    element.type === 'button' && element.props.children === label)!.props.onClick!();
+
+  click(t('settings.checkForUpdates', 'en'));
+  expect(version).toHaveBeenCalledOnce();
+  await click(t('settings.close', 'en'));
+  expect(ui.onClose).toHaveBeenCalledOnce();
+  expect(vi.getTimerCount()).toBe(0);
+  resolveVersion('1.9.8');
+  await vi.advanceTimersByTimeAsync(0);
+  expect(lookup).not.toHaveBeenCalled();
+  expect(fetchMock).not.toHaveBeenCalled();
+});
 
 it('aborts a stalled update check and makes the Settings action available again', async () => {
   vi.useFakeTimers();
