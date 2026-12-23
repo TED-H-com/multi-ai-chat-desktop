@@ -6,6 +6,7 @@ import { modeName } from '../i18n/modes';
 import type { Locale } from '../i18n/resolve';
 import { formatI18n, t } from '../i18n/t';
 import { sha256Hex } from '../workflow/sessionCheckpoint';
+import { createConversationSession } from '../ui/conversationSessions';
 import { SessionCheckpointNotice } from '../ui/SessionCheckpointNotice';
 import {
   clearStartupSessionCheckpointNotice,
@@ -101,6 +102,29 @@ describe('SessionCheckpointNotice', () => {
     for (const userQuestion of [snapshot.userQuestion, { kind: 'hash', sha256: checkpoint.questionHash }]) {
       vi.mocked(host.snapshot.load).mockResolvedValue(JSON.stringify({ ...snapshot, userQuestion }));
       await expect(loadStartupSessionCheckpointNotice()).resolves.toMatchObject({ checkpoint, replaySnapshot: info });
+    }
+  });
+
+  it('offers metadata-only recovery only for one linked question matching the checkpoint digest', async () => {
+    const { checkpoint, info, snapshot } = await recoveryFixture();
+    const omitted = { ...snapshot, redactionTier: 'metadata-only', userQuestion: { kind: 'omitted', tier: 'metadata-only' } };
+    vi.mocked(host.snapshot.load).mockResolvedValue(JSON.stringify(omitted));
+    const question = { id: 'user-' + info.id, role: 'user' as const, content: 'B' };
+    const session = createConversationSession({ id: 'original', messages: [question] });
+    const getItem = vi.fn().mockReturnValue(JSON.stringify([session]));
+    vi.stubGlobal('window', { localStorage: { getItem } });
+    try {
+      await expect(loadStartupSessionCheckpointNotice()).resolves.toEqual({ checkpoint, replaySnapshot: info });
+      for (const history of [
+        [], [session, { ...session, id: 'duplicate' }],
+        [{ ...session, messages: [{ ...question, content: 'A' }] }],
+        [{ ...session, messages: [{ ...question, id: 'unrelated' }] }],
+      ]) {
+        getItem.mockReturnValue(JSON.stringify(history));
+        expect((await loadStartupSessionCheckpointNotice())?.replaySnapshot).toBeUndefined();
+      }
+    } finally {
+      vi.unstubAllGlobals();
     }
   });
 

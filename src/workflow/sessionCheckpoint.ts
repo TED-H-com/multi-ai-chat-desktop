@@ -38,7 +38,7 @@ export function beginSessionCheckpoint({
   graphVersion,
   mode,
   question,
-}: BeginSessionCheckpointParams): void {
+}: BeginSessionCheckpointParams): string {
   const now = nowIso();
   generation += 1;
   const checkpointGeneration = generation;
@@ -56,16 +56,17 @@ export function beginSessionCheckpoint({
   hashPatch = sha256Hex(question)
     .then((questionHash) => {
       if (generation !== checkpointGeneration || !currentCheckpoint) return;
+      // The digest may finish after a failed snapshot. It is not a new step.
       currentCheckpoint = {
         ...currentCheckpoint,
         questionHash,
-        updatedAt: nowIso(),
       };
       saveCurrentCheckpoint('save');
     })
     .catch((reason: unknown) => {
       recordSessionCheckpointFailure('hash', reason);
     });
+  return now;
 }
 
 export function updateSessionCheckpoint(patch: UpdateSessionCheckpointParams): void {

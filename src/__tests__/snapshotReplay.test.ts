@@ -700,6 +700,34 @@ describe('snapshot replay', () => {
     await expect(replaySnapshot({ ...input, question: 'B' })).resolves.toMatchObject({ ok: true });
   });
 
+  it('rechecks metadata-only recovery against the digest, the local link and the active conversation', async () => {
+    const snapshot = buildSnapshot({ redactionTier: 'metadata-only', snapshotId: 'snapshot-linked-recovery' });
+    const checkpoint = {
+      graphId: snapshot.graphId, graphVersion: snapshot.graphVersion, mode: 'debate' as const,
+      questionHash: await sha256Hex('B'), stepIndex: 1, startedAt: snapshot.createdAt, updatedAt: snapshot.completedAt!,
+    };
+    const input = { snapshotId: snapshot.snapshotId, checkpoint };
+    vi.mocked(host.snapshot.load).mockResolvedValue(JSON.stringify(snapshot));
+    const messages = [{ id: 'user-' + snapshot.snapshotId, role: 'user' as const, content: 'B' }];
+    const session = createConversationSession({ id: 'original', messages });
+    const getItem = vi.fn().mockReturnValue(JSON.stringify([session]));
+    vi.stubGlobal('window', { localStorage: { getItem } });
+    const prepareReplay = vi.fn().mockResolvedValueOnce('wrong-conversation').mockResolvedValue(undefined);
+    try {
+      await expect(replaySnapshot(input, { prepareReplay })).resolves.toMatchObject({ blocked: 'question-required' });
+      await expect(replaySnapshot({ ...input, question: 'A' }, { prepareReplay })).resolves.toMatchObject({ blocked: 'checkpoint-mismatch' });
+      getItem.mockReturnValueOnce('[]');
+      await expect(replaySnapshot({ ...input, question: 'B' }, { prepareReplay })).resolves.toMatchObject({ blocked: 'checkpoint-mismatch' });
+      expect(prepareReplay).not.toHaveBeenCalled();
+      await expect(replaySnapshot({ ...input, question: 'B' }, { prepareReplay })).resolves.toMatchObject({ blocked: 'wrong-conversation' });
+      expect(host.provider.send).not.toHaveBeenCalled();
+      await expect(replaySnapshot({ ...input, question: 'B' }, { prepareReplay })).resolves.toMatchObject({ ok: true });
+      expect(host.provider.send).toHaveBeenCalled();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it('never substitutes legacy text for a missing link or an omitted question', async () => {
     const messages = [
       { id: 'user-old', role: 'user' as const, content: 'private question' },

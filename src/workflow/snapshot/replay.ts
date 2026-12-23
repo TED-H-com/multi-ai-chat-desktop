@@ -3,6 +3,7 @@ import type { AIProvider } from '../../../shared/types';
 import { getRuntimeAppVersion } from '../../appVersion';
 import { host } from '../../host';
 import type { Locale } from '../../i18n/resolve';
+import { loadConversationSessions } from '../../ui/conversationSessions';
 import { executeGraph, preflightGraph, resolveRequiredRoles, workflowGraphs } from '../graph';
 import type { WorkflowGraph } from '../graph';
 import type { PreflightResult } from '../preflight';
@@ -12,7 +13,7 @@ import { responseLanguagePolicyFromPrompt, type ResponseLanguagePolicy } from '.
 import { sha256Hex, type SessionCheckpoint } from '../sessionCheckpoint';
 import { isSendable } from '../sendability';
 import { getLastSnapshot } from './recorder';
-import { createLinkedSnapshotId } from './conversation';
+import { createLinkedSnapshotId, linkedQuestions } from './conversation';
 import type { ExecutionSnapshot, RedactedValueRef } from './types';
 import { isSnapshotRedactionTier } from './types';
 
@@ -242,7 +243,7 @@ export async function matchesCheckpoint(
 ): Promise<boolean> {
   if (snapshot.graphId !== checkpoint.graphId || snapshot.graphVersion !== checkpoint.graphVersion) return false;
   if (!/^[a-f0-9]{64}$/.test(checkpoint.questionHash)) return false;
-  // The executor starts the checkpoint just before recording the snapshot and
+  // The executor starts the checkpoint with the snapshot and
   // writes the completed snapshot only after the final checkpoint update.
   const created = Date.parse(snapshot.createdAt);
   const updated = Date.parse(checkpoint.updatedAt);
@@ -250,6 +251,14 @@ export async function matchesCheckpoint(
   if (snapshot.completedAt !== undefined && !(Date.parse(snapshot.completedAt) >= updated)) return false;
   const ref = snapshot.userQuestion;
   if (ref.truncated) return false;
+  if (ref.kind === 'omitted' && snapshot.redactionTier === 'metadata-only') {
+    // Re-read on replay as well as startup. The snapshot itself must never
+    // acquire question text or a digest at this tier.
+    const links = linkedQuestions(snapshot.snapshotId, loadConversationSessions());
+    if (links.length !== 1 || !links[0].content) return false;
+    if (question !== undefined && question !== links[0].content) return false;
+    return await sha256Hex(links[0].content) === checkpoint.questionHash;
+  }
   const hash = ref.kind === 'hash' ? ref.sha256
     : ref.kind === 'inline' && ref.text ? await sha256Hex(ref.text) : undefined;
   return hash === checkpoint.questionHash && (question === undefined || await sha256Hex(question) === hash);

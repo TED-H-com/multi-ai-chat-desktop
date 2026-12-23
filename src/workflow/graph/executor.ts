@@ -92,13 +92,14 @@ export interface ExecuteGraphOptions {
 export async function executeGraph(graph: WorkflowGraph, params: ExecuteGraphParams, options: ExecuteGraphOptions = {}): Promise<void> {
   assertValidGraph(graph);
   const context = createExecutionContext(graph, params);
-  beginSessionCheckpoint({
+  const createdAt = beginSessionCheckpoint({
     graphId: graph.id,
     graphVersion: graph.version ?? 1,
     mode: checkpointMode(graph),
     question: context.question,
   });
   const startedSnapshot = beginSnapshot({
+    createdAt,
     snapshotId: options.snapshotId,
     graph,
     question: context.question,
