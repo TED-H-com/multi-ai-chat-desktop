@@ -2012,7 +2012,7 @@ export default function App() {
   const prepareReplay: PrepareReplay = async (snapshot, question, participants) => {
     const generation = workflowExecutionGenerationRef.current;
     const isCurrent = () => generation === workflowExecutionGenerationRef.current && currentSessionRef.current === activeSessionId;
-    const matches = await matchesReplayConversation(snapshot, question, activeSessionId, messages, sessions);
+    const matches = await matchesReplayConversation(snapshot, question, activeSessionId, messages, sessions, participants);
     if (!matches || !isCurrent()) return 'wrong-conversation';
     if (!(await prepareProviderSessions(participants, isCurrent))) return 'reset-failed';
     if (!isCurrent()) return 'wrong-conversation';

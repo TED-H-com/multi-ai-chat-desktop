@@ -745,6 +745,49 @@ describe('snapshot replay', () => {
     expect(await matchesReplayConversation({ ...snapshot, steps: [] }, user.content, 'a', [user], sessions)).toBe(false);
   });
 
+  it('needs a reply from every recorded and addressed provider when a v1.9.8 run stored no question', async () => {
+    const user = { id: 'user-old', role: 'user' as const, content: 'private question' };
+    const reply = { id: 'ai', role: 'ai' as const, provider: 'claude', content: 'answer' };
+    const failure = { ...reply, id: 'ai-2', provider: 'grok', content: '[Error: adapter not installed]' };
+    const session = { ...createConversationSession({ id: 'a', now: 1 }), updatedAt: Date.parse('2026-07-07') };
+    const omitted = omittedRef('metadata-only');
+    const snapshot = buildSnapshot({
+      graphId: 'free', graphVersion: 2, roleMap: {}, redactionTier: 'metadata-only',
+      steps: [
+        step('fanout:0', { provider: 'claude', input: omitted, output: omitted }),
+        { ...step('fanout:1', { provider: 'grok', input: omitted, output: omitted }), status: 'error' },
+      ],
+    });
+    const matches = (replies: typeof reply[], participants?: string[], recorded = snapshot) =>
+      matchesReplayConversation(recorded, user.content, 'a', [user, ...replies], [session], participants);
+    // The rejected Grok send left no bubble, so nothing ties Grok to this turn.
+    expect(await matches([reply])).toBe(false);
+    expect(await matches([reply, failure])).toBe(true);
+    expect(await matches([reply, failure], ['claude', 'grok'])).toBe(true);
+    expect(await matches([reply, failure], ['claude', 'gemini'])).toBe(false);
+    // A recorded question still explains a rejected send without a bubble.
+    expect(await matches([reply], ['claude', 'grok'], { ...snapshot, userQuestion: inlineRef(user.content) })).toBe(true);
+  });
+
+  it('never lets a failure stand in for a completed v1.9.8 reply whose text was not stored', async () => {
+    const user = { id: 'user-old', role: 'user' as const, content: 'private question' };
+    const reply = { id: 'ai', role: 'ai' as const, provider: 'claude', content: 'answer' };
+    const rejection = { ...reply, id: 'rejected', content: '[Error: claude send was not accepted; draft is still in composer]' };
+    const session = { ...createConversationSession({ id: 'a', now: 1 }), updatedAt: Date.parse('2026-07-07') };
+    const omitted = omittedRef('metadata-only');
+    const snapshot = buildSnapshot({
+      graphId: 'free', graphVersion: 2, roleMap: {}, redactionTier: 'metadata-only',
+      steps: [step('fanout:0', { provider: 'claude', input: omitted, output: omitted })],
+    });
+    const matches = (...replies: typeof reply[]) =>
+      matchesReplayConversation(snapshot, user.content, 'a', [user, ...replies], [session]);
+    expect(await matches(rejection, reply)).toBe(true);
+    expect(await matches(rejection)).toBe(false);
+    expect(await matches({ ...reply, content: '[Error: offline]' })).toBe(false);
+    expect(await matches({ ...reply, content: 'Error: ENOENT' })).toBe(false);
+    expect(await matches(rejection, { ...reply, content: '[Error: offline]' })).toBe(false);
+  });
+
   it('never substitutes legacy text for a missing link', async () => {
     const messages = [
       { id: 'user-old', role: 'user' as const, content: 'private question' },

@@ -39,6 +39,7 @@ export async function matchesReplayConversation(
   activeSessionId: string,
   messages: readonly ConversationSessionMessage[],
   sessions: readonly ConversationSession[],
+  participants: readonly string[] = [],
 ): Promise<boolean> {
   const links = linkedQuestions(snapshot.snapshotId, sessions.map((session) =>
     session.id === activeSessionId ? { ...session, messages: [...messages] } : session));
@@ -73,8 +74,15 @@ export async function matchesReplayConversation(
   }
   // A first-step failure may have no provider bubble. In that case the
   // snapshot itself must corroborate the unique question.
-  if (!snapshot.steps.some((step) => step.status === 'done')
-    && (!snapshot.userQuestion || snapshot.userQuestion.kind === 'omitted')) return false;
+  const omitted = snapshot.userQuestion?.kind === 'omitted';
+  if (!snapshot.steps.some((step) => step.status === 'done') && (!snapshot.userQuestion || omitted)) return false;
+  if (omitted) {
+    // Nothing recorded can confirm the retyped question, so the turn must show
+    // a reply from every recorded provider and from everyone a replay reaches.
+    const seen = new Set(replies.map((reply) => reply.provider));
+    const recipients = [...snapshot.steps.map((step) => step.provider), ...participants];
+    if (recipients.some((provider) => provider !== undefined && !seen.has(provider))) return false;
+  }
   if (snapshot.userQuestion && !(await matchesRef(snapshot.userQuestion, question))) return false;
   let failed = snapshot.steps.length === 0;
   for (const { provider, outputRef, status } of snapshot.steps) {
@@ -88,11 +96,15 @@ export async function matchesReplayConversation(
     }
     if (index < 0) return false;
     let [reply] = replies.splice(index, 1);
-    // v1.9.8 kept both bubbles for an automatic retry but recorded only the final answer.
-    const error = status === 'done' && provider && providerResponseError(provider, reply.content);
-    if (error && isRetryableSendRejection(error)) {
-      const retry = replies.findIndex((next) => next.provider === provider);
-      if (retry >= 0) [reply] = replies.splice(retry, 1);
+    if (status === 'done') {
+      // v1.9.8 kept both bubbles for an automatic retry but recorded only the final answer.
+      const error = provider && providerResponseError(provider, reply.content);
+      if (error && isRetryableSendRejection(error)) {
+        const retry = replies.findIndex((next) => next.provider === provider);
+        if (retry >= 0) [reply] = replies.splice(retry, 1);
+      }
+      // v1.9.8 stored such a reply as an error step, so it cannot stand in for an omitted answer.
+      if (/^\[Error:\s*[\s\S]*?\]$/.test(reply.content) || reply.content.startsWith('Error:')) return false;
     }
     if (!(await matchesRef(outputRef, reply.content))) return false;
   }
