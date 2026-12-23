@@ -394,10 +394,7 @@ fn save_settings(
     let previous = read_settings(path);
     // The UI may still be saving defaults even if the file is readable again.
     let repair = previous.is_err() || fell_back.load(Ordering::Relaxed);
-    let readable = previous.is_ok();
     let previous = previous.unwrap_or_else(|_| Value::Object(Map::new()));
-    // A file that now reads as blank or empty holds nothing to keep.
-    let keep = !readable || previous.as_object().is_some_and(|map| !map.is_empty());
     let mut settings = normalize_settings_value(settings);
     // The current settings form does not edit the legacy adapter channel.
     if settings.get("adapterChannel").is_none() {
@@ -414,8 +411,14 @@ fn save_settings(
     // replace happens only after the WebView close succeeds.
     write_atomic_before_replace(path, &bytes, || {
         close_standby(standby_provider)?;
-        if repair && keep {
-            preserve_unreadable_settings(path, readable);
+        if repair {
+            // Judge the file that is about to be replaced: it may have changed since the read
+            // above. One that reads as blank or empty holds nothing to keep.
+            let current = read_settings(path);
+            let readable = current.is_ok();
+            if !current.is_ok_and(|value| value.as_object().is_some_and(Map::is_empty)) {
+                preserve_unreadable_settings(path, readable);
+            }
         }
         Ok(())
     })?;
@@ -727,6 +730,29 @@ mod tests {
             );
         }
         assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 4);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn settings_restored_while_a_repair_save_is_under_way_are_backed_up() {
+        let dir = unique_path("restored-during-save");
+        std::fs::create_dir(&dir).unwrap();
+        let path = dir.join("settings.json");
+        let restored = br#"{"language":"ja"}"#;
+        let fell_back = super::AtomicBool::new(true);
+        // The damaged file is gone when the save starts. Its replacement arrives before the write.
+        super::save_settings(
+            &path,
+            &fell_back,
+            json!({}),
+            |_| std::fs::write(&path, restored).map_err(|error| error.to_string()),
+            |_, _| {},
+        )
+        .unwrap();
+        assert_eq!(
+            std::fs::read(path.with_extension("json.unreadable-1")).unwrap(),
+            restored
+        );
         std::fs::remove_dir_all(dir).unwrap();
     }
 
