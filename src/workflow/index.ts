@@ -1,10 +1,11 @@
 import type { AIProvider, ChatMode, ModeRoles, WorkflowPresetId } from '../../shared/types';
 import { AI_PROVIDERS, DEFAULT_FREE_TARGET_PROVIDERS } from '../../shared/constants';
 import { getRuntimeAppVersion } from '../appVersion';
+import { onBridgeMessage } from '../bridge/bus';
 import { host } from '../host';
 import type { Locale } from '../i18n/resolve';
 import { formatI18n, t } from '../i18n/t';
-import { abortWorkflow, getInFlightProviders } from './cancel';
+import { abortWorkflow, checkAborted, getInFlightProviders } from './cancel';
 import { emitSystemError, sendWorkflowStatus } from './events';
 import { executeGraph, preflightGraph, workflowGraphs } from './graph';
 import type { PreflightResult } from './preflight';
@@ -44,8 +45,14 @@ let activeWorkflowRun: ActiveWorkflowRun | undefined;
 let workflowStartGate = Promise.resolve();
 
 export async function runWorkflow(params: RunWorkflowParams): Promise<RunWorkflowResult> {
-  const run = await beginWorkflowRun();
+  // The start gate can wait for a previous run. Its eventual reset must not erase Stop.
+  let cancelled = false;
+  const unsubscribe = onBridgeMessage((message) => {
+    if (message.action === 'CANCEL_WORKFLOW') cancelled = true;
+  });
+  const run = await beginWorkflowRun().finally(unsubscribe);
   try {
+    if (cancelled) return { ok: true };
     return await runPreparedWorkflow(params);
   } finally {
     run.finish();
@@ -73,6 +80,7 @@ async function runPreparedWorkflow({
   };
   try {
     const appVersion = await getRuntimeAppVersion();
+    checkAborted();
     const graphOptions = {
       onSnapshotComplete: (snapshot: Parameters<typeof persistSnapshotIfEnabled>[0]) => {
         onSnapshotRecorded?.(snapshot.snapshotId);
@@ -84,6 +92,7 @@ async function runPreparedWorkflow({
     const common = { text, context, checkpoints, locale, responseLanguagePolicy };
     if (graph.preflight.kind === 'free') {
       const snapshot = await host.connections.get();
+      checkAborted();
       const sendable = new Set(snapshot.filter(isSendable).map((state) => state.provider));
       const active = activeProviders ?? DEFAULT_FREE_TARGET_PROVIDERS;
       const selected = [...new Set(targets ?? sendable)].filter(
@@ -92,6 +101,7 @@ async function runPreparedWorkflow({
       await executeGraph(graph, { ...common, targets: selected }, graphOptions);
     } else {
       const preflight = await preflightGraph(graph, roles, activeProviders);
+      checkAborted();
       if (!preflight.ok) return { ok: false, preflight };
       await executeGraph(graph, { ...common, roles }, graphOptions);
     }

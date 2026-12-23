@@ -112,7 +112,7 @@ export async function executeGraph(graph: WorkflowGraph, params: ExecuteGraphPar
       // Abort point matches the old imperative handlers: checked before each step that
       // actually runs, never after the final step (placing it after the empty-batch break
       // guard avoids a post-terminal-step check that the old handlers did not have).
-      if (abortAware) checkAborted();
+      checkAborted();
 
       const status = renderBatchStatus(batch, context);
       if (status !== undefined) sendWorkflowStatus(status);
@@ -236,6 +236,7 @@ function prepareStepNode(
       nodeId,
       run: async () => {
         const startedAt = snapshotTimestamp();
+        checkAborted();
         let sendError: unknown;
         const result = await sendAndWait(provider, prompt).catch((error: unknown) => {
           sendError = error;

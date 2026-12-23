@@ -346,6 +346,33 @@ describe('workflow engine', () => {
     expect(getLastSnapshot()?.steps.every((step) => step.status === 'done')).toBe(true);
   });
 
+  it.each(['start', 'connections'])('does not send a Free question stopped during %s', async (phase) => {
+    let release!: (states: ProviderState[]) => void;
+    const snapshot = new Promise<ProviderState[]>((resolve) => { release = resolve; });
+    vi.mocked(host.connections.get).mockReturnValue(snapshot);
+    vi.mocked(host.provider.send).mockImplementation(async (provider) => publishBridgeMessage(done(provider)));
+    const run = runWorkflow({ text: 'cancel me', mode: 'free' });
+    if (phase === 'connections') {
+      await vi.advanceTimersByTimeAsync(0);
+      expect(host.connections.get).toHaveBeenCalledOnce();
+    }
+    publishBridgeMessage({ v: 1, action: 'CANCEL_WORKFLOW', transport: 'local' });
+    release(providers.map((provider) => state(provider)));
+    await run;
+    expect(host.provider.send).not.toHaveBeenCalled();
+    expect(getInFlightProviders()).toEqual([]);
+    expect(getLastSnapshot()).toBeUndefined();
+  });
+
+  it('checks cancellation before each Free dispatch even within the same batch', async () => {
+    vi.mocked(host.provider.send).mockImplementation(async (provider) => {
+      publishBridgeMessage({ v: 1, action: 'CANCEL_WORKFLOW', transport: 'local' });
+      publishBridgeMessage(done(provider));
+    });
+    await runWorkflow({ text: 'cancel fan-out', mode: 'free', targets: ['claude', 'grok'] });
+    expect(host.provider.send).toHaveBeenCalledTimes(1);
+  });
+
   it('free mode sends only selected sendable targets and treats an empty target list as no-op', async () => {
     const statuses: string[] = [];
     const unsubscribe = onBridgeMessage((message) => {
