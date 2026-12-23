@@ -178,6 +178,30 @@ describe('conversation sessions', () => {
     });
   });
 
+  it('keeps new conversations and their answers when a full history is ahead of the clock', () => {
+    const messages = [{ id: 'user', role: 'user' as const, content: 'question' }];
+    const now = Date.now();
+    const future = Array.from({ length: MAX_CONVERSATION_SESSIONS }, (_, index) =>
+      session(`future-${index}`, now + 31_536_000_000 + index, { messages }));
+    const { active, sessions } = beginNewConversationSession({
+      sessions: future, activeSessionId: future[29].id, messages, mode: 'free', now,
+    });
+    expect(sessions).toHaveLength(MAX_CONVERSATION_SESSIONS);
+    expect(sessions).toContainEqual(active);
+    const answered = [...messages, { id: 'reply', role: 'ai' as const, content: 'final answer', final: true }];
+    const next = upsertConversationSession(sessions, { ...active, messages: answered });
+    const storage = memoryStorage();
+    const saved = saveConversationSessionsWithQuotaRecovery(next, storage, active.id);
+    expect(saved.saved).toBe(true);
+    const current = saved.sessions.find(({ id }) => id === active.id)!;
+    expect(sessionContentChanged(current, answered, 'free')).toBe(false);
+    const loaded = loadConversationSessions(storage);
+    expect(loaded[0]).toEqual(current);
+    const second = beginNewConversationSession({ sessions: loaded, activeSessionId: active.id, messages: answered, mode: 'free' });
+    expect(second.sessions).toContainEqual(second.active);
+    expect(second.sessions).toContainEqual(current);
+  });
+
   it('persists the brainstorm preset only when it is backed by free mode', () => {
     expect(
       normalizeConversationSession({
@@ -219,6 +243,17 @@ describe('conversation sessions', () => {
     expect(normalized).toHaveLength(MAX_CONVERSATION_SESSIONS);
     expect(normalized[0]).toMatchObject({ id: 's-34', title: 'newest duplicate', updatedAt: 50 });
     expect(normalized.at(-1)?.id).toBe('s-5');
+  });
+
+  it('pins the active session at the count limit even when it sorts last', () => {
+    const full = Array.from({ length: MAX_CONVERSATION_SESSIONS }, (_, i) => session(`other-${i}`, i + 1));
+    const active = session('active', 0);
+    expect(upsertConversationSession(full, active)).toContainEqual(active);
+    const storage = memoryStorage();
+    const saved = saveConversationSessionsWithQuotaRecovery([...full, active], storage, active.id);
+    expect(saved.sessions).toContainEqual(active);
+    expect(loadConversationSessions(storage)).toEqual(saved.sessions);
+    expect(saved.sessions).toHaveLength(MAX_CONVERSATION_SESSIONS);
   });
 
   it('treats re-opening a conversation as unchanged so its sidebar date stays put', () => {

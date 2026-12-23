@@ -193,7 +193,7 @@ export function normalizeConversationSession(value: unknown): ConversationSessio
   };
 }
 
-export function normalizeConversationSessions(value: unknown): ConversationSession[] {
+export function normalizeConversationSessions(value: unknown, activeSessionId?: string): ConversationSession[] {
   if (!Array.isArray(value)) return [];
 
   const sessionsById = new Map<string, ConversationSession>();
@@ -204,9 +204,15 @@ export function normalizeConversationSessions(value: unknown): ConversationSessi
     if (!current || isMoreRecent(session, current)) sessionsById.set(session.id, session);
   }
 
-  return Array.from(sessionsById.values())
-    .sort(compareMostRecentFirst)
-    .slice(0, MAX_CONVERSATION_SESSIONS);
+  // After a clock correction, future dates must not crowd out every new
+  // conversation. Keep the original dates and order within each group.
+  const now = Date.now();
+  const sorted = Array.from(sessionsById.values()).sort((left, right) =>
+    Number(left.updatedAt > now) - Number(right.updatedAt > now) || compareMostRecentFirst(left, right));
+  const retained = sorted.slice(0, MAX_CONVERSATION_SESSIONS);
+  const active = activeSessionId && sessionsById.get(activeSessionId);
+  if (active && !retained.includes(active)) retained[retained.length - 1] = active;
+  return retained;
 }
 
 export function sessionContentChanged(
@@ -249,7 +255,7 @@ export function upsertConversationSession(
   return normalizeConversationSessions([
     normalizedSession,
     ...normalizedSessions.filter((candidate) => candidate.id !== normalizedSession.id),
-  ]);
+  ], normalizedSession.id);
 }
 
 export function removeConversationSession(
@@ -283,7 +289,7 @@ export function saveConversationSessionsWithQuotaRecovery(
   storage?: ConversationSessionStorage,
   activeSessionId?: string,
 ): ConversationSessionSaveResult {
-  const normalized = normalizeConversationSessions(sessions);
+  const normalized = normalizeConversationSessions(sessions, activeSessionId);
   const target = storage ?? defaultStorage();
   if (!target) {
     return { saved: false, sessions: normalized, evictedSessionIds: [], reason: 'storage-unavailable' };
