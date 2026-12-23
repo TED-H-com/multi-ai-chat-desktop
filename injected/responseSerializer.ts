@@ -26,6 +26,7 @@ interface SerializationContext {
   protectedBlocks: string[];
   omitSelector?: string;
   omitElement?: (element: Element) => boolean;
+  inMath?: boolean;
 }
 
 // The finish-time DOM read is authoritative even when the provider revised or shortened its
@@ -46,14 +47,18 @@ export function serializeResponseText(root: Element, omitSelector?: string, omit
 }
 
 function omitted(element: Element, context: SerializationContext): boolean {
-  return OMITTED_TAGS.has(tagName(element)) || Boolean(context.omitSelector && element.matches?.(context.omitSelector))
-    || Boolean(context.omitElement?.(element));
+  const tag = tagName(element);
+  if (OMITTED_TAGS.has(tag) || attribute(element, 'hidden') !== undefined) return true;
+  if (context.omitSelector && element.matches?.(context.omitSelector)) return true;
+  if (context.omitElement?.(element)) return true;
+  return !context.inMath && attribute(element, 'aria-hidden') === 'true' && !isMathRoot(element, tag);
 }
 
 // Specialized formats need literal text, including indentation. Reading textContent
 // wholesale would reintroduce descendants skipped by the normal serializer.
 function literalText(element: Element, context: SerializationContext): string {
-  if (!context.omitSelector || !element.childNodes) return element.textContent ?? '';
+  if (!element.childNodes) return element.textContent ?? '';
+  if (!context.inMath && isMathRoot(element, tagName(element))) context = { ...context, inMath: true };
   let text = '';
   for (const child of element.childNodes) {
     if (child.nodeType === TEXT_NODE) text += child.textContent ?? '';
@@ -72,7 +77,6 @@ function serializeNode(node: Node, context: SerializationContext): string {
   const tag = tagName(element);
   if (omitted(element, context)) return '';
   if (isMathRoot(element, tag)) return mathText(element, tag, context);
-  if (attribute(element, 'aria-hidden') === 'true') return '';
   if (!element.childNodes) return normalizeText(element.textContent ?? '');
 
   if (tag === 'BR') return '\n';
@@ -108,6 +112,7 @@ function isMathRoot(element: Element, tag: string): boolean {
 }
 
 function mathText(element: Element, tag: string, context: SerializationContext): string {
+  context = { ...context, inMath: true };
   const tex = texAnnotation(element, context)?.trim();
   if (tex) {
     const display =
@@ -231,6 +236,7 @@ function serializeTableCellChildren(element: Element, context: SerializationCont
     const tag = tagName(childElement);
     if (omitted(childElement, context)) continue;
     if (tag === 'BR') output += ' ';
+    else if (isMathRoot(childElement, tag)) output += ` ${mathText(childElement, tag, context)} `;
     else output += ` ${serializeTableCellChildren(childElement, context)} `;
   }
   return output;
@@ -239,7 +245,7 @@ function serializeTableCellChildren(element: Element, context: SerializationCont
 function protectCodeBlock(element: Element, context: SerializationContext): string {
   const codeElement = firstDescendantByTag(element, 'CODE', context);
   const code = preformattedText(codeElement ?? element, context).replace(/\r\n?/g, '\n');
-  if (!code && context.omitSelector) return '';
+  if (!code && (context.omitSelector || element.textContent)) return '';
   const language = codeLanguage(codeElement ?? element);
   const longestFence = Math.max(0, ...Array.from(code.matchAll(/`+/g), (match) => match[0].length));
   const fence = '`'.repeat(Math.max(3, longestFence + 1));
@@ -257,7 +263,7 @@ function preformattedText(element: Element, context: SerializationContext): stri
   const rendered = (element as { innerText?: unknown }).innerText;
   if (typeof rendered !== 'string' || !rendered.includes('\n')) return raw;
   // If we dropped a preview, use rendered line breaks only when the text still agrees.
-  if (context.omitSelector && raw !== element.textContent && rendered.replace(/\n/g, '') !== raw) return raw;
+  if (raw !== element.textContent && rendered.replace(/\n/g, '') !== raw) return raw;
   return raw.trim().includes('\n') ? raw : rendered;
 }
 
