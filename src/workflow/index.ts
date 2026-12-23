@@ -98,6 +98,12 @@ async function runPreparedWorkflow({
       const selected = [...new Set(targets ?? sendable)].filter(
         (provider) => sendable.has(provider) && active.includes(provider),
       );
+      if (selected.length === 0) {
+        sendWorkflowStatus('');
+        if (!targets?.length) return { ok: true };
+        emitSystemError(t('input.sendFailed', locale ?? 'en'));
+        return { ok: false, preflight: { ok: false, unavailable: [...new Set(targets)], aliased: [] } };
+      }
       await executeGraph(graph, { ...common, targets: selected }, graphOptions);
     } else {
       const preflight = await preflightGraph(graph, roles, activeProviders);

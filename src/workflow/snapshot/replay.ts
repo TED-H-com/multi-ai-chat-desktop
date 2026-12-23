@@ -29,6 +29,7 @@ export type ReplayBlockReason =
   | 'unknown-graph'
   | 'graph-version-mismatch'
   | 'question-required'
+  | 'missing-recipients'
   | 'preflight'
   | 'not-found';
 
@@ -117,6 +118,9 @@ export function planReplay(snapshot: ExecutionSnapshot, opts: { replayWithCurren
     return { ...basePlan, blocked: 'unknown-graph', detail: { graphId: snapshot.graphId } };
   }
 
+  const targets = liveGraph.preflight.kind === 'free' ? freeTargets(snapshot) : undefined;
+  if (targets?.length === 0) return { ...basePlan, blocked: 'missing-recipients' };
+
   const currentVersion = liveGraph.version ?? 1;
   if (snapshot.graphVersion !== currentVersion && !opts.replayWithCurrentGraph) {
     return {
@@ -130,7 +134,7 @@ export function planReplay(snapshot: ExecutionSnapshot, opts: { replayWithCurren
   return {
     ...basePlan,
     graph: liveGraph,
-    targets: liveGraph.preflight.kind === 'free' ? freeTargets(snapshot) : undefined,
+    targets,
     question,
   };
 }
@@ -152,6 +156,9 @@ export async function replaySnapshot(input: ReplayInput, options: ReplayOptions 
   if (!preflight.ok) return { ok: false, blocked: 'preflight', preflight };
 
   const targets = await replayTargets(plan, options.activeProviders);
+  if (targets?.length === 0) {
+    return { ok: false, blocked: 'preflight', preflight: { ok: false, unavailable: plan.targets ?? [], aliased: [] } };
+  }
   const appVersion = await getRuntimeAppVersion();
   const responseLanguagePolicy = plan.responseLanguagePolicy ?? options.responseLanguagePolicy;
 
@@ -219,14 +226,14 @@ function retainedResponseLanguagePolicy(snapshot: ExecutionSnapshot): ResponseLa
   return undefined;
 }
 
-function freeTargets(snapshot: ExecutionSnapshot): AIProvider[] | undefined {
+function freeTargets(snapshot: ExecutionSnapshot): AIProvider[] {
   const targets: AIProvider[] = [];
   snapshot.steps.forEach((step) => {
     if (step.provider === undefined) return;
     if (!isAIProvider(step.provider)) throwSchemaError('Stored snapshot has an unsupported free target provider.');
     if (!targets.includes(step.provider)) targets.push(step.provider);
   });
-  return targets.length > 0 ? targets : undefined;
+  return targets;
 }
 
 async function replayTargets(plan: ReplayPlan, activeProviders?: readonly AIProvider[]): Promise<AIProvider[] | undefined> {
@@ -234,9 +241,7 @@ async function replayTargets(plan: ReplayPlan, activeProviders?: readonly AIProv
   const snapshot = await host.connections.get();
   const sendable = snapshot.filter(isSendable).map((state) => state.provider);
   const active = activeProviders ?? DEFAULT_FREE_TARGET_PROVIDERS;
-  return plan.targets === undefined
-    ? sendable.filter((provider) => active.includes(provider))
-    : plan.targets.filter((provider) => sendable.includes(provider) && active.includes(provider));
+  return (plan.targets ?? []).filter((provider) => sendable.includes(provider) && active.includes(provider));
 }
 
 function inlineText(ref: RedactedValueRef | undefined): string | undefined {

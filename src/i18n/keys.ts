@@ -328,6 +328,7 @@ export const I18N_KEYS = [
   'replay.unavailable',
   'replay.openLogin',
   'replay.aliasedRoles',
+  'replay.missingRecipients',
   'replay.snapshotNotFound',
   'replay.snapshotGraphUnavailable',
   'replay.blocked',

@@ -350,6 +350,7 @@ export const de: Record<I18nKey, string> = {
   'replay.unavailable': 'nicht verfügbar',
   'replay.openLogin': 'Öffnen/Anmelden',
   'replay.aliasedRoles': 'Mehrfach belegte Rollen:',
+  'replay.missingRecipients': 'Dieser Snapshot enthält keine Empfänger. Wähle die Anbieter aus und starte einen neuen Lauf.',
   'replay.snapshotNotFound': 'Snapshot nicht gefunden.',
   'replay.snapshotGraphUnavailable': 'Snapshot-Graph ist nicht verfügbar',
   'replay.blocked': 'Wiederholung blockiert:',

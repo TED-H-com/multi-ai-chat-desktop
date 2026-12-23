@@ -3,13 +3,13 @@ import type { AIProvider, BridgeMessage, ProviderState } from '../../shared/type
 import {
   DEFAULT_CODING_ROLES,
   DEFAULT_DEBATE_ROLES,
-  DEFAULT_FREE_TARGET_PROVIDERS,
   DEFAULT_ROUNDTABLE_ROLES,
   PROMPTS,
 } from '../../shared/constants';
 import { onBridgeMessage, publishBridgeMessage, resetBusForTests } from '../bridge/bus';
 import { resetBridgePullForTests } from '../bridge/pull';
 import { host } from '../host';
+import { runWorkflow } from '../workflow';
 import { resetCancelState } from '../workflow/cancel';
 import { executeGraph, workflowGraphs } from '../workflow/graph';
 import { resetWorkflowRuntimeForTests } from '../workflow/runtime';
@@ -352,47 +352,46 @@ describe('snapshot replay', () => {
     );
   });
 
-  it('falls back to the four shipped free targets when a free snapshot has no derived targets', async () => {
-    vi.mocked(host.connections.get).mockResolvedValue(providers.map((provider) => state(provider)));
+  it.each([providers, ['chatgpt', 'claude', 'gemini', 'meta'] as AIProvider[]].map((activeProviders) => ({ activeProviders })))(
+    'refuses Free replay without recorded recipients on $activeProviders',
+    async ({ activeProviders }) => {
+      vi.mocked(host.connections.get).mockResolvedValue(activeProviders.map((provider) => state(provider)));
+      const snapshot = buildSnapshot({
+        graphId: 'free',
+        graphVersion: 2,
+        roleMap: {},
+        userQuestion: inlineRef('private question'),
+        steps: [],
+      });
+
+      expect(planReplay(snapshot).blocked).toBe('missing-recipients');
+      await expect(replaySnapshot({ snapshot }, { activeProviders })).resolves.toMatchObject({
+        ok: false, blocked: 'missing-recipients',
+      });
+      expect(executeGraph).not.toHaveBeenCalled();
+      expect(host.provider.send).not.toHaveBeenCalled();
+    },
+  );
+
+  it('blocks a Free replay when its only recorded recipient is unavailable', async () => {
+    vi.mocked(host.connections.get).mockResolvedValue([state('chatgpt'), state('claude', false)]);
     const snapshot = buildSnapshot({
-      graphId: 'free',
-      graphVersion: 2,
-      roleMap: {},
-      userQuestion: inlineRef('legacy free replay'),
-      steps: [],
+      graphId: 'free', graphVersion: 2, roleMap: {}, steps: [step('fanout:0', { provider: 'claude' })],
     });
-
-    await expect(replaySnapshot({ snapshot }, {})).resolves.toMatchObject({ ok: true });
-
-    expect(planReplay(snapshot).targets).toBeUndefined();
-    expect(executeGraph).toHaveBeenCalledWith(
-      workflowGraphs.free,
-      { text: 'legacy free replay', roles: {}, targets: [...DEFAULT_FREE_TARGET_PROVIDERS] },
-      { onSnapshotComplete: undefined },
-    );
+    await expect(replaySnapshot({ snapshot })).resolves.toMatchObject({
+      ok: false, blocked: 'preflight', preflight: { unavailable: ['claude'] },
+    });
+    expect(executeGraph).not.toHaveBeenCalled();
+    expect(getLastSnapshot()).toBeUndefined();
   });
 
-  it('uses the current four-provider lineup when Meta AI is active during replay', async () => {
-    const activeProviders: AIProvider[] = ['chatgpt', 'claude', 'gemini', 'meta'];
-    vi.mocked(host.connections.get).mockResolvedValue([
-      ...activeProviders.map((provider) => state(provider)),
-      state('grok', false),
-    ]);
-    const snapshot = buildSnapshot({
-      graphId: 'free',
-      graphVersion: 2,
-      roleMap: {},
-      userQuestion: inlineRef('meta replay'),
-      steps: [],
+  it('does not create an empty run when a selected Free provider becomes unavailable', async () => {
+    vi.mocked(host.connections.get).mockResolvedValue([state('chatgpt'), state('claude', false)]);
+    await expect(runWorkflow({ text: 'private', mode: 'free', targets: ['claude'] })).resolves.toMatchObject({
+      ok: false, preflight: { unavailable: ['claude'] },
     });
-
-    await expect(replaySnapshot({ snapshot }, { activeProviders })).resolves.toMatchObject({ ok: true });
-
-    expect(executeGraph).toHaveBeenCalledWith(
-      workflowGraphs.free,
-      { text: 'meta replay', roles: {}, targets: activeProviders },
-      { onSnapshotComplete: undefined },
-    );
+    expect(executeGraph).not.toHaveBeenCalled();
+    expect(getLastSnapshot()).toBeUndefined();
   });
 
   it('drops a historical free target that is now the standby provider', async () => {

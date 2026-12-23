@@ -337,6 +337,7 @@ export const zhTW: Record<I18nKey, string> = {
   'replay.unavailable': '不可用',
   'replay.openLogin': '開啟/登入',
   'replay.aliasedRoles': '重複角色：',
+  'replay.missingRecipients': '此快照未記錄接收者。請選擇供應商並重新執行。',
   'replay.snapshotNotFound': '找不到 snapshot。',
   'replay.snapshotGraphUnavailable': 'Snapshot graph 不可用',
   'replay.blocked': '重播被阻擋：',
