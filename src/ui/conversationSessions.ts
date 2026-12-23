@@ -311,8 +311,10 @@ export function saveConversationSessionsWithQuotaRecovery(
         if ((typeof previous === 'string' && previous.trim()) || (isRecord(previous) && Object.keys(previous).length)) {
           try {
             target.setItem(CONVERSATION_SESSIONS_STORAGE_KEY + ':corrupt', stored);
-          } catch {
-            // Replacing damaged history can still succeed when duplicating it fails.
+          } catch (error) {
+            // Replacing damaged history can still succeed when duplicating it fails,
+            // but only messages are worth its last copy.
+            if (!normalized.some(({ messages }) => messages.length > 0)) throw error;
           }
         }
         previous = [];

@@ -489,6 +489,29 @@ describe('conversation sessions', () => {
     expect(loadConversationSessions(storage)).toEqual([fresh]);
   });
 
+  it.each(['quota', 'permission'])('keeps damaged history that cannot be backed up until there are messages to save (%s)', (failure) => {
+    const damaged = '[{"content":"' + 'x'.repeat(700);
+    const storage = memoryStorage(damaged);
+    const attempts: string[] = [];
+    const limited = {
+      getItem: (key: string) => storage.getItem(key),
+      setItem: (key: string, value: string) => {
+        attempts.push(key);
+        const backup = key !== CONVERSATION_SESSIONS_STORAGE_KEY;
+        if (backup && failure === 'permission') throw new Error('backup denied');
+        if (value.length + (backup ? storage.value!.length : 0) > 1000) throw new DOMException('full', 'QuotaExceededError');
+        storage.setItem(key, value);
+      },
+    };
+    // A new or mode-changed chat without messages is not worth the only copy of the damaged value.
+    const blank = [session('blank', 20), session('older-blank', 10)];
+    expect(saveConversationSessionsWithQuotaRecovery(blank, limited)).toEqual({
+      saved: false, sessions: blank, evictedSessionIds: [], reason: failure === 'quota' ? 'quota' : 'write-error',
+    });
+    expect(attempts).toEqual([CONVERSATION_SESSIONS_STORAGE_KEY + ':corrupt']);
+    expect(storage.value).toBe(damaged);
+  });
+
   it('reports the live write error when both the backup and the save fail', () => {
     const storage = {
       getItem: () => '{broken',
@@ -497,7 +520,8 @@ describe('conversation sessions', () => {
         throw new Error('write denied');
       },
     };
-    expect(saveConversationSessionsWithQuotaRecovery([session('empty', 10)], storage)).toMatchObject({
+    const fresh = session('fresh', 10, { messages: [{ id: 'q', role: 'user', content: 'save me' }] });
+    expect(saveConversationSessionsWithQuotaRecovery([fresh], storage)).toMatchObject({
       saved: false, reason: 'write-error', evictedSessionIds: [],
     });
   });
