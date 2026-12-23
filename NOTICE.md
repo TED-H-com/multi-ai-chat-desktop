@@ -1,6 +1,6 @@
 # Notices
 
-Multi-AI Chat Desktop is distributed under the [MIT License](./LICENSE).
+Multi-AI Chat Desktop is distributed under the [MIT License](./LICENSE). The AI-Sister commemorative theme artwork is the exception: it is included and redistributed with the rights holder's permission for this project and is not offered for independent reuse under the MIT License. See [`src/assets/themes/ai-sister/NOTICE.md`](./src/assets/themes/ai-sister/NOTICE.md).
 
 Portions of this project adapt MIT-licensed ideas or implementation patterns from:
 

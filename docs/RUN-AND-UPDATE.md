@@ -14,7 +14,7 @@
 ### 方法一：直接執行（開發模式）
 
 ```sh
-pnpm install
+pnpm install --frozen-lockfile
 pnpm build:injected   # 產生 src-tauri/gen/injected 的注入腳本
 pnpm tauri dev        # 第一次 Rust 編譯較久，完成後自動開啟視窗
 ```
@@ -40,8 +40,8 @@ node scripts/agent/stop.mjs --json       # 停止
 
 ```sh
 git pull
-pnpm install          # lockfile 有變更時同步 dependencies
-pnpm build:injected   # 注入腳本有變更時必須重建
+pnpm install --frozen-lockfile  # lockfile 有變更時同步 dependencies
+pnpm build:injected             # 注入腳本有變更時必須重建
 pnpm tauri dev
 ```
 

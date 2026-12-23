@@ -4,16 +4,15 @@ Before opening a pull request, read [`SECURITY.md`](./SECURITY.md) and the curre
 
 ## Adapter PR SOP
 
-Adapters live in `adapters/*.json` and must validate against `adapters/schema.json`.
+Adapters live in `adapters/*.json` and must validate against `adapters/schema.json`. Bundled adapters are also **seed-locked**: `scripts/check-adapters.mjs` (executed by `pnpm verify` and CI) compares each bundled `adapters/<provider>.json` against the normative seed tables in [`docs/SPEC.md`](./docs/SPEC.md) §5.1 (and §5.2 for `meta`). Because `docs/SPEC.md` is maintainer-controlled, bumping an adapter JSON on its own always fails CI.
 
-For selector updates:
-1. Change only the affected provider adapter unless a schema change is intentional.
-2. Preserve ordered selector semantics; first match wins.
-3. Keep `schemaVersion` unchanged unless parser compatibility changes.
-4. Increment `adapterVersion` for content updates.
-5. Keep `urls.app`, `urls.login`, `urls.match`, and `urls.ssoMatch` inside the URL scopes bundled with the installed app. New or broader scopes require an app release and security review; remote hot updates are rejected if they expand them.
-6. Smoke-test login, prompt insertion, automatic send, completion detection, response capture, and new-session behavior. Check image-only completion when supported.
-7. Run `pnpm verify` and `cargo test --manifest-path src-tauri/Cargo.toml adapters::tests`.
+For selector or timing updates:
+1. Open an issue using the **Adapter broken** issue form (with the reviewed in-app diagnostic report) or open a pull request with the diagnostic report and proposed selectors.
+2. Coordinate the three-place seed update with the maintainer: `adapters/<provider>.json` (with `adapterVersion` raised by 1), the expected seed values in `scripts/check-adapters.mjs`, and the normative table in `docs/SPEC.md` §5.1 (or §5.2 for `meta`) must change together.
+3. Preserve ordered selector semantics (first match wins) and keep `schemaVersion` unchanged unless parser compatibility changes.
+4. Keep `urls.app`, `urls.login`, `urls.match`, and `urls.ssoMatch` inside the URL scopes bundled with the installed app. New or broader scopes require an app release and security review; remote hot updates are rejected if they expand them.
+5. Smoke-test login, prompt insertion, automatic send, completion detection, response capture, and new-session behavior. Check image-only completion when supported.
+6. Once the synchronized seed update is in place, run `pnpm verify` and `cargo test --locked --manifest-path src-tauri/Cargo.toml adapters::tests`. Pull requests that change only `adapters/**` also run the frontend (`pnpm verify`) and cross-platform cargo (`cargo test` and `cargo clippy`) jobs in CI.
 
 New providers are not adapter-only in v1. The catalog contains `chatgpt`, `claude`, `gemini`, `grok`, and `meta`; exactly four are active, with Meta AI as the default standby. Adding another provider or changing the four-active invariant requires coordinated adapter, host, UI, test, and security-review changes.
 
