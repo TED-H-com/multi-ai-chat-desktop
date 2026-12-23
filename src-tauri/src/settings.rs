@@ -1,6 +1,6 @@
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard, OnceLock};
 
 use serde_json::{Map, Value};
@@ -10,6 +10,8 @@ use tauri_plugin_opener::OpenerExt;
 static TMP_SEQ: AtomicU64 = AtomicU64::new(0);
 const SETTINGS_CAP: usize = 1024 * 1024;
 static PROVIDER_LIFECYCLE_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
+// Accessed under the provider lifecycle lock by settings_get and settings_set.
+static SETTINGS_FELL_BACK: AtomicBool = AtomicBool::new(false);
 const DEFAULT_LANGUAGE: &str = "system";
 const LANGUAGES: &[&str] = &["system", "en", "zh-TW", "ja", "de"];
 const DEFAULT_RESPONSE_LANGUAGE: &str = "auto";
@@ -237,8 +239,11 @@ pub(crate) fn ensure_provider_active_locked(app: &AppHandle, provider: &str) -> 
     ensure_provider_active_value(&settings, provider)
 }
 
-fn read_settings_for_provider_guard(path: &Path) -> Value {
-    read_settings(path).unwrap_or_else(|_| Value::Object(Map::new()))
+fn read_settings_for_provider_guard(path: &Path, fell_back: &AtomicBool) -> Value {
+    read_settings(path).unwrap_or_else(|_| {
+        fell_back.store(true, Ordering::Relaxed);
+        Value::Object(Map::new())
+    })
 }
 
 fn normalize_presentation_value(value: Option<&Value>, standby_provider: &str) -> Value {
@@ -348,7 +353,8 @@ fn replace_file(tmp_path: &Path, path: &Path) -> Result<(), String> {
 pub async fn settings_get(app: AppHandle) -> Result<serde_json::Value, String> {
     let _lifecycle_guard = lock_provider_lifecycle()?;
     let path = settings_path(&app)?;
-    let mut settings = normalize_settings_value(read_settings_for_provider_guard(&path));
+    let mut settings =
+        normalize_settings_value(read_settings_for_provider_guard(&path, &SETTINGS_FELL_BACK));
     let standby_provider = settings
         .get("standbyProvider")
         .and_then(Value::as_str)
@@ -369,6 +375,7 @@ pub async fn settings_set(app: AppHandle, settings: serde_json::Value) -> Result
     let path = settings_path(&app)?;
     save_settings(
         &path,
+        &SETTINGS_FELL_BACK,
         settings,
         |standby| crate::webviews::close_standby_provider(&app, standby),
         |source, allow_downgrade| {
@@ -379,12 +386,14 @@ pub async fn settings_set(app: AppHandle, settings: serde_json::Value) -> Result
 
 fn save_settings(
     path: &Path,
+    fell_back: &AtomicBool,
     settings: Value,
     close_standby: impl FnOnce(&str) -> Result<(), String>,
     refresh: impl FnOnce(crate::adapters::AdapterSource, bool),
 ) -> Result<(), String> {
     let previous = read_settings(path);
-    let repair = previous.is_err();
+    // The UI may still be saving defaults even if the file is readable again.
+    let repair = previous.is_err() || fell_back.load(Ordering::Relaxed);
     let previous = previous.unwrap_or_else(|_| Value::Object(Map::new()));
     let mut settings = normalize_settings_value(settings);
     // The current settings form does not edit the legacy adapter channel.
@@ -407,6 +416,7 @@ fn save_settings(
         }
         Ok(())
     })?;
+    fell_back.store(false, Ordering::Relaxed);
     let changed = !repair && adapter_source_changed(&previous, &settings);
     if repair || changed {
         refresh(
@@ -589,10 +599,14 @@ mod tests {
         let path = dir.join("settings.json");
         let mut large = br#"{"standbyProvider":"grok"}"#.to_vec();
         large.resize(super::SETTINGS_CAP + 1, b' ');
+        let fell_back = super::AtomicBool::new(false);
         for original in [&large[..], b"{broken", b"[]", b"null"] {
             std::fs::write(&path, original).unwrap();
-            assert_eq!(read_settings_for_provider_guard(&path), json!({}));
-            super::save_settings(&path, json!({}), |_| Ok(()), |_, _| {}).unwrap();
+            assert_eq!(
+                read_settings_for_provider_guard(&path, &fell_back),
+                json!({})
+            );
+            super::save_settings(&path, &fell_back, json!({}), |_| Ok(()), |_, _| {}).unwrap();
             assert_eq!(read_settings(&path).unwrap()["standbyProvider"], "meta");
             assert!(std::fs::read_dir(&dir).unwrap().flatten().any(|entry| {
                 entry
@@ -606,8 +620,13 @@ mod tests {
         // A blank file is not damage: no backup and no adapter refresh restart.
         std::fs::write(&path, "  \n").unwrap();
         assert_eq!(read_settings(&path).unwrap(), json!({}));
+        assert_eq!(
+            read_settings_for_provider_guard(&path, &fell_back),
+            json!({})
+        );
         super::save_settings(
             &path,
+            &fell_back,
             json!({}),
             |_| Ok(()),
             |_, _| panic!("a blank settings file is not a repair"),
@@ -622,6 +641,49 @@ mod tests {
     }
 
     #[test]
+    fn startup_fallback_preserves_recovered_settings_until_the_first_successful_save() {
+        let dir = unique_path("startup-fallback");
+        std::fs::create_dir(&dir).unwrap();
+        let path = dir.join("settings.json");
+        std::fs::write(&path, "{broken").unwrap();
+        let fell_back = super::AtomicBool::new(false);
+        let mut defaults =
+            normalize_settings_value(read_settings_for_provider_guard(&path, &fell_back));
+        defaults["focusPaneWidth"] = json!(650);
+
+        let original = br#"{"language":"ja","adapterBaseUrl":"https://mirror.test/adapters"}"#;
+        std::fs::write(&path, original).unwrap();
+        assert!(super::save_settings(
+            &path,
+            &fell_back,
+            defaults.clone(),
+            |_| Err("standby close failed".into()),
+            |_, _| panic!("failed save must not refresh"),
+        )
+        .is_err());
+        assert_eq!(std::fs::read(&path).unwrap(), original);
+
+        let mut permissions = Vec::new();
+        for settings in [defaults.clone(), defaults, read_settings(&path).unwrap()] {
+            super::save_settings(
+                &path,
+                &fell_back,
+                settings,
+                |_| Ok(()),
+                |_, allow_downgrade| permissions.push(allow_downgrade),
+            )
+            .unwrap();
+        }
+        assert_eq!(permissions, [false, true]);
+        assert_eq!(
+            std::fs::read(path.with_extension("json.unreadable-1")).unwrap(),
+            original
+        );
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 2);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
     fn settings_repair_uses_the_first_free_backup_and_still_saves_if_full() {
         let dir = unique_path("occupied-backups");
         std::fs::create_dir(&dir).unwrap();
@@ -632,7 +694,7 @@ mod tests {
             std::fs::write(backup(generation).join("keep"), "occupied").unwrap();
         }
         std::fs::write(&path, b"{broken").unwrap();
-        super::save_settings(&path, json!({}), |_| Ok(()), |_, _| {}).unwrap();
+        super::save_settings(&path, &Default::default(), json!({}), |_| Ok(()), |_, _| {}).unwrap();
         assert_eq!(std::fs::read(backup(4)).unwrap(), b"{broken");
         assert_eq!(read_settings(&path).unwrap()["standbyProvider"], "meta");
 
@@ -640,7 +702,7 @@ mod tests {
             std::fs::write(backup(generation), b"older").unwrap();
         }
         std::fs::write(&path, b"{broken again").unwrap();
-        super::save_settings(&path, json!({}), |_| Ok(()), |_, _| {}).unwrap();
+        super::save_settings(&path, &Default::default(), json!({}), |_| Ok(()), |_, _| {}).unwrap();
         assert_eq!(read_settings(&path).unwrap()["standbyProvider"], "meta");
         assert_eq!(std::fs::read(backup(4)).unwrap(), b"{broken");
         for generation in 5..=9 {
@@ -659,7 +721,7 @@ mod tests {
         std::fs::write(backup(2), b"second").unwrap();
         std::fs::create_dir(backup(3)).unwrap();
         std::fs::write(&path, b"{broken").unwrap();
-        super::save_settings(&path, json!({}), |_| Ok(()), |_, _| {}).unwrap();
+        super::save_settings(&path, &Default::default(), json!({}), |_| Ok(()), |_, _| {}).unwrap();
         assert_eq!(std::fs::read(backup(1)).unwrap(), b"first");
         assert_eq!(std::fs::read(backup(2)).unwrap(), b"second");
         assert_eq!(std::fs::read(backup(4)).unwrap(), b"{broken");
@@ -674,6 +736,7 @@ mod tests {
         for _ in 0..2 {
             super::save_settings(
                 &path,
+                &Default::default(),
                 json!({}),
                 |_| Ok(()),
                 |source, allow_downgrade| {
@@ -704,6 +767,7 @@ mod tests {
         for settings in [mirror.clone(), mirror.clone(), json!({})] {
             super::save_settings(
                 &path,
+                &Default::default(),
                 settings,
                 |_| Ok(()),
                 |source, allow_downgrade| refreshes.push((source, allow_downgrade)),
@@ -736,7 +800,7 @@ mod tests {
         let path = unique_path("malformed-provider-guard");
         std::fs::write(&path, b"{not-json").expect("write malformed settings");
 
-        let settings = read_settings_for_provider_guard(&path);
+        let settings = read_settings_for_provider_guard(&path, &Default::default());
         for provider in ["chatgpt", "claude", "gemini", "grok"] {
             assert!(ensure_provider_active_value(&settings, provider).is_ok());
         }
