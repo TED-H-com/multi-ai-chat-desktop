@@ -98,3 +98,23 @@ second line
     expect(html).not.toContain('target="_blank"');
   });
 });
+
+describe('Markdown table size limits', () => {
+  const header = Array(64).fill('Title').join('|');
+  const separator = Array(64).fill('---').join('|');
+  const sparseTable = (rows: number) => [header, separator, ...Array(rows).fill('a|<b>')].join('\n');
+
+  it('keeps ordinary padded tables but falls back to escaped text above 4096 cells', () => {
+    expect(renderMarkdown(sparseTable(63)).match(/<td/g)).toHaveLength(63 * 64);
+    const html = renderMarkdown(sparseTable(64));
+    expect(html.includes('<table')).toBe(false);
+    expect(html).toContain(header);
+    expect(html.match(/a\|&lt;b&gt;/g)).toHaveLength(64);
+  });
+
+  it('shares the rendered cell limit across tables in a single response', () => {
+    const html = renderMarkdown([sparseTable(32), sparseTable(32)].join('\n\n'));
+    expect((html.match(/<t[dh] /g) ?? []).length).toBeLessThanOrEqual(4096);
+    expect(html.match(/&lt;b&gt;/g)).toHaveLength(64);
+  });
+});
