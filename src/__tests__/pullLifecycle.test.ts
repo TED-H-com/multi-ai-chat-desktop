@@ -157,6 +157,40 @@ describe('pull lifecycle races', () => {
     expect(host.provider.eval).not.toHaveBeenCalled();
   });
 
+  it.each([true, false])('keeps the five-second DONE deadline after pull degradation (recovered: %s)', async (recovered) => {
+    const messages: BridgeMessage[] = [];
+    onBridgeMessage((message) => messages.push(message));
+    vi.mocked(host.provider.evalWithCallback)
+      .mockRejectedValueOnce(new Error('peek failed'))
+      .mockResolvedValueOnce('malformed')
+      .mockResolvedValueOnce(recovered ? JSON.stringify([done()]) : '[]');
+    title();
+    setProviderAwaiting('chatgpt', true);
+    title('boot-a', { bulkReady: 1, doneReady: true });
+    await vi.advanceTimersByTimeAsync(DONE_WATCHDOG_MS - 1);
+    expect(messages).toContainEqual(expect.objectContaining({ payload: { bridge: 'degraded', reason: 'pull_failed' } }));
+    expect(host.provider.evalWithCallback).toHaveBeenCalledTimes(2);
+    expect(host.provider.stop).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(host.provider.evalWithCallback).toHaveBeenCalledTimes(3);
+    expect(host.provider.stop).toHaveBeenCalledTimes(recovered ? 0 : 1);
+    expect(messages.filter((message) => message.action === 'RESPONSE_DONE')).toEqual([
+      expect.objectContaining(recovered
+        ? { transport: 'pull', payload: 'answer' }
+        : { transport: 'local', payload: '[Error: bridge degraded]' }),
+    ]);
+  });
+
+  it('does not postpone the first DONE deadline on a repeated hint', async () => {
+    title();
+    setProviderAwaiting('chatgpt', true);
+    title('boot-a', { bulkReady: 1, doneReady: true });
+    await vi.advanceTimersByTimeAsync(DONE_WATCHDOG_MS - 100);
+    title('boot-a', { bulkReady: 1, doneReady: true });
+    await vi.advanceTimersByTimeAsync(100);
+    expect(host.provider.stop).toHaveBeenCalledTimes(1);
+  });
+
   it('does not let an old DONE watchdog stop a new turn while its forced pull finishes', async () => {
     const callback = deferred<string>();
     const messages: BridgeMessage[] = [];

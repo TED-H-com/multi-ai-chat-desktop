@@ -169,11 +169,9 @@ function ensurePoll(provider: AIProvider): void {
 }
 
 function armDoneWatchdog(provider: AIProvider): void {
-  if (!pending.has(provider)) return;
-  clearDoneWatchdog(provider);
+  if (!pending.has(provider) || doneTimers.has(provider)) return;
   const epoch = awaitingEpoch.get(provider);
   const timer = globalThis.setTimeout(() => {
-    doneTimers.delete(provider);
     void (async () => {
       await pullProvider(provider, { force: true });
       if (pending.has(provider) && awaitingEpoch.get(provider) === epoch) {
@@ -274,7 +272,7 @@ function isBulkMessage(value: unknown): value is BridgeMessage & { bootId: strin
 
 function markDegraded(provider: AIProvider, reason: string): void {
   degraded.add(provider);
-  clearDoneWatchdog(provider);
+  // Suspend ordinary polling, but a DONE hint still requires the §7.5 forced pull.
   const timer = pollTimers.get(provider);
   if (timer !== undefined) globalThis.clearInterval(timer);
   pollTimers.delete(provider);
@@ -299,7 +297,7 @@ function synthesizeDone(provider: AIProvider, payload: string): Promise<void> {
     .catch(() => undefined)
     .then(() => {
       if (synthesizeInflight.get(provider)?.token !== token || awaitingEpoch.get(provider) !== epoch) return;
-      setProviderAwaiting(provider, false);
+      abandonProviderResponse(provider);
       publish({
         v: 1,
         action: 'RESPONSE_DONE',
