@@ -984,14 +984,19 @@ fn live_adapter_target<T>(
     state: &ProviderState,
     resolve: impl FnOnce() -> Result<T, String>,
 ) -> Option<T> {
-    if !provider_state_allows_control_eval(state) {
+    if !provider_state_allows_live_adapter(state) {
         return None;
     }
     resolve().ok()
 }
 
+fn provider_state_allows_live_adapter(state: &ProviderState) -> bool {
+    // Gemini can report blocked when the login detectors themselves need an update.
+    state.webview == "loaded" && state.dom == "ready"
+}
+
 fn provider_state_allows_control_eval(state: &ProviderState) -> bool {
-    state.webview == "loaded" && state.dom == "ready" && state.login != "blocked"
+    provider_state_allows_live_adapter(state) && state.login != "blocked"
 }
 
 fn grok_bridge_drive_allowed(state: &ProviderState) -> bool {
@@ -2490,7 +2495,7 @@ fn set_state(app: &AppHandle, state: ProviderState) {
     if let Ok(mut guard) = runtime().lock() {
         guard.states.insert(state.provider.clone(), state.clone());
     }
-    if provider_state_allows_control_eval(&state) {
+    if provider_state_allows_live_adapter(&state) {
         adapters::retry_pending_live(app, &state.provider);
     }
     let _ = app.emit_to("main", "connections://update", &state);
@@ -3797,7 +3802,7 @@ mod tests {
     fn live_updates_skip_ineligible_documents_and_only_submit_to_ready_panes() {
         let ready = state_with("claude", "loaded", "ready", "logged_in", false);
         let loading = state_with("claude", "creating", "unknown", "unknown", false);
-        let blocked = state_with("grok", "loaded", "ready", "blocked", false);
+        let blocked = state_with("grok", "loaded", "unknown", "blocked", false);
         for state in [&ready, &loading, &blocked] {
             // Generic eval rejects about:blank, SSO and unadopted Grok boots.
             assert!(super::live_adapter_target::<()>(state, || Err("ineligible".into())).is_none());
@@ -3805,6 +3810,18 @@ mod tests {
         assert_eq!(super::live_adapter_target(&loading, || Ok(1)), None);
         assert_eq!(super::live_adapter_target(&blocked, || Ok(1)), None);
         assert_eq!(super::live_adapter_target(&ready, || Ok(1)), Some(1));
+    }
+
+    #[test]
+    fn gemini_can_receive_a_pending_login_fix_on_its_next_ready_status() {
+        let mut state = state_with("gemini", "loaded", "unknown", "blocked", false);
+        let mut pending = Some(7);
+        let mut resolve = || pending.take().ok_or_else(|| "already sent".into());
+        assert_eq!(super::live_adapter_target(&state, &mut resolve), None);
+        state.dom = "ready".into();
+        assert!(!provider_state_allows_control_eval(&state));
+        assert_eq!(super::live_adapter_target(&state, resolve), Some(7));
+        assert!(super::live_adapter_target::<()>(&state, || Err("SSO".into())).is_none());
     }
 
     #[test]
