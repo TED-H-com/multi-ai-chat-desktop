@@ -23,7 +23,7 @@ pub struct DetectorObject {
     pub text_excludes: Option<String>,
 }
 
-#[derive(Debug, Clone, Deserialize, Serialize, PartialEq)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct Adapter {
     #[serde(rename = "schemaVersion")]
     pub schema_version: u32,
@@ -59,7 +59,7 @@ pub struct Adapter {
 
 // The engine supplies defaults for omitted keys. Keep compatible extensions and
 // accept integer-valued JSON numbers such as 1000.0.
-#[derive(Debug, Clone, Deserialize, Serialize, PartialEq)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AdapterTiming {
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -74,7 +74,7 @@ pub struct AdapterTiming {
     extra: HashMap<String, serde_json::Value>,
 }
 
-#[derive(Debug, Clone, Deserialize, Serialize, PartialEq)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct AdapterUrls {
     pub app: String,
     pub login: String,
@@ -238,11 +238,6 @@ fn download_decision(
             allow_downgrade,
         );
     };
-    // Compare the typed downloads before get() stamps the current host revision.
-    // A mirror can repair a cached selector without bumping its version.
-    if adapter.adapter_version == active.adapter_version && adapter != active {
-        return Some("updated");
-    }
     apply_decision(
         adapter.adapter_version,
         active.adapter_version,
@@ -1893,7 +1888,7 @@ mod tests {
     }
 
     #[test]
-    fn same_version_correction_can_replace_a_cached_bad_selector() {
+    fn same_version_download_cannot_replace_a_cached_selector_in_either_direction() {
         let mut corrected = adapters()["claude"].clone();
         corrected.adapter_version += 1;
         let mut bad = corrected.clone();
@@ -1902,13 +1897,11 @@ mod tests {
         let mut state = Overrides::default();
         state.install(bad.clone());
         assert_eq!(download_decision(&state, &bad, false), None);
-        assert_eq!(
-            download_decision(&state, &corrected, false),
-            Some("updated")
-        );
+        assert_eq!(download_decision(&state, &corrected, false), None);
         let old = state.get("claude").unwrap();
         state.install(corrected.clone());
         assert!(state.get("claude").unwrap().host_revision > old.host_revision);
+        assert_eq!(download_decision(&state, &bad, false), None);
         assert_eq!(download_decision(&state, &corrected, false), None);
         assert_eq!(
             download_decision(&state, &adapters()["claude"], false),
