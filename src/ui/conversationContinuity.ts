@@ -118,7 +118,9 @@ export function questionWithConversationContext(question: string, context?: stri
 }
 
 // Role labels are persisted in the language of the original conversation.
-const cancelledLabels = new Set(LANGUAGE_SETTINGS.flatMap((locale) => locale === 'system' ? [] : [t('chat.cancelled', locale)]));
+const interruptedLabels = new Set(LANGUAGE_SETTINGS.flatMap((locale) => locale === 'system' ? [] : [
+  t('chat.cancelled', locale), t('stepTimeout.title', locale), t('processTrace.skipped', locale),
+]));
 
 function isReplayableMessage(message: ReplayableConversationMessage): boolean {
   const content = message.content.trim();
@@ -126,7 +128,7 @@ function isReplayableMessage(message: ReplayableConversationMessage): boolean {
   if (message.role === 'ai') {
     if (message.final === false) return false;
     const lastLabel = message.modeRole?.split(' · ').at(-1);
-    if (lastLabel && cancelledLabels.has(lastLabel)) return false;
+    if (lastLabel && interruptedLabels.has(lastLabel)) return false;
   }
   return !/^\[Error:/i.test(content);
 }

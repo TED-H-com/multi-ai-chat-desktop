@@ -774,13 +774,17 @@ export default function App() {
             bubble.id === id
               ? {
                   ...bubble,
-                  content: interrupted && bubble.content ? `${bubble.content}\n\n${content}` : content,
+                  content: interrupted ? bubble.content : content,
+                  modeRole: interrupted ? [bubble.modeRole, content].filter(Boolean).join(' · ') : bubble.modeRole,
                   truncated: interrupted ? bubble.truncated : truncated,
                   final: message.action === 'RESPONSE_DONE' ? true : bubble.final,
                 }
               : bubble,
           );
         }
+        // Skip without a partial has only a trace row. A silent Free failure uses
+        // the same non-replayable error shape as a provider error.
+        if (outcome === 'skipped') return current;
         return [
           ...current,
           {
@@ -788,7 +792,7 @@ export default function App() {
             role: 'ai',
             provider: message.provider,
             modeRole: active.label,
-            content,
+            content: outcome === 'error' ? `[Error: ${content}]` : content,
             truncated,
             final: message.action === 'RESPONSE_DONE',
           },

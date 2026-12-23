@@ -2,6 +2,7 @@ import { createElement, type ComponentProps } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, expect, it, vi } from 'vitest';
 import App, { ChatArea } from '../../App';
+import { t } from '../../i18n/t';
 import { I18nProvider } from '../../i18n/context';
 import { buildConversationReplayContext } from '../../ui/conversationContinuity';
 import * as sessions from '../../ui/conversationSessions';
@@ -39,6 +40,18 @@ afterEach(() => {
   pane.maps.length = 0;
   pane.update = (messages) => messages;
   vi.restoreAllMocks();
+});
+
+it.each(['en', 'zh-TW', 'ja', 'de'] as const)('excludes interrupted %s role replies from restored prompt context', (locale) => {
+  for (const key of ['stepTimeout.title', 'processTrace.skipped', 'chat.cancelled'] as const) {
+    const label = t(key, locale);
+    const session = sessions.createConversationSession({ messages: [
+      { id: 'free', role: 'ai', provider: 'claude', modeRole: label, content: 'unfinished', final: true },
+      { id: 'role', role: 'ai', provider: 'grok', modeRole: `Reviewer · ${label}`, content: 'partial', final: true },
+      { id: 'peer', role: 'ai', provider: 'gemini', content: label, final: true },
+    ] });
+    expect(buildConversationReplayContext(session.messages)).toBe(`Gemini:\n${label}`);
+  }
 });
 
 it('Stop finalizes only the interrupted reply and keeps it out of replay after history restoration', () => {
