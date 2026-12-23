@@ -1696,6 +1696,8 @@ export default function App() {
       return false;
     }
 
+    // Save the finished turn on its own first: a follow-up that exceeds the quota must not cost it its place.
+    pendingConversationSave.current?.();
     // The composer clears on acceptance, even if Stop cancels this send in the queue.
     const snapshotId = createLinkedSnapshotId();
     appendWorkflowQuestion({ snapshotId, userQuestion: { text: trimmed } });

@@ -524,6 +524,35 @@ it('keeps the queued composer text and attachment local when stopped during the 
   app.unmount();
 });
 
+it('stores the finished turn on its own before appending a follow-up inside the save delay', async () => {
+  const writes: string[] = [];
+  let stored: string | null = null;
+  Object.assign(window, {
+    localStorage: {
+      getItem: (key: string) => key === history.CONVERSATION_SESSIONS_STORAGE_KEY ? stored : null,
+      setItem: (key: string, value: string) => {
+        if (key !== history.CONVERSATION_SESSIONS_STORAGE_KEY) return;
+        writes.push(value);
+        stored = value;
+      },
+    },
+  });
+  const app = await mountReadyApp();
+  const answered = app.render();
+  // Schedule the delayed save for this render, as the browser does once the answer is final.
+  const [schedule] = vi.mocked(useEffect).mock.calls.find(([, deps]) => deps?.includes(answered.sidebar.sessions))!;
+  const cancel = schedule();
+  expect(writes).toEqual([]);
+  expect(await answered.input.onSend('follow-up')).toBe(true);
+  // A follow-up that cannot fit must not take the finished answer down with it.
+  expect(writes).toHaveLength(1);
+  expect(history.loadConversationSessions()[0].messages.map(({ content }) => content)).toEqual(['question', 'answer']);
+  expect(app.render().messages.at(-1)).toMatchObject({ role: 'user', content: 'follow-up' });
+  await vi.advanceTimersByTimeAsync(0);
+  if (typeof cancel === 'function') cancel();
+  app.unmount();
+});
+
 it('keeps a stopped question local across a switch and a follow-up to another provider', async () => {
   const claude = {
     provider: 'claude' as const, webview: 'loaded' as const, login: 'logged_in' as const,
