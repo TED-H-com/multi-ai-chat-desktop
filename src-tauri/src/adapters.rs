@@ -316,10 +316,20 @@ fn report_script(adapter_json: &str, app_version: &str) -> String {
 }
 
 fn checked_report(raw: String) -> Result<String, String> {
-    if raw.len() > REPORT_CAP || raw.trim() == "null" {
-        return Err("diagnostics unavailable - open the provider and try again".to_string());
+    let unavailable = || "diagnostics unavailable - open the provider and try again".to_string();
+    // A native serializer can expand one ASCII byte into six (\u003C).
+    // Bound that representation before parsing. The UI still expects 10 KiB.
+    if raw.len() > 6 * REPORT_CAP + 64 || matches!(raw.trim(), "" | "null") {
+        return Err(unavailable());
     }
-    Ok(raw)
+    if raw.len() <= REPORT_CAP {
+        return Ok(raw);
+    }
+    let report: serde_json::Value = serde_json::from_str(&raw).map_err(|_| unavailable())?;
+    let compact = serde_json::to_string(&report).map_err(|_| unavailable())?;
+    (compact.len() <= REPORT_CAP)
+        .then_some(compact)
+        .ok_or_else(unavailable)
 }
 
 #[tauri::command]
@@ -1129,6 +1139,26 @@ mod tests {
         assert!(checked_report(exact).is_ok());
         assert!(checked_report("界".repeat(REPORT_CAP / 3 + 1)).is_err());
         assert!(checked_report(" ".repeat(2 * 1024 * 1024)).is_err());
+    }
+
+    #[test]
+    fn empty_diagnostic_callbacks_are_unavailable() {
+        for raw in ["", "  \n\t", " null "] {
+            assert_eq!(checked_report(raw.into()), checked_report("null".into()));
+        }
+    }
+
+    #[test]
+    fn native_escaping_preserves_the_compact_report_budget() {
+        for (plain, escaped) in [("/", r"\/"), ("<", r"\u003C")] {
+            let count = REPORT_CAP - r#"{"path":""}"#.len();
+            let raw = format!(r#"{{"path":"{}"}}"#, escaped.repeat(count));
+            let expected = format!(r#"{{"path":"{}"}}"#, plain.repeat(count));
+            assert_eq!(expected.len(), REPORT_CAP);
+            assert_eq!(checked_report(raw).unwrap(), expected);
+            let oversized = format!(r#"{{"path":"{}"}}"#, escaped.repeat(count + 1));
+            assert!(checked_report(oversized).is_err());
+        }
     }
 
     #[test]
