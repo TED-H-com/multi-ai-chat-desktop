@@ -8,8 +8,6 @@ import { host, type StoredSnapshotInfo } from '../host';
 import { getLastSnapshot } from '../workflow/snapshot/recorder';
 import { isInactiveStandbyProvider } from '../workflow/graph/preflight';
 import {
-  parseStoredSnapshot,
-  planReplay,
   replaySnapshot,
   type ReplayBlockReason,
   type ReplayPlan,
@@ -44,6 +42,7 @@ export interface ReplayPanelProps {
   locale?: Locale;
   responseLanguagePolicy?: ResponseLanguagePolicy;
   activeProviders?: readonly AIProvider[];
+  processing?: boolean;
   onReplayWillRun?: (plan: ReplayPlan) => void;
   onReplaySettled?: () => void;
   onSnapshotComplete?: (snapshot: ExecutionSnapshot) => void | Promise<void>;
@@ -103,24 +102,19 @@ export class ReplayPanel extends Component<ReplayPanelProps, ReplayPanelState> {
 
   async startReplay(source: ReplaySource, options: ReplayRunOptions = {}): Promise<ReplayResult | undefined> {
     this.loginRequestGeneration += 1;
+    if (this.props.processing) {
+      this.showBlockedResult(source, { ok: false, blocked: 'busy' });
+      return { ok: false, blocked: 'busy' };
+    }
     const busyKey = sourceKey(source);
     const question = options.question?.trim();
     this.updateState({ busyKey, notice: undefined, block: undefined });
 
-    let planned: ReplayPlan | undefined;
-    let willRun = false;
     try {
-      planned = await this.planReplayForSource(source, options);
-      if (planned && !planned.blocked && (!planned.needsQuestion || question)) {
-        willRun = true;
-        this.props.onReplayWillRun?.({
-          ...planned,
-          question: planned.question ?? question,
-        });
-      }
-
       const result = await replaySnapshot(this.inputForSource(source, question), {
         replayWithCurrentGraph: options.replayWithCurrentGraph,
+        onReplayWillRun: this.props.onReplayWillRun,
+        onReplaySettled: this.props.onReplaySettled,
         onSnapshotComplete: this.props.onSnapshotComplete,
         locale: this.locale(),
         responseLanguagePolicy: this.props.responseLanguagePolicy,
@@ -128,7 +122,6 @@ export class ReplayPanel extends Component<ReplayPanelProps, ReplayPanelState> {
       });
 
       if (result.ok) {
-        if (!willRun) this.props.onReplayWillRun?.(result.plan);
         this.updateState({
           block: undefined,
           question: '',
@@ -152,7 +145,6 @@ export class ReplayPanel extends Component<ReplayPanelProps, ReplayPanelState> {
       return undefined;
     } finally {
       this.updateState({ busyKey: undefined });
-      this.props.onReplaySettled?.();
     }
   }
 
@@ -420,6 +412,10 @@ export class ReplayPanel extends Component<ReplayPanelProps, ReplayPanelState> {
       );
     }
 
+    if (block.reason === 'busy') {
+      return <div role="alert" className="mt-3 text-xs text-red-800 dark:text-red-200">{this.t('replay.busy')}</div>;
+    }
+
     if (block.reason === 'missing-recipients') {
       return <div role="alert" className="mt-3 text-xs text-red-800 dark:text-red-200">{this.t('replay.missingRecipients')}</div>;
     }
@@ -450,17 +446,6 @@ export class ReplayPanel extends Component<ReplayPanelProps, ReplayPanelState> {
 
   private t(key: I18nKey): string {
     return t(key, this.locale());
-  }
-
-  private async planReplayForSource(source: ReplaySource, options: ReplayRunOptions): Promise<ReplayPlan | undefined> {
-    try {
-      if (source.kind === 'last') return planReplay(source.snapshot, { replayWithCurrentGraph: options.replayWithCurrentGraph });
-      const json = await host.snapshot.load(source.snapshotId);
-      if (json === null) return undefined;
-      return planReplay(parseStoredSnapshot(json), { replayWithCurrentGraph: options.replayWithCurrentGraph });
-    } catch {
-      return undefined;
-    }
   }
 
   private inputForSource(source: ReplaySource, question?: string): Parameters<typeof replaySnapshot>[0] {

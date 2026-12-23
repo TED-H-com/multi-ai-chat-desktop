@@ -128,6 +128,7 @@ describe('ReplayPanel', () => {
       ),
     );
 
+    await vi.waitFor(() => expect(panel.state.busyKey).toBeUndefined());
     propsOf(buttonWithText(panel.render(), t('replay.delete', 'en'))).onClick?.();
     await vi.waitFor(() => expect(host.snapshot.delete).toHaveBeenCalledWith('snapshot-new'));
   });
@@ -198,6 +199,16 @@ describe('ReplayPanel', () => {
         { replayWithCurrentGraph: true, onSnapshotComplete: undefined, locale: 'en', responseLanguagePolicy: undefined },
       ),
     );
+  });
+
+  it('does not settle another workflow when replay is blocked', async () => {
+    vi.mocked(replaySnapshot).mockResolvedValueOnce({ ok: false, blocked: 'busy' });
+    const onReplaySettled = vi.fn();
+    const onReplayWillRun = vi.fn();
+    const panel = new ReplayPanel({ onReplaySettled, onReplayWillRun });
+    await panel.startReplay({ kind: 'last', snapshot: buildSnapshot() });
+    expect(onReplaySettled).not.toHaveBeenCalled();
+    expect(onReplayWillRun).not.toHaveBeenCalled();
   });
 
   it('shows preflight unavailable providers and does not re-invoke replay', async () => {

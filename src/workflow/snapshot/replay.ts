@@ -6,7 +6,8 @@ import type { Locale } from '../../i18n/resolve';
 import { executeGraph, preflightGraph, workflowGraphs } from '../graph';
 import type { WorkflowGraph } from '../graph';
 import type { PreflightResult } from '../preflight';
-import { prepareWorkflowRun } from '../runtime';
+import { beginWorkflowRun } from '../index';
+import { checkAborted } from '../cancel';
 import { responseLanguagePolicyFromPrompt, type ResponseLanguagePolicy } from '../responseLanguage';
 import { isSendable } from '../sendability';
 import { getLastSnapshot } from './recorder';
@@ -29,6 +30,7 @@ export type ReplayBlockReason =
   | 'unknown-graph'
   | 'graph-version-mismatch'
   | 'question-required'
+  | 'busy'
   | 'missing-recipients'
   | 'preflight'
   | 'not-found';
@@ -53,6 +55,8 @@ export type ReplayResult =
 
 interface ReplayOptions {
   replayWithCurrentGraph?: boolean;
+  onReplayWillRun?: (plan: ReplayPlan) => void;
+  onReplaySettled?: () => void;
   onSnapshotComplete?: (snapshot: ExecutionSnapshot) => void | Promise<void>;
   locale?: Locale;
   responseLanguagePolicy?: ResponseLanguagePolicy;
@@ -140,6 +144,16 @@ export function planReplay(snapshot: ExecutionSnapshot, opts: { replayWithCurren
 }
 
 export async function replaySnapshot(input: ReplayInput, options: ReplayOptions = {}): Promise<ReplayResult> {
+  const run = await beginWorkflowRun('refuse');
+  if (!run) return { ok: false, blocked: 'busy' };
+  try {
+    return await replayPreparedSnapshot(input, options);
+  } finally {
+    run.finish();
+  }
+}
+
+async function replayPreparedSnapshot(input: ReplayInput, options: ReplayOptions): Promise<ReplayResult> {
   const snapshot = await replayInputSnapshot(input);
   if (!snapshot) return { ok: false, blocked: 'not-found' };
 
@@ -150,7 +164,7 @@ export async function replaySnapshot(input: ReplayInput, options: ReplayOptions 
   if (plan.needsQuestion && !input.question) return { ok: false, blocked: 'question-required' };
   if (!question) return { ok: false, blocked: 'question-required' };
 
-  prepareWorkflowRun();
+  checkAborted();
 
   const preflight = await preflightGraph(plan.graph!, plan.roles, options.activeProviders);
   if (!preflight.ok) return { ok: false, blocked: 'preflight', preflight };
@@ -162,22 +176,28 @@ export async function replaySnapshot(input: ReplayInput, options: ReplayOptions 
   const appVersion = await getRuntimeAppVersion();
   const responseLanguagePolicy = plan.responseLanguagePolicy ?? options.responseLanguagePolicy;
 
-  await executeGraph(
-    plan.graph!,
-    {
-      text: question,
-      roles: plan.roles,
-      targets,
-      locale: options.locale,
-      ...(responseLanguagePolicy ? { responseLanguagePolicy } : {}),
-    },
-    {
-      onSnapshotComplete: options.onSnapshotComplete,
-      ...(appVersion ? { appVersion } : {}),
-    },
-  );
+  checkAborted();
+  try {
+    options.onReplayWillRun?.({ ...plan, question, targets });
+    await executeGraph(
+      plan.graph!,
+      {
+        text: question,
+        roles: plan.roles,
+        targets,
+        locale: options.locale,
+        ...(responseLanguagePolicy ? { responseLanguagePolicy } : {}),
+      },
+      {
+        onSnapshotComplete: options.onSnapshotComplete,
+        ...(appVersion ? { appVersion } : {}),
+      },
+    );
 
-  return { ok: true, plan, newSnapshotId: getLastSnapshot()?.snapshotId };
+    return { ok: true, plan, newSnapshotId: getLastSnapshot()?.snapshotId };
+  } finally {
+    options.onReplaySettled?.();
+  }
 }
 
 async function replayInputSnapshot(input: ReplayInput): Promise<ExecutionSnapshot | undefined> {

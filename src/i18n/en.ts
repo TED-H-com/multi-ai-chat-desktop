@@ -349,6 +349,7 @@ export const en: Record<I18nKey, string> = {
   'replay.openLogin': 'Open/Login',
   'replay.aliasedRoles': 'Aliased roles:',
   'replay.missingRecipients': 'This snapshot has no recorded recipients. Select providers and start a new run.',
+  'replay.busy': 'Wait for the current workflow to finish before replaying.',
   'replay.snapshotNotFound': 'Snapshot not found.',
   'replay.snapshotGraphUnavailable': 'Snapshot graph is not available',
   'replay.blocked': 'Replay blocked:',

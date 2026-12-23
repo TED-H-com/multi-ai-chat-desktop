@@ -129,10 +129,13 @@ function workflowFailureText(error: unknown, locale: Locale | undefined): string
   return error instanceof Error ? error.message : String(error);
 }
 
-async function beginWorkflowRun(): Promise<ActiveWorkflowRun> {
+export function beginWorkflowRun(): Promise<ActiveWorkflowRun>;
+export function beginWorkflowRun(ifBusy: 'refuse'): Promise<ActiveWorkflowRun | undefined>;
+export async function beginWorkflowRun(ifBusy?: 'refuse'): Promise<ActiveWorkflowRun | undefined> {
   const releaseStartGate = await acquireWorkflowStartGate();
   try {
     const previous = activeWorkflowRun;
+    if (previous && ifBusy === 'refuse') return undefined;
     if (previous) {
       const previousProviders = getInFlightProviders();
       abortWorkflow();

@@ -351,6 +351,7 @@ export const ja: Record<I18nKey, string> = {
   'replay.openLogin': '開く／ログイン',
   'replay.aliasedRoles': '同じプロバイダーを使うロール：',
   'replay.missingRecipients': 'このスナップショットには送信先が記録されていません。プロバイダーを選んで新しく実行してください。',
+  'replay.busy': '現在のワークフローが終了してから再実行してください。',
   'replay.snapshotNotFound': 'スナップショットが見つかりません。',
   'replay.snapshotGraphUnavailable': 'スナップショットのグラフを利用できません',
   'replay.blocked': '再実行がブロックされました：',

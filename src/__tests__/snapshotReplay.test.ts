@@ -15,7 +15,7 @@ import { executeGraph, workflowGraphs } from '../workflow/graph';
 import { resetWorkflowRuntimeForTests } from '../workflow/runtime';
 import { createResponseLanguagePolicy, prependResponseLanguagePolicy } from '../workflow/responseLanguage';
 import { flushSessionCheckpointForTests, resetSessionCheckpointForTests } from '../workflow/sessionCheckpoint';
-import { getLastSnapshot, resetSnapshotRecorderForTests } from '../workflow/snapshot/recorder';
+import { getCurrentSnapshot, getLastSnapshot, resetSnapshotRecorderForTests } from '../workflow/snapshot/recorder';
 import {
   parseStoredSnapshot,
   planReplay,
@@ -631,6 +631,50 @@ describe('snapshot replay', () => {
     );
     expect(host.provider.send).toHaveBeenCalledTimes(1);
     expect(host.provider.send).toHaveBeenCalledWith('chatgpt', 'free replay sendability');
+  });
+
+  it('refuses replay while a normal Free run owns the recorder and waiter', async () => {
+    let sent!: () => void;
+    const ready = new Promise<void>((resolve) => { sent = resolve; });
+    vi.mocked(host.provider.send).mockImplementationOnce(async () => sent());
+    const run = runWorkflow({ text: 'in progress', mode: 'free', targets: ['chatgpt'] });
+    await ready;
+    const current = getCurrentSnapshot();
+    const result = await replaySnapshot({ snapshot: buildSnapshot() });
+    publishBridgeMessage(done('chatgpt', 'original reply'));
+    await run;
+
+    expect(result).toEqual({ ok: false, blocked: 'busy' });
+    expect(host.provider.send).toHaveBeenCalledTimes(1);
+    expect(host.provider.stop).not.toHaveBeenCalled();
+    expect(getLastSnapshot()).toBe(current);
+    expect(current?.steps[0].outputRef.text).toBe('original reply');
+  });
+
+  it('pairs UI ownership with execution only, before releasing the gate', async () => {
+    const onReplayWillRun = vi.fn();
+    const onReplaySettled = vi.fn();
+    const options = { onReplayWillRun, onReplaySettled };
+    await replaySnapshot({ snapshotId: 'gone' }, options);
+    expect(onReplayWillRun).not.toHaveBeenCalled();
+    expect(onReplaySettled).not.toHaveBeenCalled();
+
+    await replaySnapshot({ snapshot: buildSnapshot() }, options);
+    expect(onReplayWillRun).toHaveBeenCalledTimes(1);
+    expect(onReplayWillRun).toHaveBeenCalledBefore(vi.mocked(host.provider.send));
+    expect(onReplaySettled).toHaveBeenCalledTimes(1);
+    expect(onReplaySettled).toHaveBeenCalledAfter(vi.mocked(host.provider.send));
+  });
+
+  it('reserves the gate during snapshot loading and releases it on refusal', async () => {
+    let loaded!: (value: null) => void;
+    vi.mocked(host.snapshot.load).mockReturnValueOnce(new Promise((resolve) => { loaded = resolve; }));
+    const first = replaySnapshot({ snapshotId: 'pending' });
+    const second = await replaySnapshot({ snapshot: buildSnapshot() });
+    loaded(null);
+    await expect(first).resolves.toMatchObject({ blocked: 'not-found' });
+    expect(second).toEqual({ ok: false, blocked: 'busy' });
+    await expect(replaySnapshot({ snapshot: buildSnapshot() })).resolves.toMatchObject({ ok: true });
   });
 
   it('honors CANCEL_WORKFLOW during replay before any prior workflow run', async () => {
