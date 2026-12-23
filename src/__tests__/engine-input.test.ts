@@ -1174,7 +1174,7 @@ describe('injected engine input hardening', () => {
       pathname: '/sorry/index',
     });
 
-    dispatchAdapter(handler, { provider: 'gemini', loginDetectors: [], loggedOutDetectors: [] });
+    dispatchAdapter(handler, { provider: 'gemini', loginDetectors: ['.ql-editor'], loggedOutDetectors: [] });
 
     expect(env.emitted).toContainEqual({
       v: 1,
@@ -2994,10 +2994,66 @@ describe('injected engine input hardening', () => {
     });
   });
 
-  it.each([
-    'inputSelectors', 'sendButtonSelectors', 'responseSelectors', 'loginDetectors',
-    'loggedOutDetectors', 'thinkingDetectors', 'stopButtonSelectors',
-  ])('retains the working adapter after invalid CSS in %s', async (field) => {
+  it.each(['fresh', 'update'])('filters invalid CSS without losing valid fallbacks during %s installation', async (mode) => {
+    vi.useFakeTimers();
+    const env = createEnv({ inputKind: 'textarea' });
+    const handler = await installEngine(env);
+    if (mode === 'update') dispatchAdapter(handler, { adapterVersion: 8 });
+    const bad = 'button:invalid-pseudo-name';
+    expect(() => dispatchAdapter(handler, {
+      adapterVersion: 9,
+      inputSelectors: [bad, '#editor'],
+      sendButtonSelectors: [bad, 'button.send'],
+      responseSelectors: ['.response', bad],
+      loginDetectors: [bad, '#editor'],
+      loggedOutDetectors: [{ selector: bad }, { selector: '#editor', textIncludes: 'Sign in' }],
+      thinkingDetectors: [bad, { selector: bad }, { selector: '.thinking', textIncludes: 'Busy' }],
+      stopButtonSelectors: ['.stop', bad],
+      timing: { doneDelayMs: 50, chunkDebounceMs: 0, statusIntervalMs: 10000, backupPollMs: 50 },
+    })).not.toThrow();
+    expect((window as unknown as { __MAC_ENGINE__: { adapterVersion: number } }).__MAC_ENGINE__.adapterVersion).toBe(9);
+    handler({ v: 1, action: 'CHECK_STATUS' });
+    expect(env.emitted.at(-1)?.payload).toMatchObject({ dom: 'ready', login: 'logged_in', thinking: false });
+    env.detectorElements.set('.thinking', [new FakeElement(env.document, 'div', 'Busy')]);
+    handler({ v: 1, action: 'CHECK_STATUS' });
+    expect(env.emitted.at(-1)?.payload).toMatchObject({ thinking: true });
+    env.detectorElements.delete('.thinking');
+    send(handler, 'use remaining selectors');
+    await vi.advanceTimersByTimeAsync(PRE_SEND_DELAY_MS);
+    expect(env.sendButton?.clickCount).toBe(1);
+    env.input.setVisibleText('');
+    env.responses = [new ReplyElement(env.document, 'p', 'Still working')];
+    await vi.advanceTimersByTimeAsync(150);
+    expect(env.emitted.filter(m => m.action === 'RESPONSE_DONE').map(m => m.payload)).toEqual(['Still working']);
+  });
+
+  it('boots Claude with a cached unsupported Stop fallback and keeps the working one', async () => {
+    vi.useFakeTimers();
+    const env = createEnv({ inputKind: 'textarea' });
+    const handler = await installEngine(env);
+    const button = new FakeElement(env.document, 'button');
+    env.detectorElements.set('.stop', [button]);
+    dispatchAdapter(handler, {
+      provider: 'claude', adapterVersion: 7, stopButtonSelectors: ['button:invalid-pseudo-name', '.stop'],
+    });
+    handler({ v: 1, action: 'CHECK_STATUS' });
+    expect(env.emitted.at(-1)?.payload).toMatchObject({ dom: 'ready', login: 'logged_in' });
+    (window as unknown as { __MAC_ENGINE__: { stop(): void } }).__MAC_ENGINE__.stop();
+    expect(button.clickCount).toBe(1);
+  });
+
+  it('keeps the Enter fallback when no send selector parses', async () => {
+    vi.useFakeTimers();
+    const env = createEnv({ inputKind: 'textarea' });
+    const handler = await installEngine(env);
+    dispatchAdapter(handler, { adapterVersion: 9, sendButtonSelectors: ['button:invalid-pseudo-name'] });
+    send(handler, 'send via enter');
+    await vi.advanceTimersByTimeAsync(PRE_SEND_DELAY_MS + SEND_BUTTON_SELECTOR_TIMEOUT_MS);
+    expect(keyEventCount(env.input)).toBeGreaterThan(0);
+    expect(env.sendButton?.clickCount).toBe(0);
+  });
+
+  it.each(['inputSelectors', 'responseSelectors', 'loginDetectors'])('retains the working adapter if all CSS fails in %s', async (field) => {
     vi.useFakeTimers();
     const env = createEnv({ inputKind: 'textarea' });
     const handler = await installEngine(env);
@@ -3005,8 +3061,7 @@ describe('injected engine input hardening', () => {
       adapterVersion: 8,
       timing: { doneDelayMs: 50, chunkDebounceMs: 0, statusIntervalMs: 10000, backupPollMs: 50 },
     });
-    const bad = field === 'loggedOutDetectors' || field === 'thinkingDetectors' ? { selector: '[' } : '[';
-    expect(() => dispatchAdapter(handler, { adapterVersion: 9, [field]: ['#editor', bad] })).not.toThrow();
+    expect(() => dispatchAdapter(handler, { adapterVersion: 9, [field]: ['button:invalid-pseudo-name'] })).not.toThrow();
     expect((window as unknown as { __MAC_ENGINE__: { adapterVersion: number } }).__MAC_ENGINE__.adapterVersion).toBe(8);
     send(handler, 'use last good selectors');
     await vi.advanceTimersByTimeAsync(PRE_SEND_DELAY_MS);
@@ -3021,7 +3076,8 @@ describe('injected engine input hardening', () => {
     vi.useFakeTimers();
     const env = createEnv({ inputKind: 'textarea' });
     const handler = await installEngine(env);
-    dispatchAdapter(handler, { adapterVersion: 9, responseSelectors: ['['] });
+    expect(() => handler({ v: 1, action: 'ADAPTER_UPDATE', payload: null })).not.toThrow();
+    dispatchAdapter(handler, { adapterVersion: 9, responseSelectors: ['button:invalid-pseudo-name'] });
     expect((window as unknown as { __MAC_ENGINE__: { adapterVersion: number } }).__MAC_ENGINE__.adapterVersion).toBe(0);
     send(handler, 'cannot send yet');
     await flushMicrotasks();
@@ -5652,6 +5708,7 @@ function parseCompound(source: string): ParsedCompound {
 }
 
 function parseSelector(selector: string): ParsedSelector {
+  if (selector.includes(':invalid-pseudo-name')) throw new DOMException('Unknown pseudo-class', 'SyntaxError');
   const cached = parsedSelectorCache.get(selector);
   if (cached) return cached;
   const commaParts = splitSelectorList(selector, ',');

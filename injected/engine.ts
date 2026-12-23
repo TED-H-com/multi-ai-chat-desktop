@@ -466,38 +466,47 @@ class InactiveSendOperationError extends Error {
   });
 
   function installAdapter(next: AdapterConfig & { hostRevision?: number }) {
-    const state = window.__MAC_ENGINE__ as MacEngineState;
-    // A newer host installation can explicitly switch sources or downgrade.
-    const current = (adapter as typeof next | undefined)?.hostRevision ?? 0;
-    const revision = next.hostRevision ?? 0;
-    if (adapter && (revision < current || (revision === current && next.adapterVersion < adapter.adapterVersion))) return;
-    // Parse every fallback with this webview's CSS parser before replacing the
-    // working adapter. A detached probe avoids querying the live transcript.
     try {
+      const state = window.__MAC_ENGINE__ as MacEngineState;
+      // A newer host installation can explicitly switch sources or downgrade.
+      const current = (adapter as typeof next | undefined)?.hostRevision ?? 0;
+      const revision = next.hostRevision ?? 0;
+      if (adapter && (revision < current || (revision === current && next.adapterVersion < adapter.adapterVersion))) return;
+      // Unsupported fallback syntax must not disable a usable adapter on reload.
+      // Probe detached from the live transcript and preserve fallback order.
       const candidate = effectiveAdapter(next);
       const probe = document.createElement('div');
-      for (const detector of [
-        ...candidate.inputSelectors,
-        ...candidate.sendButtonSelectors,
-        ...candidate.responseSelectors,
-        ...candidate.loginDetectors,
-        ...(candidate.loggedOutDetectors ?? []),
-        ...(candidate.thinkingDetectors ?? []),
-        ...(candidate.stopButtonSelectors ?? []),
-      ]) {
-        probe.querySelector(typeof detector === 'string' ? detector : detector.selector);
+      const supported = (detector: Detector) => {
+        try {
+          probe.querySelector(typeof detector === 'string' ? detector : detector.selector);
+          return true;
+        } catch {
+          return false;
+        }
+      };
+      const inputSelectors = candidate.inputSelectors.filter(supported);
+      const responseSelectors = candidate.responseSelectors.filter(supported);
+      const loginDetectors = candidate.loginDetectors.filter(supported);
+      if (!inputSelectors.length || !responseSelectors.length || !loginDetectors.length) {
+        logEngine('adapter update rejected: no usable input, response or login selector');
+        return;
       }
-      probe.querySelectorAll(candidate.responseSelectors.join(', '));
-      adapter = candidate;
+      probe.querySelectorAll(responseSelectors.join(', '));
+      adapter = {
+        ...candidate, inputSelectors, responseSelectors, loginDetectors,
+        sendButtonSelectors: candidate.sendButtonSelectors.filter(supported),
+        loggedOutDetectors: candidate.loggedOutDetectors?.filter(supported),
+        thinkingDetectors: candidate.thinkingDetectors?.filter(supported),
+        stopButtonSelectors: candidate.stopButtonSelectors?.filter(supported),
+      };
+      state.adapterVersion = next.adapterVersion;
+      if (statusInterval !== undefined) window.clearInterval(statusInterval);
+      reportStatus();
+      statusInterval = window.setInterval(reportStatus, timing('statusIntervalMs', 10_000));
+      observeResponses();
     } catch {
-      logEngine('adapter update rejected: invalid selector');
-      return;
+      logEngine('adapter installation failed');
     }
-    state.adapterVersion = next.adapterVersion;
-    if (statusInterval !== undefined) window.clearInterval(statusInterval);
-    reportStatus();
-    statusInterval = window.setInterval(reportStatus, timing('statusIntervalMs', 10_000));
-    observeResponses();
   }
 
   function queryFirst(selectors: string[] = []): Element | null {
