@@ -3812,7 +3812,9 @@ describe('injected engine input hardening', () => {
     expectGrokLogin(env, 'logged_in');
   });
 
-  it.each(['cds', 'legacy', 'transcript', 'reply'] as const)('captures only the Claude %s reply after streaming ends', async (layout) => {
+  // Adapter v6 carries the transcript selector itself. A bare reply-text fragment inside an
+  // assistant message is deliberately not a selector: on the v1.9.8 engine the last fragment wins.
+  it.each(['cds', 'legacy', 'transcript'] as const)('captures only the Claude %s reply after streaming ends', async (layout) => {
     vi.useFakeTimers();
     const env = createEnv({ inputKind: 'contenteditable' });
     mountProseMirrorComposer(env);
