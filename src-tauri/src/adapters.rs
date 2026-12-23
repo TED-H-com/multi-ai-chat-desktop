@@ -95,13 +95,22 @@ const ADAPTER_CACHE_CAP: usize = 2 * ADAPTER_FETCH_CAP;
 const DEFAULT_ADAPTER_BASE: &str =
     "https://raw.githubusercontent.com/TED-H-com/multi-ai-chat-desktop/main/adapters";
 
-#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[derive(Clone, Debug, Hash, PartialEq, Eq)]
 pub(crate) struct AdapterSource {
     base: String,
     channel: String,
 }
 
 impl AdapterSource {
+    // A local cache key only. A change of Rust's hash implementation can cause
+    // a cache miss, which safely falls back to the bundle on upgrade.
+    fn cache_id(&self) -> u64 {
+        use std::hash::{DefaultHasher, Hash, Hasher};
+        let mut key = DefaultHasher::new();
+        self.hash(&mut key);
+        key.finish()
+    }
+
     pub(crate) fn from_settings(settings: &serde_json::Value) -> Self {
         let value = |key: &str| {
             settings
@@ -749,14 +758,14 @@ fn cache_path(app: &tauri::AppHandle, provider: &str) -> Result<std::path::PathB
 // Keep provenance outside the adapter payload. Legacy raw JSON has no trusted source.
 #[derive(Serialize, Deserialize)]
 struct CacheEntry {
-    source: AdapterSource,
+    source_id: u64,
     bundled_version: u32,
     adapter: Adapter,
 }
 
 fn cached_adapter(provider: &str, source: &AdapterSource, text: &str) -> Option<Adapter> {
     let entry: CacheEntry = serde_json::from_str(text).ok()?;
-    if entry.source != *source {
+    if entry.source_id != source.cache_id() {
         return None;
     }
     validate_downloaded_adapter(provider, &entry.adapter).ok()?;
@@ -906,7 +915,7 @@ async fn refresh_one(
 
     let version = adapter.adapter_version;
     let entry = CacheEntry {
-        source: (**source).clone(),
+        source_id: source.cache_id(),
         bundled_version: bundled_version(provider),
         adapter,
     };
@@ -953,8 +962,24 @@ fn select_source(app: &tauri::AppHandle, source: AdapterSource) -> Arc<AdapterSo
     selected
 }
 
+fn discard_other_source(path: &std::path::Path, source: &AdapterSource) {
+    let matches = settings::read_bounded(path, ADAPTER_CACHE_CAP)
+        .ok()
+        .and_then(|text| serde_json::from_str::<CacheEntry>(&text).ok())
+        .is_some_and(|entry| entry.source_id == source.cache_id());
+    if !matches {
+        let _ = std::fs::remove_file(path);
+    }
+}
+
 pub(crate) fn change_source(app: tauri::AppHandle, source: AdapterSource, allow_downgrade: bool) {
     let selected = select_source(&app, source);
+    // Include providers that have not hydrated yet, even if we are offline.
+    for provider in all_provider_states() {
+        if let Ok(path) = cache_path(&app, &provider) {
+            discard_other_source(&path, &selected);
+        }
+    }
     tauri::async_runtime::spawn(refresh_source(app, selected, allow_downgrade));
 }
 
@@ -1522,7 +1547,7 @@ mod tests {
     fn oversized_adapter_cache_is_ignored_even_when_valid() {
         let source = AdapterSource::from_settings(&serde_json::json!({}));
         let entry = CacheEntry {
-            source: source.clone(),
+            source_id: source.cache_id(),
             bundled_version: bundled_version("claude"),
             adapter: adapters()["claude"].clone(),
         };
@@ -1534,6 +1559,48 @@ mod tests {
         let result = read_cached_adapter(&path, "claude", &source);
         std::fs::remove_file(path).unwrap();
         assert!(result.is_none());
+    }
+
+    #[test]
+    fn private_source_cache_recognizes_only_the_same_source_without_recording_secrets() {
+        let source_for = |password: &str, token: &str| {
+            AdapterSource::from_settings(
+                &serde_json::json!({"adapterBaseUrl":format!("https://alice:{password}@mirror.test/private?token={token}"),"adapterChannel":"secret-lane"}),
+            )
+        };
+        let source = source_for("private-pass", "private-token");
+        let entry = CacheEntry {
+            source_id: source.cache_id(),
+            bundled_version: bundled_version("claude"),
+            adapter: adapters()["claude"].clone(),
+        };
+        let text = serde_json::to_string(&entry).unwrap();
+        for value in [
+            "alice",
+            "private-pass",
+            "mirror.test",
+            "private-token",
+            "secret-lane",
+        ] {
+            assert!(!text.contains(value));
+        }
+        assert!(cached_adapter("claude", &source, &text).is_some());
+        assert!(cached_adapter("claude", &source_for("other", "private-token"), &text).is_none());
+        assert!(cached_adapter("claude", &source_for("private-pass", "other"), &text).is_none());
+
+        let path = std::env::temp_dir().join(format!("private-cache-{}.json", std::process::id()));
+        settings::write_atomic(&path, text.as_bytes()).unwrap();
+        discard_other_source(&path, &source);
+        assert!(path.exists());
+        let default = AdapterSource::from_settings(&serde_json::json!({}));
+        discard_other_source(&path, &default);
+        assert!(!path.exists());
+
+        let legacy = serde_json::json!({"source":{"base":source.base, "channel":source.channel},
+            "bundled_version":entry.bundled_version, "adapter":entry.adapter});
+        settings::write_atomic(&path, legacy.to_string().as_bytes()).unwrap();
+        discard_other_source(&path, &default);
+        assert!(!path.exists());
     }
 
     #[test]
@@ -1575,7 +1642,7 @@ mod tests {
     #[test]
     fn cache_failure_stops_install_and_push_failure_is_distinct() {
         let entry = || CacheEntry {
-            source: AdapterSource::from_settings(&serde_json::json!({})),
+            source_id: AdapterSource::from_settings(&serde_json::json!({})).cache_id(),
             bundled_version: bundled_version("claude"),
             adapter: adapters()["claude"].clone(),
         };
@@ -1626,7 +1693,7 @@ mod tests {
     fn authorized_downgrade_survives_restart_only_for_its_source_and_bundle() {
         let source = AdapterSource::from_settings(&serde_json::json!({}));
         let mut entry = CacheEntry {
-            source: source.clone(),
+            source_id: source.cache_id(),
             bundled_version: bundled_version("chatgpt"),
             adapter: adapters()["chatgpt"].clone(),
         };
