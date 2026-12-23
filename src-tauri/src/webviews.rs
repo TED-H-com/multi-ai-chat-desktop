@@ -3230,13 +3230,46 @@ mod tests {
     }
 
     #[test]
-    fn regional_sso_rejects_arbitrary_two_letter_domains() {
-        for host in ["accounts.google.zz", "accounts.google.com.zz"] {
-            assert!(!crate::adapters::url_allowed_for_sso(
-                "grok",
-                &url(&format!("https://{host}/"))
-            )
-            .unwrap());
+    fn regional_google_sso_keeps_the_released_shape_rule_over_plain_https() {
+        // Unrecorded regions must keep signing in as they did in v1.9.8.
+        for host in [
+            "accounts.google.fr",
+            "accounts.google.jp",
+            "accounts.google.com.hk",
+            "accounts.google.com.br",
+        ] {
+            assert!(
+                crate::adapters::url_allowed_for_sso(
+                    "grok",
+                    &url(&format!("https://{host}/accounts/SetSID?ssdc=1"))
+                )
+                .unwrap(),
+                "{host}"
+            );
+            for bad in [
+                format!("http://{host}/"),
+                format!("https://user:pass@{host}/"),
+                format!("https://{host}:8443/"),
+            ] {
+                assert!(
+                    !crate::adapters::url_allowed_for_sso("grok", &url(&bad)).unwrap(),
+                    "{bad}"
+                );
+            }
+        }
+        for host in [
+            "accounts.google.net",
+            "accounts.google.com.net",
+            "accounts.google.evil.com",
+            "accounts.google.com.tw.evil.net",
+            "accounts.google.co.uk.evil",
+            "evil.accounts.google.de",
+        ] {
+            assert!(
+                !crate::adapters::url_allowed_for_sso("grok", &url(&format!("https://{host}/")))
+                    .unwrap(),
+                "{host}"
+            );
         }
     }
 
