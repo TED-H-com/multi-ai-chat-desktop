@@ -1505,6 +1505,8 @@ pub async fn provider_open(
             let webview = window
                 .add_child(builder, position, size)
                 .map_err(|error| error.to_string())?;
+            #[cfg(target_os = "linux")]
+            crate::linux_webviews::place_provider(&webview, position, size)?;
             webview.show().map_err(|error| error.to_string())
         },
         || retire_provider_child(&app, &provider),
@@ -1946,9 +1948,13 @@ pub async fn provider_reload(
         // evaluate the current document: it may be a Grok/Cloudflare challenge whose title event
         // was never observed. The new child uses provider_open's same persistent profile.
         let provider_webview = get_provider_webview(&app, &provider)?;
+        #[cfg(target_os = "linux")]
+        let (position, size) = crate::linux_webviews::provider_bounds(&provider_webview).await?;
+        #[cfg(not(target_os = "linux"))]
         let position = provider_webview
             .position()
             .map_err(|error| error.to_string())?;
+        #[cfg(not(target_os = "linux"))]
         let size = provider_webview.size().map_err(|error| error.to_string())?;
         let bounds = Bounds {
             x: f64::from(position.x),
@@ -2500,6 +2506,9 @@ fn set_webview_bounds<R: tauri::Runtime>(
     position: PhysicalPosition<i32>,
     size: PhysicalSize<u32>,
 ) -> Result<(), String> {
+    #[cfg(target_os = "linux")]
+    crate::linux_webviews::place_provider(webview, position, size)?;
+
     // 前端傳來的是實體像素（CSS px × devicePixelRatio），必須用 Physical。
     // 用 Logical 會少乘 WebView2 的頁面縮放（Windows「文字大小」），造成 webview 錯位。
     webview
