@@ -356,6 +356,23 @@ it('exports the new snapshot after replay only in the originating conversation',
   app.unmount();
 });
 
+it('keeps the complete provider answer starting with Error: in chat and restored context', async () => {
+  const app = await mountReadyApp();
+  const answer = 'Error: ENOENT\nThe requested file does not exist.';
+  vi.mocked(host.provider.send).mockImplementationOnce(async (provider) => {
+    publishBridgeMessage({ v: 1, action: 'RESPONSE_CHUNK', provider, payload: 'Error: ENOENT', transport: 'pull' });
+    publishBridgeMessage({ v: 1, action: 'RESPONSE_DONE', provider, payload: answer, transport: 'pull' });
+  });
+  await app.render().input.onSend('Explain this error');
+  await vi.advanceTimersByTimeAsync(0);
+  const { focus, messages } = app.render();
+  expect(messages.at(-1)).toMatchObject({ provider: 'claude', content: answer, final: true });
+  expect(messages.at(-1)?.modeRole).toBeUndefined();
+  expect(focus.processTrace?.steps.at(-1)).toMatchObject({ provider: 'claude', status: 'done', content: answer });
+  expect(buildConversationReplayContext(createConversationSession({ messages }).messages)).toContain(answer);
+  app.unmount();
+});
+
 it.each(['provider error', 'dispatch rejection'] as const)('preserves a failed Free partial on %s', async (failure) => {
   const app = await mountReadyApp();
   vi.mocked(host.provider.send).mockImplementationOnce(async (provider) => {

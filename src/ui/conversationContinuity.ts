@@ -126,7 +126,6 @@ function isReplayableMessage(message: ReplayableConversationMessage): boolean {
   const content = message.content.trim();
   if (!content || message.final === false || message.provider === 'system') return false;
   if (message.role === 'ai') {
-    if (/^Error:/i.test(content)) return false;
     const lastLabel = message.modeRole?.split(' · ').at(-1);
     if (lastLabel && interruptedLabels.has(lastLabel)) return false;
   }

@@ -73,7 +73,8 @@ export function responseInterruption(message: BridgeMessage): 'error' | 'skipped
   const outcome = message.transport === 'local' ? (message.payload as { status?: unknown })?.status : undefined;
   if (outcome === 'error' || outcome === 'skipped') return outcome;
   const text = responsePayloadText(message.payload).trim();
-  if (/^\[Error:\s*[\s\S]*?\]$/.test(text) || text.startsWith('Error:')) return 'error';
+  if (/^\[Error:\s*[\s\S]*?\]$/.test(text)) return 'error';
+  if (message.provider === ('system' as AIProvider) && text.startsWith('Error:')) return 'error';
 }
 
 export function settleProcessTrace(trace: ProcessTraceState): ProcessTraceState {

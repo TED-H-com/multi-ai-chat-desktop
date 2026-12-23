@@ -78,14 +78,15 @@ describe('conversation continuity', () => {
     expect(context?.length).toBeLessThanOrEqual(12_000);
   });
 
-  it('excludes unsent questions, system notices and plain errors from restored turns', () => {
+  it('keeps provider answers starting with Error: while excluding unsent questions and system notices', () => {
     const context = buildConversationReplayContext([
       { role: 'user', content: 'regular question' },
       { role: 'user', content: 'never sent', final: false },
       { role: 'ai', provider: 'system', content: 'Local notice' },
-      { role: 'ai', provider: 'claude', content: 'Error: Workflow cancelled by user' },
+      { role: 'ai', provider: 'system', content: 'Error: Workflow cancelled by user' },
+      { role: 'ai', provider: 'claude', content: 'Error: ENOENT' },
     ]);
-    expect(context).toBe('User:\nregular question');
+    expect(context).toBe('User:\nregular question\n\nClaude:\nError: ENOENT');
   });
 
   it('keeps the current question distinct from prior assistant context', () => {
