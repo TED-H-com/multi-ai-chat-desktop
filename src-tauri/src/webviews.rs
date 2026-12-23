@@ -1414,10 +1414,15 @@ pub async fn provider_close(
     provider: String,
 ) -> Result<(), String> {
     ensure_control_webview(&webview)?;
-    close_provider(&app, &provider)
+    close_explicitly(|| close_provider_locked(&app, &provider))
 }
 
-fn close_provider(app: &AppHandle, provider: &str) -> Result<(), String> {
+fn close_explicitly(close: impl FnOnce() -> Result<(), String>) -> Result<(), String> {
+    let _lifecycle_guard = settings::lock_provider_lifecycle()?;
+    close()
+}
+
+fn close_provider_locked(app: &AppHandle, provider: &str) -> Result<(), String> {
     retire_provider_child(app, provider)?;
     set_state(
         app,
@@ -1447,12 +1452,13 @@ fn retire_provider_child(app: &AppHandle, provider: &str) -> Result<(), String> 
     Ok(())
 }
 
+// Settings already holds the provider lifecycle lock while retiring standby.
 pub(crate) fn close_standby_provider(app: &AppHandle, provider: &str) -> Result<(), String> {
     let has_webview = app.get_webview(&provider_label(provider)).is_some();
     if !has_webview && current_state(provider).webview == "none" {
         return Ok(());
     }
-    close_provider(app, provider)
+    close_provider_locked(app, provider)
 }
 
 #[tauri::command]
@@ -2602,6 +2608,29 @@ mod tests {
         assert!(challenge_check < first_provider_write);
         serde_json::from_str::<serde_json::Value>(CHALLENGE_SIGNALS_JSON)
             .expect("shared challenge signals must remain valid JSON");
+    }
+
+    #[test]
+    fn explicit_close_waits_for_provider_creation() {
+        use std::{sync::mpsc, time::Duration};
+        let opening = crate::settings::lock_provider_lifecycle().unwrap();
+        let (started, ready) = mpsc::channel();
+        let (closed, observed) = mpsc::channel();
+        let worker = std::thread::spawn(move || {
+            started.send(()).unwrap();
+            super::close_explicitly(|| {
+                closed.send(()).unwrap();
+                Ok(())
+            })
+        });
+        ready.recv().unwrap();
+        let early = observed.recv_timeout(Duration::from_millis(100));
+        drop(opening);
+        worker.join().unwrap().unwrap();
+        assert_eq!(early, Err(mpsc::RecvTimeoutError::Timeout));
+        observed
+            .try_recv()
+            .expect("close runs after creation releases the lock");
     }
 
     #[test]
