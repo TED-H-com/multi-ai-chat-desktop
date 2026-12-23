@@ -665,6 +665,40 @@ describe('injected engine input hardening', () => {
       .toEqual([expected, expected]);
   });
 
+  it('finds Meta image-only replies outside hidden previews and thinking controls', async () => {
+    vi.useFakeTimers();
+    const env = createEnv({ inputKind: 'textarea' });
+    const handler = await installEngine(env);
+    dispatchAdapter(handler, {
+      provider: 'meta',
+      timing: { doneDelayMs: 50, chunkDebounceMs: 0, backupPollMs: 100, statusIntervalMs: 10000 },
+    });
+    send(handler, 'draw a shoreline', 'meta');
+    await vi.advanceTimersByTimeAsync(PRE_SEND_DELAY_MS);
+    expect(env.sendButton?.clickCount).toBe(1);
+    env.input.setVisibleText('');
+    const row = new ReplyElement(env.document, 'div');
+    row.setAttribute('data-streaming-state', 'DONE');
+    const status = new ReplyElement(env.document, 'div');
+    status.setAttribute('data-testid', 'thinking-status');
+    status.appendChild(new FakeImageElement(env.document, 'Spinner'));
+    row.appendChild(status);
+    const hidden = new ReplyElement(env.document, 'div');
+    hidden.setAttribute('hidden', '');
+    hidden.appendChild(new FakeImageElement(env.document, 'Preview'));
+    row.appendChild(hidden);
+    const action = new ReplyElement(env.document, 'button');
+    action.appendChild(new FakeImageElement(env.document, 'Action icon'));
+    row.appendChild(action);
+    env.responses = [row];
+    await vi.advanceTimersByTimeAsync(300);
+    expect(env.emitted.filter(m => m.action.startsWith('RESPONSE_'))).toEqual([]);
+    row.appendChild(new FakeImageElement(env.document, 'Beach'));
+    await vi.advanceTimersByTimeAsync(300);
+    expect(env.emitted.filter(m => m.action === 'RESPONSE_CHUNK').map(m => m.payload)).toEqual(['[Image generated: Beach]']);
+    expect(env.emitted.filter(m => m.action === 'RESPONSE_DONE').map(m => m.payload)).toEqual(['[Image generated: Beach]']);
+  });
+
   it('waits for Meta streaming to end and captures visible answer fragments without thinking UI', async () => {
     vi.useFakeTimers();
     const env = createEnv({ inputKind: 'textarea' });

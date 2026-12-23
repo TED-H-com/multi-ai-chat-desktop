@@ -1401,7 +1401,6 @@ class InactiveSendOperationError extends Error {
     if (omitSelector && response.closest(omitSelector)) return null;
     const text = serializeResponseText(response, omitSelector);
     if (text) return text;
-    if (meta && response.querySelector('[data-testid="thinking-status"]')) return null;
     const asset = responseMedia(response, omitSelector)[0];
     if (!asset) return null;
     const alt = asset instanceof HTMLImageElement ? asset.alt.trim() : '';
@@ -1416,7 +1415,10 @@ class InactiveSendOperationError extends Error {
     }
     const first = response.querySelector?.('img, canvas, video') ?? null;
     if (first && !candidates.includes(first)) candidates.push(first);
-    return omitSelector ? candidates.filter(media => !media.closest(omitSelector)) : candidates;
+    // A completed image can coexist with an empty status row and its spinner.
+    if (!omitSelector) return candidates;
+    const excluded = `${omitSelector}, button, [role="button"], [aria-hidden="true"], [hidden]`;
+    return candidates.filter(media => !media.closest(excluded));
   }
 
   function loadedGeneratedMedia(response: Element): Element | null {
