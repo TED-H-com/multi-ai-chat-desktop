@@ -714,7 +714,7 @@ fn adapter_client() -> Result<reqwest::Client, String> {
 }
 
 async fn fetch_adapter_text(url: &str) -> Result<String, String> {
-    let response = adapter_client()?
+    let mut response = adapter_client()?
         .get(url)
         .send()
         .await
@@ -728,15 +728,23 @@ async fn fetch_adapter_text(url: &str) -> Result<String, String> {
         ));
     }
     if let Some(len) = response.content_length() {
-        if len as usize > ADAPTER_FETCH_CAP {
+        if len > ADAPTER_FETCH_CAP as u64 {
             return Err(format!("adapter file too large: {len} bytes"));
         }
     }
-    let bytes = response.bytes().await.map_err(|error| error.to_string())?;
-    if bytes.len() > ADAPTER_FETCH_CAP {
-        return Err(format!("adapter file too large: {} bytes", bytes.len()));
+    let mut body = Vec::new();
+    while let Some(chunk) = response.chunk().await.map_err(|error| error.to_string())? {
+        append_adapter_chunk(&mut body, &chunk)?;
     }
-    String::from_utf8(bytes.to_vec()).map_err(|error| error.to_string())
+    String::from_utf8(body).map_err(|error| error.to_string())
+}
+
+fn append_adapter_chunk(bytes: &mut Vec<u8>, chunk: &[u8]) -> Result<(), String> {
+    if chunk.len() > ADAPTER_FETCH_CAP - bytes.len() {
+        return Err("adapter file too large".into());
+    }
+    bytes.extend_from_slice(chunk);
+    Ok(())
 }
 
 fn emit_notice(
@@ -1336,6 +1344,23 @@ mod tests {
             build_source_url(Some("https://example.com/a/"), "grok").unwrap(),
             "https://example.com/a/grok.json"
         );
+    }
+
+    #[test]
+    fn chunked_adapter_stops_before_buffering_excess_bytes() {
+        let mut bytes = Vec::new();
+        for chunk in include_bytes!("../../adapters/claude.json").chunks(7) {
+            append_adapter_chunk(&mut bytes, chunk).unwrap();
+        }
+        let adapter: Adapter = serde_json::from_slice(&bytes).unwrap();
+        validate_downloaded_adapter("claude", &adapter).unwrap();
+        let remaining = ADAPTER_FETCH_CAP - bytes.len();
+        append_adapter_chunk(&mut bytes, &vec![b' '; remaining]).unwrap();
+        assert!(append_adapter_chunk(&mut bytes, b"x").is_err());
+        assert_eq!(bytes.len(), ADAPTER_FETCH_CAP);
+        bytes.clear();
+        assert!(append_adapter_chunk(&mut bytes, &vec![0; ADAPTER_FETCH_CAP + 1]).is_err());
+        assert!(bytes.is_empty());
     }
 
     #[test]
