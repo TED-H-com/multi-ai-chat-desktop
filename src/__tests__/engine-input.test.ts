@@ -4003,6 +4003,44 @@ describe('injected engine input hardening', () => {
     expect(chat.fields.find(f => f.field === 'sendButtonSelectors')?.matched).toContain(CHATGPT_COMPOSER_SUBMIT_SELECTOR);
   });
 
+  it.each(['text', 'image'])('omits ChatGPT status and controls from a nested %s reply', async (kind) => {
+    vi.useFakeTimers();
+    const env = createEnv({ inputKind: 'textarea' });
+    const handler = await installEngine(env);
+    dispatchAdapter(handler, bundledChatGptAdapter({
+      inputSelectors: ['#editor'], sendButtonSelectors: ['button.send'], inputStrategy: 'default',
+    }));
+    send(handler, CHAT_WORK_PROMPT, 'chatgpt');
+    await vi.advanceTimersByTimeAsync(PRE_SEND_DELAY_MS);
+    expect(env.sendButton?.clickCount).toBe(1);
+    env.input.setVisibleText('');
+    env.userMessages = [new FakeElement(env.document, 'div', CHAT_WORK_PROMPT)];
+    const turn = new ReplyElement(env.document, 'article');
+    turn.setAttribute('data-testid', 'conversation-turn-5');
+    const wrapper = new ReplyElement(env.document, 'div');
+    wrapper.setAttribute('data-testid', 'assistant-message');
+    turn.appendChild(wrapper);
+    const status = new ReplyElement(env.document, 'div', 'Thought for 10s');
+    status.setAttribute('data-markdown-text-tone', 'tertiary');
+    wrapper.appendChild(status);
+    const control = new ReplyElement(env.document, 'div');
+    control.setAttribute('role', 'button');
+    control.appendChild(new FakeImageElement(env.document, 'Copy icon'));
+    control.appendChild(new ReplyElement(env.document, 'span', 'Copy'));
+    wrapper.appendChild(control);
+    if (kind === 'image') {
+      wrapper.appendChild(new FakeImageElement(env.document, 'Sunrise'));
+    } else {
+      wrapper.appendChild(new ReplyElement(env.document, 'p', 'Answer about Copy'));
+      const copy = new ReplyElement(env.document, 'button', 'Copy');
+      copy.setAttribute('data-testid', CHATGPT_COPY_BUTTON_TEST_ID);
+      turn.appendChild(copy);
+    }
+    env.document.body.appendChild(turn);
+    await vi.advanceTimersByTimeAsync(2000);
+    expectChatWorkCaptured(env, kind === 'image' ? '[Image generated: Sunrise]' : 'Answer about Copy');
+  });
+
   it('recognizes the ChatGPT assistant test ID without capturing adjacent status text', async () => {
     vi.useFakeTimers();
     const env = createEnv({ inputKind: 'contenteditable' });

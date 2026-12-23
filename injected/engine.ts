@@ -181,6 +181,14 @@ const CHATGPT_STRONG_ACTIVITY_SELECTORS = [
   '[class*="loading-shimmer"]',
 ];
 const CHATGPT_PROGRESS_SELECTORS = ['[role="progressbar"]', 'progress'];
+const CHATGPT_REPLY_OMISSIONS = [
+  '[data-markdown-text-tone="tertiary"]',
+  '[role="status"]',
+  '[data-testid="thinking-status"]',
+  '.turn-action-controls',
+  'button',
+  '[role="button"]',
+].join(', ');
 const CHATGPT_EXTERNAL_STATUS_SELECTORS = ['[role="status"]'];
 const CHATGPT_EXTERNAL_LIVE_REGION_SELECTORS = ['[aria-live]'];
 const CHATGPT_VERIFIED_SIDECAR_SELECTORS = ['[data-testid*="thinking"]', '[data-testid*="reasoning"]'];
@@ -1388,19 +1396,19 @@ class InactiveSendOperationError extends Error {
     // Serialize the whole row. Meta can interleave plain prose, markdown and
     // code blocks, with a hidden preview alongside the expanded code.
     const meta = adapter?.provider === 'meta';
-    const text = serializeResponseText(response, meta ? '.hidden, [hidden], [data-testid="thinking-status"]' : undefined);
+    const omitSelector = meta ? '.hidden, [hidden], [data-testid="thinking-status"]'
+      : adapter?.provider === 'chatgpt' ? CHATGPT_REPLY_OMISSIONS : undefined;
+    if (omitSelector && response.closest(omitSelector)) return null;
+    const text = serializeResponseText(response, omitSelector);
     if (text) return text;
     if (meta && response.querySelector('[data-testid="thinking-status"]')) return null;
-    const responseTag = typeof response.tagName === 'string' ? response.tagName.toUpperCase() : '';
-    const asset = ['IMG', 'CANVAS', 'VIDEO'].includes(responseTag)
-      ? response
-      : response.querySelector?.('img, canvas, video') ?? null;
+    const asset = responseMedia(response, omitSelector)[0];
     if (!asset) return null;
     const alt = asset instanceof HTMLImageElement ? asset.alt.trim() : '';
     return alt ? `[Image generated: ${alt}]` : '[Image generated]';
   }
 
-  function loadedGeneratedMedia(response: Element): Element | null {
+  function responseMedia(response: Element, omitSelector?: string): Element[] {
     const responseTag = typeof response.tagName === 'string' ? response.tagName.toUpperCase() : '';
     const candidates: Element[] = ['IMG', 'CANVAS', 'VIDEO'].includes(responseTag) ? [response] : [];
     for (const media of Array.from(response.querySelectorAll?.('img, canvas, video') ?? [])) {
@@ -1408,7 +1416,12 @@ class InactiveSendOperationError extends Error {
     }
     const first = response.querySelector?.('img, canvas, video') ?? null;
     if (first && !candidates.includes(first)) candidates.push(first);
-    return candidates.find((media) => isElementVisible(media) && generatedMediaIsLoaded(media)) ?? null;
+    return omitSelector ? candidates.filter(media => !media.closest(omitSelector)) : candidates;
+  }
+
+  function loadedGeneratedMedia(response: Element): Element | null {
+    return responseMedia(response, CHATGPT_REPLY_OMISSIONS)
+      .find((media) => isElementVisible(media) && generatedMediaIsLoaded(media)) ?? null;
   }
 
   function generatedMediaIsLoaded(media: Element): boolean {
