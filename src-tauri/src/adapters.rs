@@ -87,7 +87,6 @@ pub struct AdapterUrls {
 static ADAPTERS: OnceLock<HashMap<String, Adapter>> = OnceLock::new();
 static BROKEN_ADAPTERS: OnceLock<HashSet<String>> = OnceLock::new();
 static OVERRIDES: OnceLock<RwLock<Overrides>> = OnceLock::new();
-static REFRESH_LOCK: OnceLock<tauri::async_runtime::Mutex<()>> = OnceLock::new();
 
 const ADAPTER_FETCH_CAP: usize = 64 * 1024;
 const DEFAULT_ADAPTER_BASE: &str =
@@ -130,6 +129,8 @@ impl AdapterSource {
 #[derive(Default)]
 struct Overrides {
     source: Option<Arc<AdapterSource>>,
+    // Dropping the sender cancels outstanding requests for the old source.
+    refresh: Option<tokio::sync::watch::Sender<()>>,
     revision: u64,
     entries: HashMap<String, Adapter>,
 }
@@ -143,6 +144,7 @@ impl Overrides {
         }
         let source = Arc::new(source);
         self.source = Some(source.clone());
+        self.refresh = None;
         self.revision += 1;
         (source, std::mem::take(&mut self.entries))
     }
@@ -172,10 +174,6 @@ impl Overrides {
 
 fn overrides() -> &'static RwLock<Overrides> {
     OVERRIDES.get_or_init(|| RwLock::new(Overrides::default()))
-}
-
-fn refresh_lock() -> &'static tauri::async_runtime::Mutex<()> {
-    REFRESH_LOCK.get_or_init(|| tauri::async_runtime::Mutex::new(()))
 }
 
 fn bundled_version(provider: &str) -> u32 {
@@ -801,15 +799,6 @@ async fn refresh_one(
     source: &Arc<AdapterSource>,
     allow_downgrade: bool,
 ) {
-    {
-        let Ok(_guard) = settings::lock_provider_lifecycle() else {
-            return;
-        };
-        if !overrides().read().unwrap().is_current(source) {
-            return;
-        }
-        hydrate_from_cache(app, provider, source);
-    }
     let url = match build_source_url(Some(&source.base), provider) {
         Ok(url) => url,
         Err(err) => {
@@ -820,7 +809,11 @@ async fn refresh_one(
         }
     };
 
-    let result = fetch_adapter_text(&url).await;
+    let result = fetch_adapter_text(&url).await.map(|text| {
+        let adapter: Adapter = serde_json::from_str(&text).map_err(|error| error.to_string())?;
+        validate_downloaded_adapter(provider, &adapter)?;
+        Ok::<_, String>(adapter)
+    });
     // Settings replacement and the entire checked commit share this short critical section.
     let Ok(_guard) = settings::lock_provider_lifecycle() else {
         return;
@@ -828,28 +821,17 @@ async fn refresh_one(
     if !overrides().read().unwrap().is_current(source) {
         return;
     }
-    let text = match result {
-        Ok(text) => text,
-        Err(_err) => {
+    let adapter = match result {
+        Ok(Ok(adapter)) => adapter,
+        Ok(Err(err)) => {
             if allow_downgrade {
-                #[cfg(debug_assertions)]
-                eprintln!("adapter fetch failed for {provider}: {_err}");
-                emit_notice(app, provider, "fetch-failed", "network or HTTP error", None);
+                emit_notice(app, provider, "validation-failed", &err, None);
             }
             return;
         }
-    };
-
-    let adapter = match serde_json::from_str::<Adapter>(&text)
-        .map_err(|error| error.to_string())
-        .and_then(|adapter| {
-            validate_downloaded_adapter(provider, &adapter)?;
-            Ok(adapter)
-        }) {
-        Ok(adapter) => adapter,
-        Err(err) => {
+        Err(_) => {
             if allow_downgrade {
-                emit_notice(app, provider, "validation-failed", &err, None);
+                emit_notice(app, provider, "fetch-failed", "network or HTTP error", None);
             }
             return;
         }
@@ -911,9 +893,58 @@ pub async fn refresh_all_adapters(app: tauri::AppHandle, allow_downgrade: bool) 
 }
 
 async fn refresh_source(app: tauri::AppHandle, source: Arc<AdapterSource>, allow_downgrade: bool) {
-    let _guard = refresh_lock().lock().await;
-    for provider in all_provider_states() {
-        refresh_one(&app, &provider, &source, allow_downgrade).await;
+    let mut cancelled = {
+        let mut state = overrides().write().unwrap();
+        if !state.is_current(&source) {
+            return;
+        }
+        state
+            .refresh
+            .get_or_insert_with(|| tokio::sync::watch::channel(()).0)
+            .subscribe()
+    };
+    let sweep = refresh_providers(
+        |provider| {
+            let Ok(_guard) = settings::lock_provider_lifecycle() else {
+                return;
+            };
+            if overrides().read().unwrap().is_current(&source) {
+                hydrate_from_cache(&app, provider, &source);
+            }
+        },
+        |provider| {
+            let app = app.clone();
+            let source = source.clone();
+            async move {
+                if overrides().read().unwrap().is_current(&source) {
+                    refresh_one(&app, &provider, &source, allow_downgrade).await;
+                }
+            }
+        },
+    );
+    tokio::select! {
+        _ = cancelled.changed() => {}
+        _ = sweep => {}
+    }
+}
+
+async fn refresh_providers<F>(hydrate: impl Fn(&str), fetch: impl Fn(String) -> F)
+where
+    F: std::future::Future<Output = ()> + Send + 'static,
+{
+    let providers = all_provider_states();
+    for provider in &providers {
+        hydrate(provider);
+    }
+    // Fixed catalog bounds a sweep to five tasks. Dropping the set aborts them.
+    let mut requests = tokio::task::JoinSet::new();
+    for provider in providers {
+        requests.spawn(fetch(provider));
+    }
+    while let Some(result) = requests.join_next().await {
+        if let Err(error) = result {
+            eprintln!("[MAC adapters] refresh task failed: {error}");
+        }
     }
 }
 
@@ -1341,6 +1372,33 @@ mod tests {
         let text = serde_json::to_string(&adapter).unwrap();
         let source = AdapterSource::from_settings(&serde_json::json!({}));
         assert!(cached_adapter("claude", &source, &text).is_none());
+    }
+
+    #[tokio::test]
+    async fn hydrate_every_cache_before_concurrent_downloads() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let count = all_provider_states().len();
+        let hydrated = AtomicUsize::new(0);
+        let started = Arc::new(AtomicUsize::new(0));
+        let barrier = Arc::new(tokio::sync::Barrier::new(count));
+        let sweep = refresh_providers(
+            |_| {
+                hydrated.fetch_add(1, Ordering::SeqCst);
+            },
+            |_| {
+                assert_eq!(hydrated.load(Ordering::SeqCst), count);
+                let barrier = barrier.clone();
+                let started = started.clone();
+                async move {
+                    started.fetch_add(1, Ordering::SeqCst);
+                    barrier.wait().await;
+                }
+            },
+        );
+        tokio::time::timeout(std::time::Duration::from_secs(2), sweep)
+            .await
+            .unwrap();
+        assert_eq!(started.load(Ordering::SeqCst), count);
     }
 
     #[test]
