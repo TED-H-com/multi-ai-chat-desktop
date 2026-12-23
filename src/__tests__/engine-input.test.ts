@@ -638,6 +638,98 @@ describe('injected engine input hardening', () => {
     expect(env.emitted.filter(m => m.action === 'RESPONSE_DONE').map(m => m.payload)).toEqual(['Complete']);
   });
 
+  it('waits for the live Meta fragment and ignores stale markers in omitted copies', async () => {
+    vi.useFakeTimers();
+    const env = createEnv({ inputKind: 'textarea' });
+    const handler = await installEngine(env);
+    dispatchAdapter(handler, {
+      provider: 'meta', responseSelectors: metaAdapter().responseSelectors,
+      timing: { doneDelayMs: 50, chunkDebounceMs: 0, backupPollMs: 100, statusIntervalMs: 10000 },
+    });
+    send(handler, 'question', 'meta');
+    await vi.advanceTimersByTimeAsync(PRE_SEND_DELAY_MS);
+    env.input.setVisibleText('');
+    const row = new ReplyElement(env.document, 'div');
+    row.setAttribute('data-message-item', '');
+    row.setAttribute('data-streaming-state', 'DONE');
+    const body = new ReplyElement(env.document, 'div', 'Answer');
+    body.setAttribute('data-testid', 'assistant-message');
+    body.setAttribute('data-streaming-state', 'DONE');
+    row.appendChild(body);
+    const live = new ReplyElement(env.document, 'div');
+    live.setAttribute('data-streaming-state', 'STREAMING');
+    row.appendChild(live);
+    for (const [key, value] of [['hidden', ''], ['class', 'hidden'], ['aria-hidden', 'true'], ['data-testid', 'thinking-status']]) {
+      const preview = new ReplyElement(env.document, 'div');
+      preview.setAttribute(key, value);
+      const stale = new ReplyElement(env.document, 'span', 'Preview');
+      stale.setAttribute('data-streaming-state', 'STREAMING');
+      preview.appendChild(stale);
+      row.appendChild(preview);
+    }
+    env.document.body.appendChild(row);
+    await vi.advanceTimersByTimeAsync(1500);
+    expect(env.emitted.filter(m => m.action === 'RESPONSE_DONE')).toEqual([]);
+    live.setAttribute('data-streaming-state', 'DONE');
+    await vi.advanceTimersByTimeAsync(1500);
+    expect(env.emitted.filter(m => m.action === 'RESPONSE_DONE').map(m => m.payload)).toEqual(['Answer']);
+  });
+
+  it('keeps the Meta streaming owner while its text temporarily disappears', async () => {
+    vi.useFakeTimers();
+    const env = createEnv({ inputKind: 'textarea' });
+    const handler = await installEngine(env);
+    dispatchAdapter(handler, {
+      provider: 'meta', responseSelectors: metaAdapter().responseSelectors,
+      timing: { doneDelayMs: 5000, chunkDebounceMs: 0, backupPollMs: 100, statusIntervalMs: 10000 },
+    });
+    send(handler, 'question', 'meta');
+    await vi.advanceTimersByTimeAsync(PRE_SEND_DELAY_MS);
+    env.input.setVisibleText('');
+    const row = new ReplyElement(env.document, 'div');
+    row.setAttribute('data-message-item', '');
+    row.setAttribute('data-streaming-state', 'STREAMING');
+    const wrapper = new ReplyElement(env.document, 'div');
+    const body = new ReplyElement(env.document, 'div', 'Partial');
+    body.setAttribute('data-testid', 'assistant-message');
+    body.setAttribute('data-streaming-state', 'STREAMING');
+    wrapper.appendChild(body);
+    row.appendChild(wrapper);
+    env.document.body.appendChild(row);
+    await vi.advanceTimersByTimeAsync(200);
+    expect(env.emitted.filter(m => m.action === 'RESPONSE_CHUNK').map(m => m.payload)).toEqual(['Partial']);
+    wrapper.setAttribute('class', 'hidden');
+    await vi.advanceTimersByTimeAsync(6500);
+    expect(env.emitted.filter(m => m.action === 'RESPONSE_DONE')).toEqual([]);
+    wrapper.setAttribute('class', '');
+    body.setVisibleText('Complete');
+    body.setAttribute('data-streaming-state', 'DONE');
+    row.setAttribute('data-streaming-state', 'DONE');
+    await vi.advanceTimersByTimeAsync(6500);
+    expect(env.emitted.filter(m => m.action === 'RESPONSE_DONE').map(m => m.payload)).toEqual(['Complete']);
+  });
+
+  it('bounds Meta completion confirmation when a live streaming marker never clears', async () => {
+    vi.useFakeTimers();
+    const env = createEnv({ inputKind: 'textarea' });
+    const handler = await installEngine(env);
+    dispatchAdapter(handler, {
+      provider: 'meta',
+      timing: { doneDelayMs: 5000, chunkDebounceMs: 0, backupPollMs: 3000, statusIntervalMs: 10000 },
+    });
+    send(handler, 'question', 'meta');
+    await vi.advanceTimersByTimeAsync(PRE_SEND_DELAY_MS);
+    env.input.setVisibleText('');
+    const row = new ReplyElement(env.document, 'div', 'Partial');
+    row.setAttribute('data-streaming-state', 'STREAMING');
+    env.responses = [row];
+    FakeMutationObserver.notify();
+    await vi.advanceTimersByTimeAsync(599_999);
+    expect(env.emitted.filter(m => m.action === 'RESPONSE_DONE')).toEqual([]);
+    await vi.advanceTimersByTimeAsync(1001);
+    expect(errorDone(env)?.payload).toBe('[Error: meta response completion could not be confirmed]');
+  });
+
   it('keeps Meta hidden previews out of code, tables, lists and link labels', async () => {
     vi.useFakeTimers();
     const env = createEnv({ inputKind: 'textarea' });

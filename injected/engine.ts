@@ -371,6 +371,7 @@ class InactiveSendOperationError extends Error {
   let nextSendOperation = 0;
   let activeSendOperation: number | undefined;
   let lastResponseText = '';
+  let lastMetaOwner: Element | null = null;
   let lastCompletionActivityAt = 0;
   let lastGrokThinking: boolean | undefined;
   let pendingPromptText = '';
@@ -1885,10 +1886,12 @@ class InactiveSendOperationError extends Error {
     if (!waitingForResponse || !adapter || !lastResponseText) return false;
     if (adapter.provider === 'meta') {
       const response = getLatestResponseCandidate()?.element;
-      if (!response) return false;
-      const row = response.closest('[data-message-item]') ?? response;
+      // The body can temporarily disappear while its owner is still streaming.
+      const row = response?.closest('[data-message-item]') ?? response ?? lastMetaOwner;
+      if (!row || !elementIsInDocument(row)) return false;
       // The body can finish before its owner or a later fragment in the same row.
       return [row, ...row.querySelectorAll('[data-streaming-state]')].some(element => {
+        if (element !== row && element.closest(`${META_HIDDEN}, ${META_THINKING_STATUS}`)) return false;
         const state = element.getAttribute('data-streaming-state');
         return Boolean(state && state !== 'DONE');
       });
@@ -1903,8 +1906,7 @@ class InactiveSendOperationError extends Error {
 
   function failIfTurnCompletionTimedOut(expectedGeneration: number): boolean {
     const thinking = isThinking();
-    const completionTurn = currentChatGptCompletionTurn();
-    const strongTurnActivity = chatGptHasStrongActivity(completionTurn);
+    const strongTurnActivity = adapter?.provider === 'chatgpt' && chatGptHasStrongActivity(currentChatGptCompletionTurn());
     if (thinking || strongTurnActivity) {
       lastCompletionActivityAt = Date.now();
     }
@@ -1912,11 +1914,12 @@ class InactiveSendOperationError extends Error {
       !waitingForResponse ||
       expectedGeneration !== activeResponseGeneration ||
       !adapter ||
-      !TURN_COMPLETION_SIGNALS[adapter.provider] ||
+      (adapter.provider !== 'meta' && !TURN_COMPLETION_SIGNALS[adapter.provider]) ||
       !lastResponseText ||
       thinking ||
       strongTurnActivity ||
-      Date.now() - lastCompletionActivityAt < TURN_COMPLETION_CONFIRM_TIMEOUT_MS
+      Date.now() - lastCompletionActivityAt < TURN_COMPLETION_CONFIRM_TIMEOUT_MS ||
+      (adapter.provider === 'meta' && !lastTurnIncomplete())
     ) {
       return false;
     }
@@ -1990,6 +1993,7 @@ class InactiveSendOperationError extends Error {
 
   function cancelResponseWait() {
     waitingForResponse = false;
+    lastMetaOwner = null;
     clearTimersForResponse();
     responseBaselineEls.clear();
     responseBaselineTextCounts.clear();
@@ -2069,7 +2073,11 @@ class InactiveSendOperationError extends Error {
   }
 
   function captureResponseChange(debounce: boolean) {
-    const currentText = getLatestResponseText();
+    const candidate = getLatestResponseCandidate();
+    if (candidate && adapter?.provider === 'meta') {
+      lastMetaOwner = candidate.element.closest('[data-message-item]') ?? candidate.element;
+    }
+    const currentText = candidate?.text;
     if (!currentText || currentText === lastResponseText) return;
     clearFinishResponseTimeout();
     lastResponseText = currentText;
