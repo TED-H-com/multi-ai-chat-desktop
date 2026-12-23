@@ -89,7 +89,8 @@ Checked on the release source (Linux, x86-64):
 - The compiled bridge and engine ran in headless Chromium against simulated pages of all five providers: two to three turns each, image replies, and an unusable adapter update that was refused.
 - Claude adapter v6 passed a nested-layout regression on the v1.9.9 engine and on the v1.9.8 engine, which is the engine installed v1.9.x apps keep after the adapter refresh.
 - The Linux build started natively with four providers. Every pane reached a loaded page with a working bridge and the bundled adapter. No account was signed in.
-- The release artifacts are checked before publication: checksums, version metadata, bundled adapter versions, and a start of the Linux AppImage.
+- After adapter v6 reached `main`, the published v1.9.8 Linux build was started with an empty profile. It downloaded Claude adapter v6 and stored it in its adapter cache.
+- The release artifacts are checked before publication: checksums, version metadata, bundled adapter versions, and a start of the Linux AppImage on Ubuntu 26.04 with the preload described below.
 - Three independent review rounds and two checks of the last fixes preceded the release. Findings that could be verified were fixed with regression tests. Findings that match v1.9.8 behaviour, or that need evidence from signed-in pages, are listed in [#156](https://github.com/TED-H-com/multi-ai-chat-desktop/issues/156).
 
 Not checked:
@@ -98,9 +99,22 @@ Not checked:
 - The Windows installer is unsigned, and the macOS build is ad-hoc signed and not notarized, as before.
 - `pnpm audit` reports no known advisories. The GLib advisory GHSA-wrw7-89jp-8q8g stays open: the GTK3/Tauri line requires glib 0.18 and the fix is in 0.20.
 
+Linux AppImage:
+
+- The AppImage is built on Ubuntu 24.04, like v1.9.8, and needs Ubuntu 24.04, Debian 13 or newer. The release workflow now pins that image, because `ubuntu-latest` moved to 26.04 and a bundle built there cannot start on 24.04.
+- On Ubuntu 26.04 (Mesa 26.0, libwayland 1.24) the window stays blank. The AppImage carries an older `libwayland-client` than the system's Mesa needs, so the page renderer stops at start-up. v1.9.8 behaves the same way. Until the packaging changes, start the app with the system library in front:
+
+  ```sh
+  LD_PRELOAD=/usr/lib/x86_64-linux-gnu/libwayland-client.so.0 ./Multi-AI.Chat.Desktop_1.9.9_amd64.AppImage
+  ```
+
+  Other distributions keep the library in `/usr/lib64` or `/usr/lib`. This is tracked in [#156](https://github.com/TED-H-com/multi-ai-chat-desktop/issues/156).
+
 發布版原始碼已通過：`pnpm verify`（75 個檔案、1,117 項前端測試、22 項 agent 測試、型別檢查、ESLint、adapter schema）、`pnpm build`、152 項 Rust 測試、fmt 與 Clippy；編譯後的橋接與引擎在無頭 Chromium 中對五家 provider 的模擬頁面完成多輪對話；Claude adapter v6 在 v1.9.9 與 v1.9.8 引擎上都通過巢狀版面回歸；Linux 原生啟動四家 provider 皆到達可用狀態（未登入帳號）。發布前另經三輪獨立審查與兩次針對最後修正的複查，可驗證的問題都已修正，其餘（與 v1.9.8 相同的行為、或需要已登入實站證據者）列在 [#156](https://github.com/TED-H-com/multi-ai-chat-desktop/issues/156)。
 
 **未驗證：**任何平台都沒有以已登入的帳號實測，也沒有做 Windows 或 Apple Silicon 的人工測試；維護者比照 v1.9.8 豁免了這道關卡，#132、#152、#154 在實際帳號確認前維持開啟。Windows 安裝檔未簽章，macOS 為 ad-hoc 簽章、未公證。GLib 公告 GHSA-wrw7-89jp-8q8g 仍未解決（GTK3／Tauri 需要 glib 0.18）。
+
+**Linux AppImage：**與 v1.9.8 相同，在 Ubuntu 24.04 上建置，需要 Ubuntu 24.04、Debian 13 或更新版本。在 Ubuntu 26.04（Mesa 26.0）上視窗會一片空白，原因是 AppImage 內附的 `libwayland-client` 比系統 Mesa 需要的版本舊；v1.9.8 也有同樣的情況。在封裝方式調整之前，請用 `LD_PRELOAD=/usr/lib/x86_64-linux-gnu/libwayland-client.so.0 ./Multi-AI.Chat.Desktop_1.9.9_amd64.AppImage` 啟動。
 
 ## Upgrade and rollback / 升級與回復
 

@@ -18,7 +18,7 @@ Get the current stable release from the [**v1.9.8 download page**](https://githu
 |---|---|---|
 | **Windows 10/11 x64** | `x64-setup.exe` or portable `.zip` | Artifacts are unsigned, so SmartScreen may warn. WebView2 is normally present; the installer can fetch it when missing. |
 | **macOS Apple Silicon** | `aarch64.dmg` | Ad-hoc signed, not Apple-notarized. No Intel build is published. Follow the steps below on first launch. |
-| **Linux x86_64** | `.AppImage` | Run `chmod +x Multi-AI*.AppImage`. Ubuntu 22.04 / Debian 12 or newer is recommended. |
+| **Linux x86_64** | `.AppImage` | Run `chmod +x Multi-AI*.AppImage`. Ubuntu 24.04 / Debian 13 or newer is required; the AppImage is built on Ubuntu 24.04. If the window stays blank on a newer distribution such as Ubuntu 26.04, put `LD_PRELOAD=/usr/lib/x86_64-linux-gnu/libwayland-client.so.0` in front of the start command. |
 
 Open each provider pane once and sign in on the provider's real page. Credentials and cookies stay in that provider's isolated local WebView profile; Multi-AI Chat Desktop never asks for your password. On macOS the provider panes currently share the app's single local WebKit data store, which is separate from Safari and your other browsers; per-provider profile directories apply on Windows and Linux.
 

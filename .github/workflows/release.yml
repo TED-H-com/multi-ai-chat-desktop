@@ -28,7 +28,9 @@ jobs:
           - os: macos-latest
             platform: macos
             artifact: macos
-          - os: ubuntu-latest
+          # An AppImage needs at least the glibc of the system that built it. Stay on 24.04:
+          # `ubuntu-latest` now means 26.04, and a bundle built there cannot start on 24.04.
+          - os: ubuntu-24.04
             platform: linux
             artifact: linux
     runs-on: ${{ matrix.os }}

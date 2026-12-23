@@ -18,7 +18,7 @@
 |---|---|---|
 | **Windows 10/11 x64** | `x64-setup.exe` またはportable `.zip` | 署名されていないため、SmartScreenの警告が出る場合があります。通常WebView2は導入済みで、ない場合はインストーラーが取得できます。 |
 | **macOS Apple Silicon** | `aarch64.dmg` | Ad-hoc署名済みですが、Appleのnotarizationは未実施です。Intel版はありません。初回は下記の手順に従ってください。 |
-| **Linux x86_64** | `.AppImage` | `chmod +x Multi-AI*.AppImage` を実行してください。Ubuntu 22.04／Debian 12以降を推奨します。 |
+| **Linux x86_64** | `.AppImage` | `chmod +x Multi-AI*.AppImage` を実行してください。Ubuntu 24.04／Debian 13以降が必要です（AppImageはUbuntu 24.04上でビルドしています）。Ubuntu 26.04などの新しいディストリビューションでウィンドウが空白のままになる場合は、起動コマンドの前に `LD_PRELOAD=/usr/lib/x86_64-linux-gnu/libwayland-client.so.0` を付けてください。 |
 
 初回は各プロバイダーのpaneを開き、実際のプロバイダーページでログインします。認証情報とcookieはプロバイダーごとに分離されたローカルWebView profileに残り、Multi-AI Chat Desktopがパスワードを尋ねることはありません。macOSでは現在、各プロバイダーのペインがアプリ専用の単一のローカルWebKitデータストアを共有します（Safariや他のブラウザーとは別です）。プロバイダーごとのprofileディレクトリはWindowsとLinuxに適用されます。
 
