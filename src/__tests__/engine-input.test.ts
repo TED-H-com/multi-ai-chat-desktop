@@ -2631,8 +2631,15 @@ describe('injected engine input hardening', () => {
     dispatchAdapter(handler, {
       timing: { doneDelayMs: 10, chunkDebounceMs: 0, statusIntervalMs: 10000, backupPollMs: 10 },
     });
+    const submissions: string[] = [];
+    if (env.sendButton) env.sendButton.onClick = () => {
+      submissions.push(env.input.textContent);
+      env.input.setVisibleText('');
+    };
     send(handler, 'new question');
-    await flushMicrotasks();
+    await vi.advanceTimersByTimeAsync(PRE_SEND_DELAY_MS);
+    expect(env.emitted.filter(message => message.action.startsWith('RESPONSE_'))).toEqual([]);
+    expect(submissions).toEqual(['new question']);
     env.responses = [answer(), answer()];
     await vi.advanceTimersByTimeAsync(40);
     expect(env.emitted.filter(message => message.action.startsWith('RESPONSE_'))).toEqual([]);
@@ -2641,6 +2648,7 @@ describe('injected engine input hardening', () => {
     expect(env.emitted.filter(message => message.action === 'RESPONSE_DONE')).toEqual([
       { v: 1, action: 'RESPONSE_DONE', provider: 'grok', payload: 'same answer' },
     ]);
+    expect(env.sendButton?.clickCount).toBe(1);
   });
 
   it('does not emit a previous answer when its DOM element remounts for a new turn', async () => {
@@ -2657,8 +2665,15 @@ describe('injected engine input hardening', () => {
       },
     });
 
+    const submissions: string[] = [];
+    if (env.sendButton) env.sendButton.onClick = () => {
+      submissions.push(env.input.textContent);
+      env.input.setVisibleText('');
+    };
     send(handler, 'next question');
-    await flushMicrotasks();
+    await vi.advanceTimersByTimeAsync(PRE_SEND_DELAY_MS);
+    expect(env.emitted.filter(message => message.action.startsWith('RESPONSE_'))).toEqual([]);
+    expect(submissions).toEqual(['next question']);
     env.responses = [new FakeElement(env.document, 'div', 'previous Grok answer')];
     await vi.advanceTimersByTimeAsync(50);
 
@@ -2678,6 +2693,7 @@ describe('injected engine input hardening', () => {
       payload: 'current Grok answer',
     });
     expect(env.emitted.some((message) => message.payload === 'previous Grok answer')).toBe(false);
+    expect(env.sendButton?.clickCount).toBe(1);
   });
 
   it('finishes an image-only response when the provider emits no markdown text', async () => {
