@@ -4687,6 +4687,50 @@ describe('injected engine input hardening', () => {
     expect(chatWorkPayloads(env).some((payload) => chatWorkPayloadIsForeign(payload))).toBe(false);
   });
 
+  it.each(['after', 'inside'])('waits for an action %s the last body in a matching ChatGPT wrapper', async (position) => {
+    vi.useFakeTimers();
+    const env = createEnv({ inputKind: 'textarea' });
+    const handler = await installEngine(env);
+    dispatchAdapter(handler, bundledChatGptAdapter({
+      inputSelectors: ['#editor'], sendButtonSelectors: ['button.send'], inputStrategy: 'default',
+    }));
+    send(handler, CHAT_WORK_PROMPT, 'chatgpt');
+    await vi.advanceTimersByTimeAsync(PRE_SEND_DELAY_MS);
+    env.input.setVisibleText('');
+    const { turn } = appendChatWorkExchange(env, { turnKey: 'current', prompt: CHAT_WORK_PROMPT });
+    const wrapper = new ReplyElement(env.document, 'div');
+    wrapper.setAttribute('data-testid', 'assistant-message');
+    turn.appendChild(wrapper);
+    const appendBody = (text: string) => {
+      const body = new ReplyElement(env.document, 'div');
+      body.setAttribute('data-markdown-text-style', 'assistant-message');
+      if (text) body.appendChild(new ReplyElement(env.document, 'p', text));
+      wrapper.appendChild(body);
+      return body;
+    };
+    const appendAction = (parent: ReplyElement) => {
+      const row = new ReplyElement(env.document, 'div');
+      row.setAttribute('class', 'turn-action-controls');
+      row.appendChild(new ReplyElement(env.document, 'button', 'Copy'));
+      parent.appendChild(row);
+    };
+    appendBody(CHAT_WORK_PROGRESS);
+    appendAction(wrapper);
+    const answer = appendBody('Partial answer');
+    await vi.advanceTimersByTimeAsync(CHAT_WORK_SETTLE_MS);
+    expect(env.sendButton?.clickCount).toBe(1);
+    expect(chatWorkPayloads(env)).toEqual([expect.stringContaining('Partial answer')]);
+    expect(env.emitted.filter(m => m.action === 'RESPONSE_DONE')).toHaveLength(0);
+
+    answer.appendChild(new ReplyElement(env.document, 'p', 'Continuation'));
+    appendAction(position === 'inside' ? answer : wrapper);
+    appendBody(''); // An empty trailing placeholder must not disqualify the final control.
+    await vi.advanceTimersByTimeAsync(CHAT_WORK_SETTLE_MS);
+    expect(env.emitted.filter(m => m.action === 'RESPONSE_DONE').map(m => m.payload))
+      .toEqual([expect.stringContaining('Partial answer\n\nContinuation')]);
+    expect(chatWorkPayloads(env).some(text => text.includes('Copy'))).toBe(false);
+  });
+
   it('does not let a historical ChatGPT Chat/Work action row complete the new exchange', async () => {
     vi.useFakeTimers();
     const env = createEnv({ inputKind: 'contenteditable' });

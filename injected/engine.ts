@@ -267,6 +267,7 @@ interface ChatGptTerminalGateState {
 
 interface ResponseCandidate {
   element: Element;
+  tail: Element;
   text: string;
 }
 
@@ -1359,11 +1360,23 @@ class InactiveSendOperationError extends Error {
     const last = group[group.length - 1];
     let deepest = 0;
     while (deepest + 1 < group.length && group[deepest + 1].contains(last)) deepest += 1;
+    // A fork needs the common ancestor for text, but an action inside that
+    // ancestor can precede the final body. Skip empty trailing placeholders.
+    let tail: Element | undefined;
+    if (adapter?.provider === 'chatgpt') {
+      for (let index = group.length - 1; index > deepest; index -= 1) {
+        const body = group[index];
+        if (!isUserMessageElement(body) && extractResponseText(body)) {
+          tail = body;
+          break;
+        }
+      }
+    }
     for (let index = deepest; index >= 0; index -= 1) {
       const element = group[index];
       if (isUserMessageElement(element)) continue;
       const text = extractResponseText(element);
-      if (text) return { element, text };
+      if (text) return { element, tail: tail ?? element, text };
     }
     return null;
   }
@@ -1468,7 +1481,7 @@ class InactiveSendOperationError extends Error {
     const signal = TURN_COMPLETION_SIGNALS.chatgpt;
     const copyMarker = signal
       ? queryFirstVisibleWithin(turn, [signal.complete], (control) =>
-          !isUserMessageElement(control) && completionControlCounts(response.element, control),
+          !isUserMessageElement(control) && completionControlCounts(response.tail, control),
         )
       : null;
     if (copyMarker) return copyMarker;
