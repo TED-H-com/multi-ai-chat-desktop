@@ -380,8 +380,10 @@ pub(crate) fn validate_adapter(adapter: &Adapter) -> Result<(), String> {
             return Err(format!("invalid timing.{name}"));
         }
     }
+    if adapter.urls.match_patterns.is_empty() {
+        return Err("urls.match must be non-empty".into());
+    }
     for (name, values) in [
-        ("urls.match", &adapter.urls.match_patterns),
         ("inputSelectors", &adapter.input_selectors),
         ("sendButtonSelectors", &adapter.send_button_selectors),
         ("responseSelectors", &adapter.response_selectors),
@@ -390,18 +392,14 @@ pub(crate) fn validate_adapter(adapter: &Adapter) -> Result<(), String> {
         if values.is_empty() {
             return Err(format!("{name} must be non-empty"));
         }
-        if values.iter().any(|value| value.trim().is_empty()) {
-            return Err(format!("{name} entries must be non-empty"));
+        for selector in values {
+            validate_selector(name, selector)?;
         }
     }
     validate_detectors("loggedOutDetectors", &adapter.logged_out_detectors)?;
     validate_detectors("thinkingDetectors", &adapter.thinking_detectors)?;
-    if adapter
-        .stop_button_selectors
-        .iter()
-        .any(|value| value.trim().is_empty())
-    {
-        return Err("stopButtonSelectors entries must be non-empty".into());
+    for selector in &adapter.stop_button_selectors {
+        validate_selector("stopButtonSelectors", selector)?;
     }
     if !matches!(
         adapter.input_strategy.as_str(),
@@ -432,16 +430,28 @@ pub(crate) fn validate_adapter(adapter: &Adapter) -> Result<(), String> {
     Ok(())
 }
 
+fn validate_selector(name: &str, selector: &str) -> Result<(), String> {
+    if selector.trim().is_empty() {
+        return Err(format!("{name} selector must be non-empty"));
+    }
+    // Reject punctuation alone (e.g. "["), without balancing brackets in quoted
+    // values or escapes. Complete CSS parsing belongs to the WebView.
+    if !selector.bytes().any(|byte| {
+        !byte.is_ascii()
+            || byte.is_ascii_alphanumeric()
+            || matches!(byte, b'_' | b'-' | b'\\' | b'*' | b'&')
+    }) {
+        return Err(format!("{name} lacks a selector"));
+    }
+    Ok(())
+}
+
 fn validate_detectors(name: &str, detectors: &[Detector]) -> Result<(), String> {
     for detector in detectors {
         match detector {
-            Detector::Selector(selector) if selector.trim().is_empty() => {
-                return Err(format!("{name} selector must be non-empty"));
-            }
+            Detector::Selector(selector) => validate_selector(name, selector)?,
             Detector::Detailed(detector) => {
-                if detector.selector.trim().is_empty() {
-                    return Err(format!("{name} selector must be non-empty"));
-                }
+                validate_selector(name, &detector.selector)?;
                 for value in [&detector.text_includes, &detector.text_excludes]
                     .into_iter()
                     .flatten()
@@ -451,7 +461,6 @@ fn validate_detectors(name: &str, detectors: &[Detector]) -> Result<(), String> 
                     }
                 }
             }
-            Detector::Selector(_) => {}
         }
     }
     Ok(())
@@ -1149,6 +1158,37 @@ mod tests {
             validate_adapter(&adapter).unwrap_err(),
             "unsupported schemaVersion"
         );
+    }
+
+    #[test]
+    fn selector_validation_rejects_delimiters_without_restricting_css_syntax() {
+        let mut adapter = adapters()["grok"].clone();
+        for selector in ["[", "[]", " , ", ":()", ". > #"] {
+            adapter.response_selectors = vec![selector.into()];
+            assert!(
+                validate_downloaded_adapter("grok", &adapter).is_err(),
+                "{selector}"
+            );
+        }
+        for selector in [
+            "*",
+            ".回答",
+            r".\[",
+            r#"button[title="["]"#,
+            ":is(a, button)",
+        ] {
+            adapter.response_selectors = vec![selector.into()];
+            validate_downloaded_adapter("grok", &adapter).unwrap();
+        }
+        adapter.thinking_detectors = vec![Detector::Detailed(DetectorObject {
+            selector: "[".into(),
+            text_includes: None,
+            text_excludes: None,
+        })];
+        assert!(validate_adapter(&adapter).is_err());
+        adapter.thinking_detectors.clear();
+        adapter.stop_button_selectors = vec!["[".into()];
+        assert!(validate_adapter(&adapter).is_err());
     }
 
     #[test]
