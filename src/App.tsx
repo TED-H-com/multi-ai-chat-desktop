@@ -323,7 +323,8 @@ export default function App() {
   const [sessionCheckpointReplayBusy, setSessionCheckpointReplayBusy] = useState(false);
   const [reportPreview, setReportPreview] = useState<{ provider: AIProvider; digest: ReportDigest; body: string } | null>(null);
   const [reportBusy, setReportBusy] = useState(false);
-  const [adapterNotice, setAdapterNotice] = useState<AdapterNotice | null>(null);
+  const [adapterNotices, setAdapterNotices] = useState<AdapterNotice[]>([]);
+  const adapterNotice = adapterNotices[0];
   const [sharing, setSharing] = useState(false);
   const [appSettings, setAppSettings] = useState<AppSettings>(() => defaultSettings());
   const [settingsLoaded, setSettingsLoaded] = useState(false);
@@ -581,7 +582,9 @@ export default function App() {
 
   useEffect(() => {
     if (!adapterNotice) return;
-    const t = window.setTimeout(() => setAdapterNotice(null), 5000);
+    const t = window.setTimeout(() => {
+      setAdapterNotices((current) => current[0] === adapterNotice ? current.slice(1) : current);
+    }, 5000);
     return () => window.clearTimeout(t);
   }, [adapterNotice]);
 
@@ -605,7 +608,15 @@ export default function App() {
     void host.adapter
       .onNotice((notice) => {
         if (disposed) return;
-        setAdapterNotice(notice);
+        setAdapterNotices((current) => {
+          // Keep each warning and downgrade visible for its full interval.
+          // Only the latest routine success needs a banner.
+          const queued = current.filter((item) => item.kind !== 'updated');
+          if (queued.some((item) => item.provider === notice.provider && item.kind === notice.kind && item.version === notice.version)) {
+            return current;
+          }
+          return [...queued, notice];
+        });
         recordEventLog(eventFromAdapterNotice(notice));
       })
       .then((fn) => {

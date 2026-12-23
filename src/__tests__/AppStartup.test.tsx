@@ -76,15 +76,17 @@ function mountApp() {
     unmount: () => cleanup.forEach((fn) => fn?.()),
     render: () => {
       const alerts: ReactNode[] = [];
+      const statuses: ReactNode[] = [];
       let focus!: ComponentProps<typeof FocusPane>;
       function visit(node: ReactNode) {
         if (!isValidElement<{ children?: ReactNode; role?: string }>(node)) return;
         if (node.type === FocusPane) focus = node.props as ComponentProps<typeof FocusPane>;
         if (node.props.role === 'alert') alerts.push(node.props.children);
+        if (node.props.role === 'status') statuses.push(node.props.children);
         Children.forEach(node.props.children, visit);
       }
       visit(render());
-      return { focus, alerts };
+      return { focus, alerts, statuses };
     },
   };
 }
@@ -97,6 +99,20 @@ it('keeps opening an unopened provider and warns if its presentation cannot be s
   expect(host.provider.open).toHaveBeenCalledWith('chatgpt', expect.anything());
   expect(app.render().focus.centeredProvider).toBe('chatgpt');
   expect(app.render().alerts).toContain(t('settings.saveFailed', 'en'));
+  app.unmount();
+});
+
+it.each(['cache-failed', 'downgraded'])('keeps a %s adapter notice visible when a parallel update succeeds', (kind) => {
+  const app = mountApp();
+  const notify = vi.mocked(host.adapter.onNotice).mock.calls[0][0];
+  notify({ provider: 'claude', kind, version: 5 });
+  notify({ provider: 'grok', kind: 'updated', version: 9 });
+  const { alerts, statuses } = app.render();
+  if (kind === 'cache-failed') {
+    expect(alerts).toContain(`Claude: ${t('provider.adapterCacheFailed', 'en')}`);
+  } else {
+    expect(statuses).toContain('Claude adapter downgraded to v5.');
+  }
   app.unmount();
 });
 
