@@ -1942,7 +1942,8 @@ class InactiveSendOperationError extends Error {
     const thinking = isThinking();
     const resumed = thinking && lastGrokThinking === false;
     lastGrokThinking = thinking;
-    if (!resumed) return;
+    // Before the first answer there is no stability window to restart.
+    if (!resumed || !lastResponseText) return;
     // Heavy can resume without changing its intermediate answer. Cancel both the text
     // stability timer and the post-generation timer, then wait for generation to stop again.
     if (responseTimeout !== undefined) window.clearTimeout(responseTimeout);

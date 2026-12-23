@@ -2280,6 +2280,34 @@ describe('injected engine input hardening', () => {
     });
   });
 
+  it('does not start the Grok completion delay on thinking alone', async () => {
+    vi.useFakeTimers();
+    const env = createEnv({ inputKind: 'textarea' });
+    const handler = await installEngine(env);
+    dispatchAdapter(handler, {
+      thinkingDetectors: ['.thinking'],
+      timing: { doneDelayMs: 8000, chunkDebounceMs: 600, statusIntervalMs: 10000, backupPollMs: 3000 },
+    });
+    send(handler, 'slow answer');
+    await vi.advanceTimersByTimeAsync(PRE_SEND_DELAY_MS);
+    expect(env.sendButton?.clickCount).toBe(1);
+    env.input.setVisibleText('');
+    FakeMutationObserver.notify();
+    env.thinking = true;
+    FakeMutationObserver.notify();
+    env.thinking = false;
+    FakeMutationObserver.notify();
+    await vi.advanceTimersByTimeAsync(10000);
+    expect(env.emitted.filter(m => m.action.startsWith('RESPONSE_'))).toEqual([]);
+
+    env.responses = [new ReplyElement(env.document, 'div', 'Eventually')];
+    FakeMutationObserver.notify();
+    await vi.advanceTimersByTimeAsync(7999);
+    expect(env.emitted.filter(m => m.action === 'RESPONSE_DONE')).toEqual([]);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(env.emitted.filter(m => m.action === 'RESPONSE_DONE').map(m => m.payload)).toEqual(['Eventually']);
+  });
+
   it('keeps Grok Heavy in flight while the live chat-stop-button remains visible', async () => {
     vi.useFakeTimers();
     const env = createEnv({ inputKind: 'textarea' });
