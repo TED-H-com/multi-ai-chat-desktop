@@ -305,7 +305,7 @@ it('clears the active header and trace when a serial replay fails', async () => 
   app.unmount();
 });
 
-it.each([true, false])('updates restored context only for a responding replay participant (success %s)', async (success) => {
+it.each([true, false])('keeps restored history for the first ordinary send after replay (success %s)', async (success) => {
   const first = await mountReadyApp();
   const snapshot = getLastSnapshot()!;
   const saved = createConversationSession({ id: 'restored', messages: [
@@ -332,8 +332,9 @@ it.each([true, false])('updates restored context only for a responding replay pa
   expect(await app.render().input.onSend('next question')).toBe(true);
   await vi.advanceTimersByTimeAsync(0);
   expect(reset.mock.calls).toEqual([['claude'], ['gemini']]);
-  expect(send.mock.calls.slice(1).map(([provider, prompt]) => [provider, prompt.includes('earlier topic')])).toEqual([
-    ['claude', !success], ['gemini', true],
+  expect(send.mock.calls.slice(1)).toEqual([
+    ['claude', expect.stringContaining('earlier topic')],
+    ['gemini', expect.stringContaining('earlier topic')],
   ]);
   expect(send.mock.calls.at(-1)?.[1]).not.toContain('replay only');
   app.unmount();
