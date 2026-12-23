@@ -54,7 +54,24 @@ pub struct Adapter {
     pub input_strategy: String,
     #[serde(rename = "sendStrategy")]
     pub send_strategy: String,
-    pub timing: serde_json::Value,
+    pub timing: AdapterTiming,
+}
+
+// The engine supplies defaults for omitted keys. Keep compatible extensions and
+// accept integer-valued JSON numbers such as 1000.0.
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AdapterTiming {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    done_delay_ms: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    chunk_debounce_ms: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    status_interval_ms: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    backup_poll_ms: Option<f64>,
+    #[serde(flatten)]
+    extra: HashMap<String, serde_json::Value>,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -332,6 +349,18 @@ pub(crate) fn validate_adapter(adapter: &Adapter) -> Result<(), String> {
     if adapter.adapter_version == 0 {
         return Err("adapterVersion must be positive".into());
     }
+    let timing = &adapter.timing;
+    for (name, value, min) in [
+        ("doneDelayMs", timing.done_delay_ms, 0.0),
+        ("chunkDebounceMs", timing.chunk_debounce_ms, 0.0),
+        ("statusIntervalMs", timing.status_interval_ms, 1000.0),
+        ("backupPollMs", timing.backup_poll_ms, 1000.0),
+    ] {
+        // Browser timers use signed 32-bit millisecond delays.
+        if value.is_some_and(|ms| ms.fract() != 0.0 || ms < min || ms > i32::MAX as f64) {
+            return Err(format!("invalid timing.{name}"));
+        }
+    }
     for (name, values) in [
         ("urls.match", &adapter.urls.match_patterns),
         ("inputSelectors", &adapter.input_selectors),
@@ -368,6 +397,9 @@ pub(crate) fn validate_adapter(adapter: &Adapter) -> Result<(), String> {
         ("urls.app", adapter.urls.app.as_str()),
         ("urls.login", adapter.urls.login.as_str()),
     ] {
+        if value.trim().ends_with("/*") || tauri::Url::parse(value).is_err() {
+            return Err(format!("{name}: expected an absolute navigation URL"));
+        }
         parse_adapter_url_scope(value).map_err(|error| format!("{name}: {error}"))?;
     }
     for (name, values) in [
@@ -902,8 +934,51 @@ mod tests {
 
     #[test]
     fn bundled_adapters_validate() {
+        assert_eq!(adapters().len(), 5);
         for adapter in adapters().values() {
             validate_adapter(adapter).unwrap();
+        }
+    }
+
+    #[test]
+    fn downloaded_timing_respects_timer_ranges_and_engine_defaults() {
+        use serde_json::json;
+        let accepts = |timing| {
+            let mut value = serde_json::to_value(&adapters()["claude"]).unwrap();
+            value["timing"] = timing;
+            serde_json::from_value::<Adapter>(value)
+                .is_ok_and(|adapter| validate_downloaded_adapter("claude", &adapter).is_ok())
+        };
+        for invalid in [
+            json!(null),
+            json!([]),
+            json!("fast"),
+            json!({"doneDelayMs": -1}),
+            json!({"chunkDebounceMs": 1.5}),
+            json!({"backupPollMs": "3000"}),
+            json!({"statusIntervalMs": 0}),
+            json!({"backupPollMs": 999}),
+            json!({"statusIntervalMs": 2147483648_u64}),
+        ] {
+            assert!(!accepts(invalid.clone()), "{invalid}");
+        }
+        assert!(accepts(json!({"doneDelayMs": 0, "chunkDebounceMs": 0,
+            "statusIntervalMs": 1000.0, "backupPollMs": 1000})));
+        assert!(accepts(json!({"doneDelayMs": 2000, "extra": true})));
+    }
+
+    #[test]
+    fn navigation_urls_cannot_be_match_patterns() {
+        for url in ["claude.ai/*", "https://claude.ai/*"] {
+            let mut adapter = adapters()["claude"].clone();
+            adapter.urls.app = url.into();
+            assert!(validate_downloaded_adapter("claude", &adapter).is_err());
+            adapter.urls.app = "https://claude.ai/new".into();
+            adapter.urls.login = url.into();
+            assert!(validate_adapter(&adapter).is_err());
+            adapter.urls.login = "https://claude.ai/login".into();
+            adapter.urls.match_patterns = vec![url.into()];
+            validate_downloaded_adapter("claude", &adapter).unwrap();
         }
     }
 
