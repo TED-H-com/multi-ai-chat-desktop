@@ -1,4 +1,9 @@
 import { describe, expect, it, vi } from 'vitest';
+import { matchesReplayConversation, snapshotQuestionMessage } from '../workflow/snapshot/conversation';
+import { isValidElement, type ReactNode } from 'react';
+import App from '../App';
+import { ConversationSidebar } from '../ui/ConversationSidebar';
+import { createConversationSession, loadConversationSessions, saveConversationSessions } from '../ui/conversationSessions';
 import {
   buildConversationReplayContext,
   createActiveProviderResponse,
@@ -9,9 +14,6 @@ import {
   questionWithConversationContext,
   type ProviderSessionResetHost,
 } from '../ui/conversationContinuity';
-
-import { matchesReplayConversation, snapshotQuestionMessage } from '../workflow/snapshot/conversation';
-import { createConversationSession } from '../ui/conversationSessions';
 
 describe('replay conversation identity', () => {
   const snapshot = {
@@ -121,5 +123,66 @@ describe('conversation continuity', () => {
         (provider) => provider !== 'chatgpt',
       ),
     ).toEqual(['grok']);
+  });
+});
+
+const saveEffects = vi.hoisted(() => [] as (() => void | (() => void))[]);
+
+vi.mock('react', async (importOriginal) => ({
+  ...await importOriginal<typeof import('react')>(),
+  useContext: () => ({ locale: 'en', t: (key: string) => key }),
+  useMemo: (compute: () => unknown) => compute(),
+  useCallback: (callback: unknown) => callback,
+  useRef: (current: unknown) => ({ current }),
+  useState: (initial: unknown) => {
+    let value = typeof initial === 'function' ? initial() : initial;
+    // Render the frame just after the final chunk, before the history debounce.
+    if (Array.isArray(value) && value[0]?.id === 'reply') {
+      value = [{ ...value[0], content: 'final answer', final: true }];
+    }
+    return [value, (next: unknown) => { value = typeof next === 'function' ? next(value) : next; }];
+  },
+  useEffect: (effect: () => void | (() => void), deps: unknown[]) => {
+    if (deps?.includes('session-a')) saveEffects.push(effect);
+  },
+}));
+
+type SidebarProps = Parameters<typeof ConversationSidebar>[0];
+function sidebar(node: ReactNode): SidebarProps | undefined {
+  if (Array.isArray(node)) return node.map(sidebar).find(Boolean);
+  if (!isValidElement<{ children?: ReactNode }>(node)) return undefined;
+  return node.type === ConversationSidebar ? node.props as SidebarProps : sidebar(node.props.children);
+}
+
+describe('pending conversation persistence', () => {
+  it.each(['switch', 'pagehide', 'beforeunload', 'delete'] as const)('handles %s before the 300 ms save', (action) => {
+    vi.useFakeTimers();
+    const data = new Map<string, string>();
+    const localStorage = { getItem: (key: string) => data.get(key) ?? null, setItem: (key: string, value: string) => data.set(key, value) };
+    vi.stubGlobal('window', Object.assign(new EventTarget(), { localStorage, setTimeout, clearTimeout }));
+    try {
+      const first = createConversationSession({
+        id: 'session-a', now: 200,
+        messages: [{ id: 'reply', role: 'ai', content: 'partial', final: false }],
+      });
+      const second = createConversationSession({ id: 'session-b', now: 100 });
+      saveConversationSessions([first, second]);
+      saveEffects.length = 0;
+      const props = sidebar(App())!;
+      const cleanups = saveEffects.map((effect) => effect());
+      vi.advanceTimersByTime(299);
+      expect(loadConversationSessions()[0].messages[0].content).toBe('partial');
+      if (action === 'switch') props.onSelectSession(second);
+      else if (action === 'delete') props.onDeleteSession(first);
+      else window.dispatchEvent(new Event(action));
+      for (const cleanup of cleanups) cleanup?.();
+      vi.advanceTimersByTime(300);
+      const stored = loadConversationSessions().find((session) => session.id === first.id);
+      if (action === 'delete') expect(stored).toBeUndefined();
+      else expect(stored?.messages[0]).toMatchObject({ content: 'final answer', final: true });
+    } finally {
+      vi.useRealTimers();
+      vi.unstubAllGlobals();
+    }
   });
 });

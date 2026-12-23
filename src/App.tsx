@@ -488,28 +488,39 @@ export default function App() {
     saveSessionSidebarCollapsed(sessionSidebarCollapsed);
   }, [sessionSidebarCollapsed]);
 
+  const pendingConversationSave = useRef<() => void>();
   useEffect(() => {
-    const timer = window.setTimeout(() => {
-      setSessions((history) => {
-        const current = history.sessions;
-        const existing = current.find((session) => session.id === activeSessionId);
-        const storedMessages = conversationMessages(messages);
-        const storedPresetId = conversationPresetId(presetId, mode);
-        if (existing && !sessionContentChanged(existing, storedMessages, mode, storedPresetId)) return history;
-        const base = existing ?? createConversationSession({ id: activeSessionId, mode, presetId: storedPresetId });
-        const next = upsertConversationSession(current, {
-          ...base,
-          title: titleFromFirstUserMessage(storedMessages),
-          updatedAt: Date.now(),
-          mode,
-          presetId: storedPresetId,
-          messages: storedMessages,
-        });
-        return persistConversationSessions(next);
+    const flush = () => {
+      if (pendingConversationSave.current !== flush) return;
+      pendingConversationSave.current = undefined;
+      const existing = sessions.find((session) => session.id === activeSessionId);
+      const storedMessages = conversationMessages(messages);
+      const storedPresetId = conversationPresetId(presetId, mode);
+      if (existing && !sessionContentChanged(existing, storedMessages, mode, storedPresetId)) return;
+      const base = existing ?? createConversationSession({ id: activeSessionId, mode, presetId: storedPresetId });
+      const next = upsertConversationSession(sessions, {
+        ...base,
+        title: titleFromFirstUserMessage(storedMessages),
+        updatedAt: Date.now(),
+        mode,
+        presetId: storedPresetId,
+        messages: storedMessages,
       });
-    }, 300);
-    return () => window.clearTimeout(timer);
-  }, [activeSessionId, messages, mode, presetId]);
+      // A page closing may never run another React state updater.
+      setSessions(persistConversationSessions(next));
+    };
+    pendingConversationSave.current = flush;
+    const timer = window.setTimeout(flush, 300);
+    window.addEventListener('pagehide', flush);
+    window.addEventListener('beforeunload', flush);
+    return () => {
+      window.clearTimeout(timer);
+      window.removeEventListener('pagehide', flush);
+      window.removeEventListener('beforeunload', flush);
+    };
+  }, [activeSessionId, messages, mode, presetId, sessions]);
+
+  useEffect(() => () => pendingConversationSave.current?.(), []);
 
   const setManualFocusLock = useCallback((lock: ManualFocusLock | undefined) => {
     manualFocusLockRef.current = lock;
@@ -1684,6 +1695,7 @@ export default function App() {
       presetId: conversationPresetId(presetId, mode),
       now,
     });
+    pendingConversationSave.current = undefined; // The transition already archives the outgoing turn.
     setSessions(persistConversationSessions(transition.sessions));
     setActiveSessionId(transition.active.id);
     replayContextSessionRef.current = undefined;
@@ -1704,6 +1716,7 @@ export default function App() {
   const selectConversationSession = useCallback(
     (session: ConversationSession) => {
       if (isProcessing || session.id === activeSessionId) return;
+      pendingConversationSave.current?.();
       setActiveSessionId(session.id);
       replayContextSessionRef.current = session.messages.length > 0 ? session.id : undefined;
       setMessages(bubblesFromSession(session));
@@ -1733,6 +1746,7 @@ export default function App() {
         return;
       }
 
+      pendingConversationSave.current = undefined; // Do not restore the deleted conversation.
       const nextActive = remaining[0] ?? createConversationSession();
       const next = upsertConversationSession(remaining, nextActive);
       setSessions(persistConversationSessions(next));
