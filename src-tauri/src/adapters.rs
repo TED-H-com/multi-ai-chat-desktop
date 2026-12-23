@@ -704,12 +704,17 @@ fn hydrate_from_cache(app: &tauri::AppHandle, provider: &str, source: &AdapterSo
     let _ = crate::webviews::push_engine_and_adapter(app, provider);
 }
 
-async fn fetch_adapter_text(url: &str) -> Result<String, String> {
-    let client = reqwest::Client::builder()
+fn adapter_client() -> Result<reqwest::Client, String> {
+    reqwest::Client::builder()
+        .https_only(true)
+        .redirect(reqwest::redirect::Policy::none())
         .timeout(std::time::Duration::from_secs(30))
         .build()
-        .map_err(|error| error.to_string())?;
-    let response = client
+        .map_err(|error| error.to_string())
+}
+
+async fn fetch_adapter_text(url: &str) -> Result<String, String> {
+    let response = adapter_client()?
         .get(url)
         .send()
         .await
@@ -1331,6 +1336,13 @@ mod tests {
             build_source_url(Some("https://example.com/a/"), "grok").unwrap(),
             "https://example.com/a/grok.json"
         );
+    }
+
+    #[test]
+    fn adapter_client_disables_redirects() {
+        // Pinned reqwest reports non-default policies in Debug. Avoid real network I/O.
+        let client = adapter_client().unwrap();
+        assert!(format!("{client:?}").contains("redirect_policy: \"Policy(None)\""));
     }
 
     #[test]
