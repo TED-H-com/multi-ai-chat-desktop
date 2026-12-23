@@ -123,6 +123,7 @@ export function beginNewConversationSession({
     const archivedSession: ConversationSession = {
       ...base,
       title: titleFromFirstUserMessage(normalizedMessages),
+      createdAt: Math.min(base.createdAt, timestamp),
       updatedAt: timestamp,
       mode,
       messages: normalizedMessages,

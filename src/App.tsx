@@ -511,10 +511,12 @@ export default function App() {
       const storedPresetId = conversationPresetId(presetId, mode);
       if (existing && !sessionContentChanged(existing, storedMessages, mode, storedPresetId)) return;
       const base = existing ?? createConversationSession({ id: activeSessionId, mode, presetId: storedPresetId });
+      const updatedAt = Date.now();
       const next = upsertConversationSession(sessions, {
         ...base,
         title: titleFromFirstUserMessage(storedMessages),
-        updatedAt: Date.now(),
+        createdAt: Math.min(base.createdAt, updatedAt),
+        updatedAt,
         mode,
         presetId: storedPresetId,
         messages: storedMessages,

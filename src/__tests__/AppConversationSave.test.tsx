@@ -100,3 +100,25 @@ it('keeps both conversations when opening the older one before the final answer 
   expect(next.sessions).toEqual(after.sessions);
   expect(history.loadConversationSessions()).toEqual([a, b]);
 });
+
+it.each([299, 301])('retains an answered future-dated chat when starting over after %i ms', (delay) => {
+  const ordinary = Array.from({ length: history.MAX_CONVERSATION_SESSIONS - 1 }, (_, i) =>
+    history.createConversationSession({ id: `chat-${i}`, now: i, messages: [question] }));
+  const future = history.createConversationSession({ id: 'future', now: Date.now() + 86_400_000, messages: [question] });
+  const render = conversationApp([...ordinary, future]);
+  const initial = render();
+  expect(initial.sessions.at(-1)).toEqual(future);
+  initial.onSelectSession(future);
+  render().answer();
+  render();
+  vi.advanceTimersByTime(delay);
+  render().onNewConversation();
+  const { sessions, activeSessionId } = render();
+  expect(sessions).toHaveLength(history.MAX_CONVERSATION_SESSIONS);
+  expect(sessions.find(({ id }) => id === activeSessionId)?.messages).toEqual([]);
+  const answered = sessions.find(({ id }) => id === future.id);
+  expect(answered?.messages.at(-1)?.content).toBe('final answer');
+  expect(answered?.createdAt).toBe(answered?.updatedAt);
+  expect(answered?.updatedAt).toBeLessThanOrEqual(Date.now());
+  expect(history.loadConversationSessions()).toContainEqual(answered);
+});
