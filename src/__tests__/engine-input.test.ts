@@ -605,7 +605,7 @@ describe('injected engine input hardening', () => {
     expect(reply).not.toContain('folded preview');
   });
 
-  it.each(['owner', 'descendant'])('waits for the Meta %s streaming marker on a nested reply', async (marker) => {
+  it.each(['owner', 'descendant', 'thinking-status'])('waits for the Meta %s streaming marker on a nested reply', async (marker) => {
     vi.useFakeTimers();
     const env = createEnv({ inputKind: 'textarea' });
     const handler = await installEngine(env);
@@ -625,10 +625,15 @@ describe('injected engine input hardening', () => {
     body.setAttribute('data-testid', 'assistant-message');
     body.setAttribute('data-streaming-state', 'DONE');
     const text = new ReplyElement(env.document, 'p', 'Partial');
-    const active = marker === 'owner' ? row : text;
-    active.setAttribute('data-streaming-state', 'STREAMING');
     body.appendChild(text);
     row.appendChild(body);
+    let active = marker === 'owner' ? row : text;
+    if (marker === 'thinking-status') {
+      active = new ReplyElement(env.document, 'div', 'Thinking…');
+      active.setAttribute('data-testid', 'thinking-status');
+      row.appendChild(active);
+    }
+    active.setAttribute('data-streaming-state', 'STREAMING');
     env.document.body.appendChild(row);
     await vi.advanceTimersByTimeAsync(6500);
     expect(env.emitted.filter(m => m.action === 'RESPONSE_CHUNK').map(m => m.payload)).toEqual(['Partial']);
@@ -660,6 +665,14 @@ describe('injected engine input hardening', () => {
     const live = new ReplyElement(env.document, 'div');
     live.setAttribute('data-streaming-state', 'STREAMING');
     row.appendChild(live);
+    for (const kind of ['empty', 'invisible', 'hidden']) {
+      const status = new ReplyElement(env.document, 'div', kind === 'empty' ? '  ' : 'Thinking…');
+      status.setAttribute('data-testid', 'thinking-status');
+      status.setAttribute('data-streaming-state', 'STREAMING');
+      if (kind === 'invisible') Object.assign(status, { getClientRects: () => [] });
+      if (kind === 'hidden') status.setAttribute('class', 'hidden');
+      row.appendChild(status);
+    }
     for (const [key, value] of [['hidden', ''], ['class', 'hidden'], ['aria-hidden', 'true'], ['data-testid', 'thinking-status']]) {
       const preview = new ReplyElement(env.document, 'div');
       preview.setAttribute(key, value);
@@ -710,7 +723,7 @@ describe('injected engine input hardening', () => {
     expect(env.emitted.filter(m => m.action === 'RESPONSE_DONE').map(m => m.payload)).toEqual(['Complete']);
   });
 
-  it('bounds Meta completion confirmation when a live streaming marker never clears', async () => {
+  it.each(['body', 'thinking-status'])('bounds Meta completion confirmation when a live %s marker never clears', async (marker) => {
     vi.useFakeTimers();
     const env = createEnv({ inputKind: 'textarea' });
     const handler = await installEngine(env);
@@ -722,7 +735,14 @@ describe('injected engine input hardening', () => {
     await vi.advanceTimersByTimeAsync(PRE_SEND_DELAY_MS);
     env.input.setVisibleText('');
     const row = new ReplyElement(env.document, 'div', 'Partial');
-    row.setAttribute('data-streaming-state', 'STREAMING');
+    let active = row;
+    if (marker === 'thinking-status') {
+      row.appendChild(new ReplyElement(env.document, 'p', 'Partial'));
+      active = new ReplyElement(env.document, 'div', 'Thinking…');
+      active.setAttribute('data-testid', 'thinking-status');
+      row.appendChild(active);
+    }
+    active.setAttribute('data-streaming-state', 'STREAMING');
     env.responses = [row];
     FakeMutationObserver.notify();
     await vi.advanceTimersByTimeAsync(599_999);

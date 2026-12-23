@@ -1906,7 +1906,11 @@ class InactiveSendOperationError extends Error {
       if (!row || !elementIsInDocument(row)) return false;
       // The body can finish before its owner or a later fragment in the same row.
       return [row, ...row.querySelectorAll('[data-streaming-state]')].some(element => {
-        if (element !== row && element.closest(`${META_HIDDEN}, ${META_THINKING_STATUS}`)) return false;
+        if (element !== row) {
+          if (element.closest(META_HIDDEN)) return false;
+          const status = element.closest(META_THINKING_STATUS);
+          if (status && (status !== element || !isElementVisible(status) || !status.textContent?.trim())) return false;
+        }
         const state = element.getAttribute('data-streaming-state');
         return Boolean(state && state !== 'DONE');
       });
