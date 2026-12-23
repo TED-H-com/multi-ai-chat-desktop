@@ -9,6 +9,16 @@ const FOCUSABLE_SELECTOR = [
   '[tabindex]:not([tabindex="-1"])',
 ].join(',');
 
+// All modal backdrops share z-50. DOM order, not effect order, determines which is on top.
+function topDialog(): HTMLElement | undefined {
+  const panels = document.querySelectorAll<HTMLElement>('[role="dialog"][aria-modal="true"]');
+  return panels[panels.length - 1];
+}
+
+function focusDialog(panel: HTMLElement) {
+  (focusableElements(panel)[0] ?? panel).focus();
+}
+
 export function ModalDialog({
   titleId,
   descriptionId,
@@ -30,16 +40,21 @@ export function ModalDialog({
   useEffect(() => {
     previousFocusRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     const panel = panelRef.current;
-    const firstFocusable = panel ? focusableElements(panel)[0] : undefined;
-    (firstFocusable ?? panel)?.focus();
+    if (panel && topDialog() === panel) focusDialog(panel);
 
     return () => {
-      previousFocusRef.current?.focus();
+      const next = topDialog();
+      if (next?.contains(document.activeElement)) return;
+      if (next && !next.contains(previousFocusRef.current)) focusDialog(next);
+      else previousFocusRef.current?.focus();
     };
   }, []);
 
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || (event.key !== 'Tab' && event.key !== 'Escape')) return;
+      const panel = panelRef.current;
+      if (!panel || panel !== topDialog()) return;
       if (event.key === 'Escape' && onEscape) {
         event.preventDefault();
         onEscape();
@@ -47,8 +62,6 @@ export function ModalDialog({
       }
       if (event.key !== 'Tab') return;
 
-      const panel = panelRef.current;
-      if (!panel) return;
       const focusable = focusableElements(panel);
       if (focusable.length === 0) {
         event.preventDefault();
