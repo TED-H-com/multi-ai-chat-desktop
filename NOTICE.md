@@ -6,6 +6,7 @@ Portions of this project adapt MIT-licensed ideas or implementation patterns fro
 
 - [`TED-H-com/multi-ai-chat`](https://github.com/TED-H-com/multi-ai-chat)
 - [`tony1223/better-agent-terminal`](https://github.com/tony1223/better-agent-terminal)
+- [`tauri-apps/tauri`](https://github.com/tauri-apps/tauri): the Linux webview container in `src-tauri/src/linux_webviews.rs` follows `tauri-runtime-wry` 2.14.0 (`src/window/linux.rs`, MIT or Apache-2.0)
 
 ## Upstream review on 2026-12-22
 

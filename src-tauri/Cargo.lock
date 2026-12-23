@@ -2079,6 +2079,7 @@ dependencies = [
 name = "multi-ai-chat-desktop"
 version = "0.0.0"
 dependencies = [
+ "gtk",
  "reqwest 0.12.28",
  "serde",
  "serde_json",

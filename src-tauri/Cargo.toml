@@ -28,6 +28,9 @@ serde_json = "1.0.134"
 tokio = { version = "1.42.0", features = ["rt-multi-thread", "macros", "sync", "time"] }
 thiserror = "2.0.9"
 
+[target.'cfg(target_os = "linux")'.dependencies]
+gtk = "0.18"
+
 # windows: still used by settings.rs `replace_file` (MoveFileExW). webview2-com was removed in M7 —
 # the title watcher now uses Tauri's cross-platform WebviewBuilder::on_document_title_changed.
 [target.'cfg(windows)'.dependencies]
