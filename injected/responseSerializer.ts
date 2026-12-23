@@ -26,7 +26,6 @@ interface SerializationContext {
   protectedBlocks: string[];
   omitSelector?: string;
   omitElement?: (element: Element) => boolean;
-  inMath?: boolean;
 }
 
 // The finish-time DOM read is authoritative even when the provider revised or shortened its
@@ -50,15 +49,13 @@ function omitted(element: Element, context: SerializationContext): boolean {
   const tag = tagName(element);
   if (OMITTED_TAGS.has(tag) || attribute(element, 'hidden') !== undefined) return true;
   if (context.omitSelector && element.matches?.(context.omitSelector)) return true;
-  if (context.omitElement?.(element)) return true;
-  return !context.inMath && attribute(element, 'aria-hidden') === 'true' && !isMathRoot(element, tag);
+  return context.omitElement?.(element) ?? false;
 }
 
 // Specialized formats need literal text, including indentation. Reading textContent
 // wholesale would reintroduce descendants skipped by the normal serializer.
 function literalText(element: Element, context: SerializationContext): string {
   if (!element.childNodes) return element.textContent ?? '';
-  if (!context.inMath && isMathRoot(element, tagName(element))) context = { ...context, inMath: true };
   let text = '';
   for (const child of element.childNodes) {
     if (child.nodeType === TEXT_NODE) text += child.textContent ?? '';
@@ -77,6 +74,8 @@ function serializeNode(node: Node, context: SerializationContext): string {
   const tag = tagName(element);
   if (omitted(element, context)) return '';
   if (isMathRoot(element, tag)) return mathText(element, tag, context);
+  // Visible code and table cells can use aria-hidden, so only filter it in prose.
+  if (attribute(element, 'aria-hidden') === 'true') return '';
   if (!element.childNodes) return normalizeText(element.textContent ?? '');
 
   if (tag === 'BR') return '\n';
@@ -112,7 +111,6 @@ function isMathRoot(element: Element, tag: string): boolean {
 }
 
 function mathText(element: Element, tag: string, context: SerializationContext): string {
-  context = { ...context, inMath: true };
   const tex = texAnnotation(element, context)?.trim();
   if (tex) {
     const display =
