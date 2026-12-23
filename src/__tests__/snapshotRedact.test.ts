@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { PROMPTS } from '../../shared/constants';
 import { redactSnapshot } from '../workflow/snapshot/redact';
 import type { ExecutionSnapshot, RedactedValueRef } from '../workflow/snapshot/types';
 
@@ -98,6 +99,25 @@ describe('snapshot redaction transform', () => {
     expect(redacted.humanEdits[0].afterRef.text).toContain('Human addition');
     expect(redacted.steps[2].inputRef.byteLength).toBe(byteLength(redacted.steps[2].inputRef.text!));
     expect(snapshot.steps[2].inputRef.text).toBe(edited);
+  });
+
+  it('redacts crossing answer ranges in the Debate judge prompt and checkpoint drafts', async () => {
+    const snapshot = buildFullLocalSnapshot();
+    const pro = 'Reference: 6142';
+    const con = '正方觀點：\nReference:';
+    const prompt = PROMPTS.debate.judge('Question', pro, con);
+    snapshot.steps[0].outputRef = inlineRef(pro);
+    snapshot.steps[1].outputRef = inlineRef(con);
+    snapshot.steps.push({ ...snapshot.steps[0], nodeId: 'judge', inputRef: inlineRef(prompt), outputRef: inlineRef('ababa') });
+    snapshot.humanEdits[0].beforeRef = inlineRef(prompt);
+    snapshot.humanEdits[0].afterRef = inlineRef(prompt + '\nabababa');
+    const redacted = await redactSnapshot(snapshot, 'prompt-text');
+    for (const ref of [redacted.steps[2].inputRef, redacted.humanEdits[0].beforeRef, redacted.humanEdits[0].afterRef]) {
+      expect(ref.text).toContain('Question');
+      expect(ref.text).not.toContain('6142');
+      expect(ref.byteLength).toBe(byteLength(ref.text!));
+    }
+    expect(redacted.humanEdits[0].afterRef.text).toBe(redacted.humanEdits[0].beforeRef.text + '\n…');
   });
 
   it('keeps human changes if an edit splits a quoted answer', async () => {

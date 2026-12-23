@@ -58,8 +58,7 @@ function providerSections(snapshot: ExecutionSnapshot, context?: string): string
       if (end < offset + text.length) sections.add(before.slice(end, offset + text.length));
     }
   }
-  // A later answer may quote an earlier one. Remove the longest copy first.
-  return [...sections].sort((a, b) => b.length - a.length);
+  return [...sections];
 }
 
 function withoutReplies(ref: RedactedValueRef, privateText: string[]): RedactedValueRef {
@@ -68,12 +67,27 @@ function withoutReplies(ref: RedactedValueRef, privateText: string[]): RedactedV
   const policy = responseLanguagePolicyFromPrompt(ref.text.split('\n', 1)[0]);
   const directive = policy ? responseLanguageDirective(policy) : '';
   const prefix = ref.text.startsWith(directive) ? directive : '';
-  let body = ref.text.slice(prefix.length);
-  for (const text of privateText) {
-    if (body.includes(text)) body = body.split(text).join('…');
+  const body = ref.text.slice(prefix.length);
+  // Find every match in the original body, including overlaps within a
+  // repeated quote. Keep just the furthest end at each starting offset.
+  let ends: Uint32Array | undefined;
+  for (const quote of privateText) {
+    if (!quote) continue;
+    for (let start = body.indexOf(quote); start !== -1; start = body.indexOf(quote, start + 1)) {
+      ends ??= new Uint32Array(body.length);
+      ends[start] = Math.max(ends[start], start + quote.length);
+    }
   }
-  const text = prefix + body;
-  return text === ref.text ? ref : { ...ref, text, byteLength: ENCODER.encode(text).byteLength };
+  if (!ends) return ref;
+  let text = prefix;
+  let end = 0;
+  for (let start = 0; start < ends.length; start++) {
+    if (!ends[start]) continue;
+    if (start >= end) text += body.slice(end, start) + '…';
+    end = Math.max(end, ends[start]);
+  }
+  text += body.slice(end);
+  return { ...ref, text, byteLength: ENCODER.encode(text).byteLength };
 }
 
 async function redactStep(
