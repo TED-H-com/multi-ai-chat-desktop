@@ -1460,8 +1460,43 @@ pub async fn provider_eval(
 ) -> Result<(), String> {
     ensure_control_webview(&webview)?;
     settings::ensure_provider_active(&app, &provider)?;
-    ensure_provider_control_eval_allowed(&provider)?;
-    eval_provider(&app, &provider, &js)
+    let script = {
+        let guard = runtime()
+            .lock()
+            .map_err(|_| "provider state poisoned".to_string())?;
+        control_eval_script(&guard, &provider, &js)?
+    };
+    let result = eval_provider_with_callback(&app, &provider, &script).await?;
+    if !eval_callback_reports_true(&result) {
+        return Err(format!(
+            "provider document changed before dispatch: {provider}"
+        ));
+    }
+    Ok(())
+}
+
+fn control_eval_script(
+    guard: &ProviderRuntime,
+    provider: &str,
+    js: &str,
+) -> Result<String, String> {
+    // Capture readiness and its boot together. The WebView may navigate after the
+    // native URL check, so test the boot in the same JS task as the dispatch.
+    let boot = guard
+        .status_boot
+        .get(provider)
+        .filter(|boot| {
+            !boot.is_empty()
+                && guard
+                    .states
+                    .get(provider)
+                    .is_some_and(provider_state_allows_control_eval)
+        })
+        .ok_or_else(|| format!("script evaluation is not ready for provider: {provider}"))?;
+    let expected = serde_json::to_string(boot).map_err(|error| error.to_string())?;
+    Ok(format!(
+        "(() => {{ if (!window.__MAC_BRIDGE__ || window.__MAC_BRIDGE__.bootId !== {expected}) return false;\n{js}\nreturn true; }})()"
+    ))
 }
 
 #[tauri::command]
@@ -3524,6 +3559,46 @@ mod tests {
         guard.grok_pending_navigation.remove(provider);
         guard.last_push_ms.remove(provider);
         guard.stale_check_sent.remove(provider);
+    }
+
+    #[test]
+    fn control_eval_dispatches_only_to_the_checked_boot() {
+        let mut guard = super::ProviderRuntime::default();
+        let provider = "chatgpt";
+        guard.states.insert(
+            provider.into(),
+            state_with(provider, "loaded", "ready", "logged_in", false),
+        );
+        guard.status_boot.insert(provider.into(), "boot1234".into());
+        for action in ["SEND_MESSAGE", "FILL_DRAFT"] {
+            let js = format!(
+                r#"window.__MAC_BRIDGE__ && window.__MAC_BRIDGE__.dispatch({{action:"{action}"}});"#
+            );
+            let script = super::control_eval_script(&guard, provider, &js).unwrap();
+            let test = format!(
+                r#"
+                const assert = require('node:assert/strict');
+                const window = {{}}, calls = [];
+                function run() {{ return eval({}); }}
+                window.__MAC_BRIDGE__ = {{bootId: "changed1", dispatch: msg => calls.push(msg.action)}};
+                assert.equal(run(), false);
+                assert.deepEqual(calls, []);
+                delete window.__MAC_BRIDGE__;
+                assert.equal(run(), false);
+                window.__MAC_BRIDGE__ = {{bootId: "boot1234", dispatch: msg => calls.push(msg.action)}};
+                assert.equal(run(), true);
+                assert.deepEqual(calls, ["{action}"]);
+            "#,
+                serde_json::to_string(&script).unwrap()
+            );
+            assert!(std::process::Command::new("node")
+                .args(["-e", &test])
+                .status()
+                .unwrap()
+                .success());
+        }
+        guard.status_boot.clear();
+        assert!(super::control_eval_script(&guard, provider, "doSomething()").is_err());
     }
 
     #[test]
