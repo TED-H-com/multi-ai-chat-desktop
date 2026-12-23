@@ -42,6 +42,7 @@ export function FocusPane({
   onFocusScroll,
   reportProvider,
   reportBusy,
+  onMoreMenuOpenChange,
   processTrace,
   onTraceDetailOpenChange,
   onChipClick,
@@ -69,6 +70,7 @@ export function FocusPane({
   onFocusScroll?: () => void;
   reportProvider: (provider: AIProvider) => Promise<void>;
   reportBusy: boolean;
+  onMoreMenuOpenChange?: (open: boolean) => void;
   processTrace?: ProcessTraceState;
   onTraceDetailOpenChange?: (open: boolean) => void;
   onChipClick?: (provider: AIProvider) => void;
@@ -159,6 +161,7 @@ export function FocusPane({
           onOpenInBrowser={openProviderInBrowser}
           reportProvider={(provider) => runProviderAction(provider, 'report')}
           reportBusy={reportBusy || (providerAction?.action === 'report' && providerAction.status === 'opening')}
+          onMoreMenuOpenChange={onMoreMenuOpenChange}
           stageExpanded={effectiveStageExpanded}
           onToggleStageExpanded={onToggleStageExpanded}
         />
@@ -277,6 +280,7 @@ function FocusStage({
   onOpenInBrowser,
   reportProvider,
   reportBusy,
+  onMoreMenuOpenChange,
   stageExpanded,
   onToggleStageExpanded,
 }: {
@@ -298,6 +302,7 @@ function FocusStage({
   onOpenInBrowser: (provider: AIProvider) => Promise<void>;
   reportProvider: (provider: AIProvider) => Promise<void>;
   reportBusy: boolean;
+  onMoreMenuOpenChange?: (open: boolean) => void;
   stageExpanded: boolean;
   onToggleStageExpanded?: () => void;
 }) {
@@ -309,7 +314,12 @@ function FocusStage({
   const moreMenuId = `provider-actions-${provider}`;
 
   useEffect(() => {
+    setMoreMenuOpen(false);
+  }, [provider]);
+
+  useEffect(() => {
     if (!moreMenuOpen) return;
+    onMoreMenuOpenChange?.(true);
     const closeOnEscape = (event: KeyboardEvent) => {
       if (event.key === 'Escape') setMoreMenuOpen(false);
     };
@@ -323,8 +333,9 @@ function FocusStage({
     return () => {
       document.removeEventListener('keydown', closeOnEscape);
       document.removeEventListener('pointerdown', closeOnOutsidePointer);
+      onMoreMenuOpenChange?.(false);
     };
-  }, [moreMenuOpen]);
+  }, [moreMenuOpen, onMoreMenuOpenChange]);
 
   return (
     <section

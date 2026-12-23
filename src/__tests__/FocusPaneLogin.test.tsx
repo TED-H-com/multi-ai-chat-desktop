@@ -17,7 +17,10 @@ vi.mock('../i18n/context', () => ({
   useI18n: () => ({ locale: 'en', t: (key: Parameters<typeof t>[0]) => t(key, 'en') }),
 }));
 
-afterEach(() => vi.restoreAllMocks());
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
 
 function findButton(node: ReactNode, label: string): ReactElement<{ onClick: () => void }> | undefined {
   if (!isValidElement<{ children?: ReactNode }>(node)) return undefined;
@@ -70,6 +73,7 @@ function harness(
   const changeProviderPresentation = vi.fn().mockResolvedValue(undefined);
   const syncBounds = vi.fn().mockResolvedValue(undefined);
   const reportProvider = vi.fn().mockResolvedValue(undefined);
+  const onMoreMenuOpenChange = vi.fn();
   const states = Object.fromEntries(Object.keys(AI_PROVIDERS).map((provider) => [provider, {
     provider, webview: 'loaded', dom: 'ready', login: 'logged_out',
     thinking: false, lastStatusAt: 1, bridge: 'ok', adapter: 'ok',
@@ -90,7 +94,7 @@ function harness(
   const providers = stuckGrok
     ? (['chatgpt', 'claude', 'gemini', 'grok', provider === 'meta' ? 'meta' : 'chatgpt'] as AIProvider[])
     : (['chatgpt', 'claude', 'gemini', provider === 'meta' ? 'meta' : 'grok'] as AIProvider[]);
-  const render = () => {
+  const render = (centeredProvider = provider) => {
     vi.mocked(useState).mockImplementationOnce(() => [actionState, (next) => {
       if (!mounted) updatesAfterUnmount();
       actionState = next;
@@ -102,20 +106,20 @@ function harness(
       cleanup = effect() || undefined;
     });
     const tree = FocusPane({
-      centeredProvider: provider, states,
-      presentation: { ...defaultPresentation(), grok: provider === 'meta' ? 'chip' : 'side', [provider]: 'center' },
+      centeredProvider, states,
+      presentation: { ...defaultPresentation(), grok: provider === 'meta' ? 'chip' : 'side', [centeredProvider]: 'center' },
       providers: [...new Set(providers)],
       centerSurface: 'native', centerTextFinal: false,
       userHidden: new Set(), presentationHidden: new Set(),
       setPaneRef: vi.fn(), setCenterStageRef: vi.fn(), changeProviderPresentation,
       onManualFocusControl: vi.fn(), onEnlargeCenter: vi.fn(), onCollapseCenter: vi.fn(),
       onOpenLogin, syncBounds,
-      reportProvider, reportBusy: false,
+      reportProvider, reportBusy: false, onMoreMenuOpenChange,
     });
     vi.mocked(useEffect).mockReset();
     return tree;
   };
-  const stage = () => render().props.children[0] as ReactElement<{
+  const stage = (centeredProvider = provider) => render(centeredProvider).props.children[0] as ReactElement<{
     onOpenLogin: (provider: AIProvider) => Promise<void>;
     activateProvider: (provider: AIProvider) => Promise<void>;
   }>;
@@ -124,14 +128,19 @@ function harness(
     expect(alert).toBeTruthy();
     (alert.props.children[1] as ReactElement<{ onClick: () => void }>).props.onClick();
   };
-  const clickStageButton = (label: string, moreMenuOpen = false) => {
-    const element = stage();
-    const closeMenu = vi.fn();
-    vi.mocked(useState).mockReturnValueOnce([moreMenuOpen, closeMenu]);
+  const renderStage = (moreMenuOpen: boolean, setOpen: (next: unknown) => void, centeredProvider = provider) => {
+    const element = stage(centeredProvider);
+    vi.mocked(useState).mockReturnValueOnce([moreMenuOpen, setOpen]);
     vi.mocked(useRef).mockReturnValueOnce({ current: null });
-    vi.mocked(useEffect).mockImplementationOnce(() => undefined);
-    const renderStage = element.type as (props: typeof element.props) => ReactElement;
-    const button = findButton(renderStage(element.props), label);
+    vi.mocked(useEffect).mockImplementation(() => undefined);
+    const tree = (element.type as (props: typeof element.props) => ReactElement)(element.props);
+    const effects = vi.mocked(useEffect).mock.calls;
+    vi.mocked(useEffect).mockReset();
+    return { tree, effects };
+  };
+  const clickStageButton = (label: string, moreMenuOpen = false) => {
+    const closeMenu = vi.fn();
+    const button = findButton(renderStage(moreMenuOpen, closeMenu).tree, label);
     expect(button).toBeDefined();
     button!.props.onClick();
     if (moreMenuOpen) expect(closeMenu).toHaveBeenCalledWith(false);
@@ -159,7 +168,7 @@ function harness(
   };
   return {
     updatesAfterUnmount, unmount: () => { mounted = false; cleanup?.(); },
-    render, stage, retry, onOpenLogin, changeProviderPresentation, syncBounds, states, reportProvider,
+    render, stage, renderStage, retry, onOpenLogin, changeProviderPresentation, syncBounds, states, reportProvider, onMoreMenuOpenChange,
     report: () => clickStageButton('Report', true),
     reload: () => clickStageButton('Reload', true),
     login: () => clickStageButton('Login'),
@@ -167,6 +176,46 @@ function harness(
     clickStuckRecover,
   };
 }
+
+it.each(['toggle', 'Escape', 'outside click', 'Reload', 'Report', 'provider switch', 'unmount'])(
+  'reports the provider menu opening and closing on %s', (reason) => {
+    vi.stubGlobal('document', new EventTarget());
+    vi.stubGlobal('Node', EventTarget);
+    vi.spyOn(host.provider, 'reload').mockResolvedValue(undefined);
+    const ui = harness();
+    let open = false;
+    const setOpen = (next: unknown) => { open = typeof next === 'function' ? next(open) : Boolean(next); };
+    const active: { deps?: readonly unknown[]; cleanup?: () => void }[] = [];
+    const render = (provider: AIProvider = 'meta') => {
+      const { tree, effects } = ui.renderStage(open, setOpen, provider);
+      effects.forEach(([effect, deps], i) => {
+        if (deps?.every((value, j) => value === active[i]?.deps?.[j])) return;
+        active[i]?.cleanup?.();
+        active[i] = { deps, cleanup: effect() || undefined };
+      });
+      return tree;
+    };
+    const toggle = (tree: ReactNode) => findButtonByAria(tree, t('provider.moreActions', 'en'))!.props.onClick();
+    toggle(render());
+    const menu = render();
+    expect(ui.onMoreMenuOpenChange.mock.calls).toEqual([[true]]);
+    expect(findButton(menu, 'Reload')).toBeDefined();
+    expect(findButton(menu, 'Report')).toBeDefined();
+
+    if (reason === 'unmount') {
+      active.forEach(({ cleanup }) => cleanup?.());
+      ui.unmount();
+    } else {
+      if (reason === 'toggle') toggle(menu);
+      if (reason === 'Escape') document.dispatchEvent(Object.assign(new Event('keydown'), { key: 'Escape' }));
+      if (reason === 'outside click') document.dispatchEvent(new Event('pointerdown'));
+      if (reason === 'Reload' || reason === 'Report') findButton(menu, reason)!.props.onClick();
+      if (reason === 'provider switch') render('chatgpt');
+      expect(findButton(render(reason === 'provider switch' ? 'chatgpt' : 'meta'), 'Reload')).toBeUndefined();
+    }
+    expect(ui.onMoreMenuOpenChange.mock.calls).toEqual([[true], [false]]);
+  },
+);
 
 describe('FocusPane provider action failure recovery', () => {
   it.each(['async', 'sync'] as const)('shows %s report failure and retries only report', async (kind) => {
