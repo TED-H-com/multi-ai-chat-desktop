@@ -1525,7 +1525,7 @@ export default function App() {
   }), []);
 
   const executeSend = async (
-    trimmed: string, workflowTargets: AIProvider[] | undefined, skippedTargets: AIProvider[], isCurrent: () => boolean,
+    trimmed: string, snapshotId: string, workflowTargets: AIProvider[] | undefined, skippedTargets: AIProvider[], isCurrent: () => boolean,
   ) => {
     const brainstorm = presetId === 'brainstorm';
     const previousWorkflowExecution = workflowExecutionTailRef.current;
@@ -1542,9 +1542,6 @@ export default function App() {
       }
       const replayContext =
         replayContextSessionRef.current?.sessionId === activeSessionId ? replayContextSessionRef.current : undefined;
-      // Keep the submitted text even if availability changes during preflight.
-      const snapshotId = createLinkedSnapshotId();
-      appendWorkflowQuestion({ snapshotId, userQuestion: { text: trimmed } });
       setProcessTrace(createProcessTrace(mode, workflowTargets ?? [], localeRef.current, presetId, skippedTargets));
       const workflowStartedAt = Date.now();
       const snapshotSettings = settingsRef.current;
@@ -1692,7 +1689,10 @@ export default function App() {
       return false;
     }
 
-    void executeSend(trimmed, workflowTargets, skippedTargets, isCurrent);
+    // The composer clears on acceptance, even if Stop cancels this send in the queue.
+    const snapshotId = createLinkedSnapshotId();
+    appendWorkflowQuestion({ snapshotId, userQuestion: { text: trimmed } });
+    void executeSend(trimmed, snapshotId, workflowTargets, skippedTargets, isCurrent);
     return true;
   };
 

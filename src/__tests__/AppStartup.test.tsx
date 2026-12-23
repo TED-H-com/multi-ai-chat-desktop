@@ -2,6 +2,7 @@ import { Children, isValidElement, useEffect, useRef, useState, type ComponentPr
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import App, { ChatArea } from '../App';
 import { InputBar } from '../ui/InputBar';
+import { formatInsertedFilePrompt, readTextFileForInsert } from '../ui/fileInsert';
 import { ReplayPanel } from '../ui/ReplayPanel';
 import { getLastSnapshot } from '../workflow/snapshot/recorder';
 import { replaySnapshot } from '../workflow/snapshot/replay';
@@ -468,6 +469,57 @@ it('shows a late Free recipient as skipped and resets it before its first restor
   await vi.advanceTimersByTimeAsync(0);
   expect(reset.mock.calls).toEqual([['claude'], ['grok']]);
   expect(send.mock.calls.at(-1)).toEqual(['grok', expect.stringContaining('saved topic')]);
+  app.unmount();
+});
+
+it('keeps the queued composer text and attachment local when stopped during the previous save', async () => {
+  vi.mocked(host.settings.get).mockResolvedValue({ ...defaultSettings(), snapshotPersistence: true });
+  let finishSave!: () => void;
+  const save = vi.spyOn(host.snapshot, 'save').mockReturnValueOnce(new Promise((resolve) => { finishSave = resolve; }));
+  const app = await mountReadyApp();
+  const previous = app.render();
+
+  // Render InputBar immediately after App so its hooks keep their slots across renders.
+  function composer() {
+    let textarea!: { value: string; onChange: (event: unknown) => void };
+    let fileInput!: { onChange: (event: unknown) => Promise<void> };
+    const buttons = new Map<ReactNode, () => void>();
+    function visit(node: ReactNode) {
+      if (!isValidElement<{ children?: ReactNode; onClick?: () => void }>(node)) return;
+      if (node.type === 'textarea') textarea = node.props as typeof textarea;
+      if (node.type === 'input') fileInput = node.props as typeof fileInput;
+      if (node.type === 'button' && node.props.onClick) buttons.set(node.props.children, node.props.onClick);
+      Children.forEach(node.props.children, visit);
+    }
+    visit(InputBar(app.render().input));
+    return { textarea, fileInput, buttons };
+  }
+
+  const file = new File(['private contents'], 'notes.txt');
+  const question = 'Summarize these notes';
+  const content = formatInsertedFilePrompt(await readTextFileForInsert(file), question);
+  try {
+    expect(save).toHaveBeenCalledOnce();
+    expect(previous.input.isProcessing).toBe(false);
+    const draft = composer();
+    draft.textarea.onChange({ target: { value: question } });
+    await draft.fileInput.onChange({ currentTarget: { files: [file] } });
+    composer().buttons.get(t('input.send', 'en'))!();
+    await vi.advanceTimersByTimeAsync(0);
+    const queued = composer();
+    expect(queued.textarea.value).toBe('');
+    const accepted = app.render();
+    queued.buttons.get(t('input.stop', 'en'))!();
+    expect(accepted.focus.processTrace).toEqual(previous.focus.processTrace);
+    expect(accepted.messages.at(-1)).toMatchObject({ role: 'user', content, final: false });
+  } finally {
+    finishSave();
+    await vi.advanceTimersByTimeAsync(0);
+  }
+  const { messages } = app.render();
+  expect(host.provider.send).toHaveBeenCalledOnce();
+  expect(messages).toEqual([...previous.messages, expect.objectContaining({ role: 'user', content, final: false })]);
+  expect(buildConversationReplayContext(messages)).toBe(buildConversationReplayContext(previous.messages));
   app.unmount();
 });
 
