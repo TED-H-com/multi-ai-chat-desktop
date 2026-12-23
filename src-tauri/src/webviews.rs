@@ -40,6 +40,10 @@ const GROK_POPUP_RECOVERY_DELAY_MS: u64 = 500;
 const GROK_EXTERNAL_AUTH_RETURN_DELAY_MS: u64 = 1_000;
 const GROK_NAVIGATION_START_LEASE_MS: u64 = 15_000;
 const STATUS_STALE_CHECK_MS: u64 = 30_000;
+// SPEC §7.3 and §10.2, mirrored by shared/constants.ts and injected/reportDigest.ts.
+const PULL_MAX_BYTES: usize = 1_048_576;
+const DIAGNOSTIC_MAX_BYTES: usize = 10 * 1024;
+const SIGNAL_MAX_BYTES: usize = 1024;
 const STATUS_EXPIRED_MS: u64 = 40_000;
 const GROK_APP_TITLE_UNCONFIRMED_REASON: &str = "grok_app_title_unconfirmed";
 
@@ -958,6 +962,9 @@ fn record_grok_bridge_challenge(provider: &str, observed_epoch: u64) -> Option<P
 }
 
 fn parse_grok_bridge_drive_outcome(raw: &str) -> Option<GrokBridgeDriveResult> {
+    if raw.len() > SIGNAL_MAX_BYTES {
+        return None;
+    }
     let mut value = serde_json::from_str::<serde_json::Value>(raw).ok()?;
     let value = match value {
         serde_json::Value::String(nested) => {
@@ -1527,7 +1534,7 @@ pub async fn provider_eval(
             .map_err(|_| "provider state poisoned".to_string())?;
         control_eval_script(&guard, &provider, &js)?
     };
-    let result = eval_provider_with_callback(&app, &provider, &script).await?;
+    let result = eval_provider_with_callback(&app, &provider, &script, SIGNAL_MAX_BYTES).await?;
     if !eval_callback_reports_true(&result) {
         return Err(format!(
             "provider document changed before dispatch: {provider}"
@@ -1568,23 +1575,59 @@ pub async fn provider_eval_with_callback(
     js: String,
 ) -> Result<String, String> {
     ensure_control_webview(&webview)?;
-    eval_provider_with_callback_from_control(&app, &provider, &js).await
+    eval_control_callback(&app, &provider, &js, PULL_MAX_BYTES).await
 }
 
+// The internal caller is adapters::report_broken. Keep its smaller ceiling
+// independent of the public outbox pull command.
 pub(crate) async fn eval_provider_with_callback_from_control(
     app: &AppHandle,
     provider: &str,
     js: &str,
 ) -> Result<String, String> {
+    eval_control_callback(app, provider, js, DIAGNOSTIC_MAX_BYTES).await
+}
+
+async fn eval_control_callback(
+    app: &AppHandle,
+    provider: &str,
+    js: &str,
+    limit: usize,
+) -> Result<String, String> {
     settings::ensure_provider_active(app, provider)?;
     ensure_provider_control_eval_allowed(provider)?;
-    eval_provider_with_callback(app, provider, js).await
+    let script = bounded_callback_script(js, limit);
+    eval_provider_with_callback(app, provider, &script, limit).await
+}
+
+fn bounded_callback_result(result: String, limit: usize) -> Result<String, String> {
+    if result.len() > limit {
+        return Err("provider callback exceeded the size limit".into());
+    }
+    Ok(result)
+}
+
+fn bounded_callback_script(js: &str, limit: usize) -> String {
+    // Return a bare snapshot, not a JSON string or a page object whose toJSON
+    // could change between measurement and WebView serialization.
+    let expression = js.trim().trim_end_matches(';');
+    format!(
+        r#"(() => {{
+        try {{
+            const encoded = JSON.stringify(({expression}));
+            if (typeof encoded !== 'string' || encoded.length > {limit} ||
+                new TextEncoder().encode(encoded).byteLength > {limit}) return null;
+            return JSON.parse(encoded);
+        }} catch (_) {{ return null; }}
+    }})()"#
+    )
 }
 
 async fn eval_provider_with_callback(
     app: &AppHandle,
     provider: &str,
     js: &str,
+    limit: usize,
 ) -> Result<String, String> {
     let webview = get_provider_webview_for_generic_eval(app, provider)?;
     let (sender, receiver) = tokio::sync::oneshot::channel();
@@ -1594,7 +1637,9 @@ async fn eval_provider_with_callback(
         .eval_with_callback(js, move |result| {
             if let Ok(mut sender) = callback_sender.lock() {
                 if let Some(sender) = sender.take() {
-                    let _ = sender.send(result);
+                    // Page intrinsics are untrusted. Enforce the cap again before
+                    // queueing any returned bytes for the control pane.
+                    let _ = sender.send(bounded_callback_result(result, limit));
                 }
             }
         })
@@ -1602,7 +1647,7 @@ async fn eval_provider_with_callback(
     tokio::time::timeout(Duration::from_secs(5), receiver)
         .await
         .map_err(|_| "eval_with_callback timed out".to_string())?
-        .map_err(|_| "eval_with_callback response channel closed".to_string())
+        .map_err(|_| "eval_with_callback response channel closed".to_string())?
 }
 
 #[tauri::command]
@@ -1797,6 +1842,7 @@ pub async fn provider_new_session(
                 &format!(
                     "Boolean(window.__MAC_BRIDGE__ && window.__MAC_BRIDGE__.bootId === {expected_boot})"
                 ),
+                SIGNAL_MAX_BYTES,
             )
             .await
             .ok()
@@ -2365,6 +2411,9 @@ fn eval_callback_reports_true(raw: &str) -> bool {
 }
 
 fn eval_callback_boolean(raw: &str) -> Option<bool> {
+    if raw.len() > SIGNAL_MAX_BYTES {
+        return None;
+    }
     match serde_json::from_str::<serde_json::Value>(raw) {
         Ok(serde_json::Value::Bool(value)) => Some(value),
         Ok(serde_json::Value::String(value)) => serde_json::from_str::<bool>(&value).ok(),
@@ -2608,6 +2657,48 @@ mod tests {
         assert!(challenge_check < first_provider_write);
         serde_json::from_str::<serde_json::Value>(CHALLENGE_SIGNALS_JSON)
             .expect("shared challenge signals must remain valid JSON");
+    }
+
+    #[test]
+    fn callback_limits_count_utf8_bytes_before_forwarding() {
+        for limit in [
+            super::DIAGNOSTIC_MAX_BYTES,
+            super::PULL_MAX_BYTES,
+            super::SIGNAL_MAX_BYTES,
+        ] {
+            let exact = "é".repeat(limit / 2);
+            assert_eq!(
+                super::bounded_callback_result(exact.clone(), limit).unwrap(),
+                exact
+            );
+            assert!(super::bounded_callback_result(format!("{exact}a"), limit).is_err());
+        }
+        assert!(super::parse_grok_bridge_drive_outcome(&format!(
+            r#"{{"outcome":"present","bootId":"{}"}}"#,
+            "x".repeat(1024)
+        ))
+        .is_none());
+    }
+
+    #[test]
+    fn callback_script_preserves_bare_batches_and_drops_oversized_collectors() {
+        let script = super::bounded_callback_script("collect()", 6);
+        let test = format!(
+            r#"
+            const assert = require('node:assert/strict');
+            const run = collect => eval({});
+            assert.deepEqual(run(() => ["é"]), ["é"]);
+            assert.equal(run(() => ["界"]), null);
+            assert.equal(run(() => ({{ huge: "x".repeat(100000) }})), null);
+            assert.deepEqual(run(() => ({{}})), {{}});
+        "#,
+            serde_json::to_string(&script).unwrap()
+        );
+        assert!(std::process::Command::new("node")
+            .args(["-e", &test])
+            .status()
+            .unwrap()
+            .success());
     }
 
     #[test]
