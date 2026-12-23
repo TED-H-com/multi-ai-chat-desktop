@@ -417,22 +417,33 @@ fn save_settings(
     Ok(())
 }
 
-// Keep three generations without reading or copying a potentially huge file. Prefer a
-// hard link so the original stays in place until atomic replacement. Portable volumes
-// without link support can still move it aside after the replacement is prepared.
+// Normally rotate three generations. If rotation is blocked, try spare names
+// without reading or copying a potentially huge file.
 fn preserve_unreadable_settings(path: &Path) {
     if !path.is_file() {
         return;
     }
     let backup = |generation| path.with_extension(format!("json.unreadable-{generation}"));
     for generation in (1..3).rev() {
-        let _ = std::fs::rename(backup(generation), backup(generation + 1));
-    }
-    if std::fs::hard_link(path, backup(1)).is_err() {
-        if let Err(error) = std::fs::rename(path, backup(1)) {
-            eprintln!("[MAC settings] unable to preserve unreadable settings: {error}");
+        let from = backup(generation);
+        if from.is_file() && std::fs::rename(from, backup(generation + 1)).is_err() {
+            break;
         }
     }
+    for generation in 1..=9 {
+        let dest = backup(generation);
+        if std::fs::hard_link(path, &dest).is_ok() {
+            return;
+        }
+        // On volumes without links, reserve a free name before the replacing rename.
+        if std::fs::File::create_new(&dest).is_ok() {
+            if std::fs::rename(path, &dest).is_ok() {
+                return;
+            }
+            let _ = std::fs::remove_file(&dest);
+        }
+    }
+    eprintln!("[MAC settings] unable to preserve unreadable settings in any backup slot");
 }
 
 fn adapter_source_changed(previous: &Value, settings: &Value) -> bool {
@@ -607,6 +618,51 @@ mod tests {
             let backup = path.with_extension(format!("json.unreadable-{generation}"));
             assert_ne!(std::fs::read(backup).unwrap(), b"  \n");
         }
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn settings_repair_uses_the_first_free_backup_and_still_saves_if_full() {
+        let dir = unique_path("occupied-backups");
+        std::fs::create_dir(&dir).unwrap();
+        let path = dir.join("settings.json");
+        let backup = |generation| path.with_extension(format!("json.unreadable-{generation}"));
+        for generation in 1..=3 {
+            std::fs::create_dir(backup(generation)).unwrap();
+            std::fs::write(backup(generation).join("keep"), "occupied").unwrap();
+        }
+        std::fs::write(&path, b"{broken").unwrap();
+        super::save_settings(&path, json!({}), |_| Ok(()), |_, _| {}).unwrap();
+        assert_eq!(std::fs::read(backup(4)).unwrap(), b"{broken");
+        assert_eq!(read_settings(&path).unwrap()["standbyProvider"], "meta");
+
+        for generation in 5..=9 {
+            std::fs::write(backup(generation), b"older").unwrap();
+        }
+        std::fs::write(&path, b"{broken again").unwrap();
+        super::save_settings(&path, json!({}), |_| Ok(()), |_, _| {}).unwrap();
+        assert_eq!(read_settings(&path).unwrap()["standbyProvider"], "meta");
+        assert_eq!(std::fs::read(backup(4)).unwrap(), b"{broken");
+        for generation in 5..=9 {
+            assert_eq!(std::fs::read(backup(generation)).unwrap(), b"older");
+        }
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn failed_rotation_does_not_overwrite_an_earlier_backup() {
+        let dir = unique_path("blocked-rotation");
+        std::fs::create_dir(&dir).unwrap();
+        let path = dir.join("settings.json");
+        let backup = |generation| path.with_extension(format!("json.unreadable-{generation}"));
+        std::fs::write(backup(1), b"first").unwrap();
+        std::fs::write(backup(2), b"second").unwrap();
+        std::fs::create_dir(backup(3)).unwrap();
+        std::fs::write(&path, b"{broken").unwrap();
+        super::save_settings(&path, json!({}), |_| Ok(()), |_, _| {}).unwrap();
+        assert_eq!(std::fs::read(backup(1)).unwrap(), b"first");
+        assert_eq!(std::fs::read(backup(2)).unwrap(), b"second");
+        assert_eq!(std::fs::read(backup(4)).unwrap(), b"{broken");
         std::fs::remove_dir_all(dir).unwrap();
     }
 
