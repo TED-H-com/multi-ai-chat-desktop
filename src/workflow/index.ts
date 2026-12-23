@@ -29,6 +29,7 @@ export interface RunWorkflowParams {
   locale?: Locale;
   snapshotPersistence?: boolean;
   snapshotRedactionTier?: SnapshotRedactionTier;
+  onSnapshotRecorded?: (snapshotId: string) => void;
   responseLanguagePolicy?: ResponseLanguagePolicy;
 }
 
@@ -63,6 +64,7 @@ async function runPreparedWorkflow({
   locale,
   snapshotPersistence,
   snapshotRedactionTier,
+  onSnapshotRecorded,
   responseLanguagePolicy,
 }: RunWorkflowParams): Promise<RunWorkflowResult> {
   const snapshotOptions = {
@@ -72,8 +74,10 @@ async function runPreparedWorkflow({
   try {
     const appVersion = await getRuntimeAppVersion();
     const graphOptions = {
-      onSnapshotComplete: (snapshot: Parameters<typeof persistSnapshotIfEnabled>[0]) =>
-        persistSnapshotIfEnabled(snapshot, snapshotOptions),
+      onSnapshotComplete: (snapshot: Parameters<typeof persistSnapshotIfEnabled>[0]) => {
+        onSnapshotRecorded?.(snapshot.snapshotId);
+        return persistSnapshotIfEnabled(snapshot, snapshotOptions);
+      },
       ...(appVersion ? { appVersion } : {}),
     };
     const graph = workflowGraphs[presetId === 'brainstorm' ? presetId : mode];

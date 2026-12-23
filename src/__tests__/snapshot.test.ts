@@ -206,7 +206,8 @@ describe('workflow execution snapshots', () => {
       publishBridgeMessage(done(provider, `${provider}-answer`));
     });
 
-    await expect(runWorkflow({ text: 'first question', mode: 'free', targets: ['chatgpt'] })).resolves.toEqual({ ok: true });
+    const onSnapshotRecorded = vi.fn();
+    await expect(runWorkflow({ text: 'first question', mode: 'free', targets: ['chatgpt'], onSnapshotRecorded })).resolves.toEqual({ ok: true });
     const firstSnapshotId = getLastSnapshot()?.snapshotId;
 
     await expect(runWorkflow({ text: 'second question', mode: 'free', targets: ['chatgpt'] })).resolves.toEqual({ ok: true });
@@ -215,6 +216,7 @@ describe('workflow execution snapshots', () => {
     expect(firstSnapshotId).toMatch(SNAPSHOT_ID_PATTERN);
     expect(secondSnapshotId).toMatch(SNAPSHOT_ID_PATTERN);
     expect(secondSnapshotId).not.toBe(firstSnapshotId);
+    expect(onSnapshotRecorded.mock.calls).toEqual([[firstSnapshotId]]);
   });
 
   it('captures free-mode fanout child steps', async () => {

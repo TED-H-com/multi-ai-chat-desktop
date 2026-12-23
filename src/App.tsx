@@ -119,7 +119,7 @@ import {
   type FreeTargetSelection,
 } from './ui/targets';
 import { useOverlayGuard } from './ui/useOverlayGuard';
-import { buildMarkdown, exportFilename, matchingSnapshotForConversation } from './ui/exportMarkdown';
+import { buildMarkdown, exportFilename, matchingSnapshotForConversation, type SnapshotOrigin } from './ui/exportMarkdown';
 import { formatReportBody, parseReportDigest, type AdapterNotice, type ReportDigest } from './ui/reportBroken';
 import { persistSnapshotIfEnabled } from './workflow/snapshot/persistence';
 import { getLastSnapshot } from './workflow/snapshot/recorder';
@@ -337,6 +337,7 @@ export default function App() {
   const transcriptRef = useRef<HTMLDivElement | null>(null);
   const transcriptStickToEndRef = useRef(true);
   const transcriptSessionRef = useRef<string>();
+  const snapshotOriginRef = useRef<SnapshotOrigin>();
   const transcriptLastMessageIdRef = useRef<string>();
   const statesRef = useRef(states);
   const userHiddenRef = useRef<Set<AIProvider>>(userHidden);
@@ -1470,9 +1471,10 @@ export default function App() {
       }
       const replayContext =
         replayContextSessionRef.current === activeSessionId ? buildConversationReplayContext(messages) : undefined;
+      const messageId = createConversationMessageId('user');
       setMessages((current) => [
         ...current,
-        { id: createConversationMessageId('user'), role: 'user', content: trimmed, final: true },
+        { id: messageId, role: 'user', content: trimmed, final: true },
       ]);
       setIsProcessing(processingAfterSend());
       setProcessTrace(createProcessTrace(mode, workflowTargets ?? [], localeRef.current, presetId));
@@ -1489,6 +1491,9 @@ export default function App() {
         targets: workflowTargets,
         activeProviders: activeProvidersForStandby(snapshotSettings.standbyProvider),
         locale: localeRef.current,
+        onSnapshotRecorded: (snapshotId) => {
+          snapshotOriginRef.current = { snapshotId, sessionId: activeSessionId, messageId };
+        },
         snapshotPersistence: snapshotSettings.snapshotPersistence,
         snapshotRedactionTier: snapshotSettings.snapshotRedactionTier,
         responseLanguagePolicy: createResponseLanguagePolicy(snapshotSettings.responseLanguage, localeRef.current),
@@ -1716,7 +1721,7 @@ export default function App() {
     try {
       const now = new Date();
       const appVersion = await getRuntimeAppVersion();
-      const snapshot = matchingSnapshotForConversation(messages, getLastSnapshot());
+      const snapshot = matchingSnapshotForConversation(messages, getLastSnapshot(), activeSessionId, snapshotOriginRef.current);
       const exportPreset =
         presetId === 'brainstorm'
           ? {
