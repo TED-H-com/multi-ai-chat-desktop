@@ -60,7 +60,7 @@ function payloadText(payload: unknown): string {
   return JSON.stringify(payload ?? '');
 }
 
-export function waitForResponse(provider: AIProvider, turn: number): Promise<string> {
+export function waitForResponse(provider: AIProvider, turn: number, dispatch?: () => Promise<void>): Promise<string> {
   ensureWorkflowBusSubscription();
   rejectExistingProviderWaiters(provider, new Error('superseded by a newer send'));
   return new Promise((resolve, reject) => {
@@ -77,6 +77,16 @@ export function waitForResponse(provider: AIProvider, turn: number): Promise<str
     };
     armTimeout(waiter);
     waiters.set(key(provider, turn), waiter);
+    if (dispatch) {
+      // Never gate response settlement on IPC. A retry may reuse the same turn
+      // number, so a late dispatch failure must target this exact waiter.
+      const failed = (error: unknown) => settle(waiter, 'reject', error instanceof Error ? error : new Error(String(error)));
+      try {
+        void dispatch().catch(failed);
+      } catch (error) {
+        failed(error);
+      }
+    }
   });
 }
 

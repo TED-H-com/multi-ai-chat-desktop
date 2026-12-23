@@ -4,8 +4,8 @@ import { host } from '../host';
 import { eventFromProviderSend } from '../diagnostics/eventLog';
 import { recordEventLog } from '../diagnostics/eventLogStore';
 import { checkAborted, clearInFlight, markInFlight } from './cancel';
-import { reserveTurn } from './state';
-import { rejectWaiter, waitForResponse } from './waitForResponse';
+import { activateTurn, getActiveTurn, reserveTurn } from './state';
+import { waitForResponse } from './waitForResponse';
 
 export async function fillAndAwaitNativeSend(
   provider: AIProvider,
@@ -18,22 +18,16 @@ export async function fillAndAwaitNativeSend(
     checkAborted();
   }
   const turn = reservedTurn ?? reserveTurn(provider);
-  setProviderAwaiting(provider, true);
-  const responsePromise = waitForResponse(provider, turn);
-  markInFlight(provider);
   try {
-    recordEventLog(eventFromProviderSend(provider, text));
-    await host.provider.fill(provider, text);
-  } catch (error) {
-    rejectWaiter(provider, turn, error instanceof Error ? error : new Error(String(error)));
-    clearInFlight(provider);
-    await responsePromise.catch(() => undefined);
-    throw error;
-  }
-  try {
-    const response = await responsePromise;
+    const response = await waitForResponse(provider, turn, () => {
+      activateTurn(provider, turn);
+      setProviderAwaiting(provider, true);
+      markInFlight(provider);
+      recordEventLog(eventFromProviderSend(provider, text));
+      return host.provider.fill(provider, text);
+    });
     return { response, turn };
   } finally {
-    clearInFlight(provider);
+    if (getActiveTurn(provider) === undefined) clearInFlight(provider);
   }
 }

@@ -157,6 +157,39 @@ describe('workflow engine', () => {
     await expect(promise).resolves.toEqual({ response: 'real final', turn: 1 });
   });
 
+  it('rejects a reloaded turn while send IPC is pending and isolates a late failure from a reused turn', async () => {
+    let fail!: (error: Error) => void;
+    vi.mocked(host.provider.send).mockReturnValueOnce(new Promise<void>((_, reject) => { fail = reject; }));
+    const title = (bootId: string) =>
+      handleTitleMessage({ v: 1, action: 'STATUS_REPORT', provider: 'claude', transport: 'title', bootId });
+    title('old');
+    const failed = vi.fn();
+    const old = sendAndWait('claude', 'old', 7).catch(failed);
+    title('new');
+    await vi.advanceTimersByTimeAsync(0);
+    expect(failed).toHaveBeenCalledWith(expect.objectContaining({ name: 'ProviderPageReloadedError' }));
+    await old;
+    const next = sendAndWait('claude', 'replacement', 7);
+    fail(new Error('late send error'));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(hasWaiter('claude', 7)).toBe(true);
+    publishBridgeMessage(done('claude', 'replacement answer'));
+    await expect(next).resolves.toEqual({ response: 'replacement answer', turn: 7 });
+  });
+
+  it('offers recovery at the response deadline even if send IPC never settles', async () => {
+    vi.mocked(host.provider.send).mockReturnValueOnce(new Promise<void>(() => {}));
+    const events: StepTimeoutEvent[] = [];
+    const unsubscribe = onStepTimeoutEvent((event) => events.push(event));
+    const result = runStep('grok', 'stalled IPC');
+    await vi.advanceTimersByTimeAsync(STEP_TIMEOUT_MS);
+    unsubscribe();
+    expect(events.at(-1)?.timedOut).toBe(true);
+    chooseStepTimeoutAction('skip');
+    await expect(result).resolves.toEqual({ response: SKIP_RESPONSE, turn: -1 });
+    expect(getInFlightProviders()).toEqual([]);
+  });
+
   it('registers the waiter before sending so a synchronous DONE from send resolves', async () => {
     vi.mocked(host.provider.send).mockImplementationOnce(async () => {
       publishBridgeMessage(done('claude', 'fast'));
