@@ -15,7 +15,11 @@ use tauri::{
 };
 use tauri_plugin_opener::OpenerExt;
 
-use crate::{adapters, bridge::BridgeMessage, settings};
+use crate::{
+    adapters::{self, gemini_sorry_navigation_active},
+    bridge::BridgeMessage,
+    settings,
+};
 
 const BOOTSTRAP_JS: &str = include_str!(concat!(
     env!("CARGO_MANIFEST_DIR"),
@@ -177,13 +181,6 @@ fn clear_provider_challenge_blocked(app: &AppHandle, provider: &str) {
     state.last_status_at = now_ms();
     state.bridge_reason = None;
     set_state(app, state);
-}
-
-fn gemini_sorry_navigation_active(provider: &str, url: &tauri::Url) -> bool {
-    provider == "gemini"
-        && url.scheme() == "https"
-        && url.host_str() == Some("www.google.com")
-        && (url.path() == "/sorry" || url.path().starts_with("/sorry/"))
 }
 
 fn challenge_auxiliary_navigation_allowed(provider: &str, url: &tauri::Url) -> bool {
@@ -2940,6 +2937,48 @@ mod tests {
     }
 
     #[test]
+    fn shared_sso_requires_plain_https_and_known_hosts() {
+        for provider in ["chatgpt", "claude", "gemini", "grok", "meta"] {
+            for host in [
+                "accounts.google.com",
+                "accounts.youtube.com",
+                "appleid.apple.com",
+                "login.microsoftonline.com",
+                "login.live.com",
+                "github.com",
+                "accounts.google.com.tw",
+                "accounts.google.de",
+            ] {
+                assert!(crate::adapters::url_allowed_for_sso(
+                    provider,
+                    &url(&format!("https://{host}:443/login?state=ok"))
+                )
+                .unwrap());
+                for bad in [
+                    format!("https://user:pass@{host}/"),
+                    format!("https://{host}:8443/"),
+                ] {
+                    assert!(
+                        !crate::adapters::url_allowed_for_sso(provider, &url(&bad)).unwrap(),
+                        "{provider} {bad}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn regional_sso_rejects_arbitrary_two_letter_domains() {
+        for host in ["accounts.google.zz", "accounts.google.com.zz"] {
+            assert!(!crate::adapters::url_allowed_for_sso(
+                "grok",
+                &url(&format!("https://{host}/"))
+            )
+            .unwrap());
+        }
+    }
+
+    #[test]
     fn gemini_google_sorry_navigation_is_narrow_and_unmodified() {
         assert!(gemini_sorry_navigation_active(
             "gemini",
@@ -2953,6 +2992,8 @@ mod tests {
         ));
         for value in [
             "https://www.google.com/sorryevil",
+            "https://user:pass@www.google.com/sorry",
+            "https://www.google.com:8443/sorry/index",
             "https://www.google.com/search",
             "https://www.google.com.evil.net/sorry",
             "http://www.google.com/sorry",

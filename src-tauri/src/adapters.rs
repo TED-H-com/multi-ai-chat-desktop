@@ -607,18 +607,20 @@ pub(crate) fn url_allowed_for_provider(provider: &str, url: &tauri::Url) -> Resu
 pub(crate) fn url_allowed_for_sso(provider: &str, url: &tauri::Url) -> Result<bool, String> {
     const SHARED: &[&str] = &[
         "accounts.google.com",
+        // Regional hosts named by bundled adapters and login compatibility tests.
+        "accounts.google.com.tw",
+        "accounts.google.de",
         "accounts.youtube.com",
         "appleid.apple.com",
         "login.microsoftonline.com",
         "login.live.com",
         "github.com",
     ];
-    // SHARED IdP hosts + generic Google regional ccTLD: https ONLY.
-    if url.scheme() == "https" {
-        let host = url.host_str().unwrap_or_default();
-        if SHARED.contains(&host) || is_accounts_google_cctld(host) {
-            return Ok(true);
-        }
+    if !plain_https_url(url) {
+        return Ok(false);
+    }
+    if SHARED.contains(&url.host_str().unwrap_or_default()) {
+        return Ok(true);
     }
     let adapter = get_adapter(provider)?;
     Ok(adapter
@@ -628,24 +630,8 @@ pub(crate) fn url_allowed_for_sso(provider: &str, url: &tauri::Url) -> Result<bo
         .any(|pattern| url_matches(pattern, url)))
 }
 
-/// Bounded Google regional login hosts:
-///   accounts.google.com.<ccTLD>  (e.g. accounts.google.com.tw)
-///   accounts.google.<ccTLD>      (e.g. accounts.google.de)
-/// A ccTLD is a SINGLE 2-char lowercase-ascii label (ISO 3166-1 alpha-2). Restricting to exactly 2
-/// chars covers every real ccTLD while rejecting 3-char gTLDs (accounts.google.net/.org). Rejects
-/// spoofs like accounts.google.evil.com, accounts.google.com.tw.evil.net, accounts.google.co.uk.evil.
-fn is_accounts_google_cctld(host: &str) -> bool {
-    if let Some(rest) = host.strip_prefix("accounts.google.com.") {
-        return is_single_cctld_label(rest);
-    }
-    if let Some(rest) = host.strip_prefix("accounts.google.") {
-        return is_single_cctld_label(rest);
-    }
-    false
-}
-
-fn is_single_cctld_label(s: &str) -> bool {
-    s.len() == 2 && s.chars().all(|c| c.is_ascii_lowercase())
+pub(crate) fn gemini_sorry_navigation_active(provider: &str, url: &tauri::Url) -> bool {
+    provider == "gemini" && url_matches("https://www.google.com/sorry", url)
 }
 
 pub(crate) fn url_matches_provider_app(provider: &str, url: &tauri::Url) -> Result<bool, String> {
