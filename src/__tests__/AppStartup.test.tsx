@@ -279,6 +279,40 @@ it('clears the active header and trace when a serial replay fails', async () => 
   app.unmount();
 });
 
+it.each([true, false])('updates restored context only for a responding replay participant (success %s)', async (success) => {
+  const first = await mountReadyApp();
+  const snapshot = getLastSnapshot()!;
+  const saved = createConversationSession({ id: 'restored', messages: [
+    { id: 'old', role: 'user', content: 'earlier topic' }, ...first.render().messages,
+  ] });
+  const claude = first.render().focus.states.claude;
+  first.unmount();
+  vi.spyOn(history, 'loadConversationSessions').mockReturnValue([createConversationSession({ id: 'other' }), saved]);
+  vi.mocked(host.connections.get).mockResolvedValue([claude, { ...claude, provider: 'gemini' }]);
+  const reset = vi.spyOn(host.provider, 'newSession').mockResolvedValue(undefined);
+  const send = vi.mocked(host.provider.send).mockClear();
+  send.mockImplementationOnce(async (provider) => {
+    publishBridgeMessage({
+      v: 1, action: 'RESPONSE_DONE', provider, transport: 'pull',
+      payload: success ? 'replay only' : '[Error: unavailable]',
+    });
+  });
+  const app = mountApp();
+  await vi.advanceTimersByTimeAsync(0);
+  app.render().sidebar.onSelectSession(saved);
+  await replaySnapshot({ snapshot }, app.render().replay);
+  expect(reset.mock.calls).toEqual([['claude']]);
+  expect(send.mock.calls[0][1]).not.toContain('earlier topic');
+  expect(await app.render().input.onSend('next question')).toBe(true);
+  await vi.advanceTimersByTimeAsync(0);
+  expect(reset.mock.calls).toEqual([['claude'], ['gemini']]);
+  expect(send.mock.calls.slice(1).map(([provider, prompt]) => [provider, prompt.includes('earlier topic')])).toEqual([
+    ['claude', !success], ['gemini', true],
+  ]);
+  expect(send.mock.calls.at(-1)?.[1]).not.toContain('replay only');
+  app.unmount();
+});
+
 it('exports the new snapshot after replay only in the originating conversation', async () => {
   const app = await mountReadyApp();
   const original = getLastSnapshot()!;

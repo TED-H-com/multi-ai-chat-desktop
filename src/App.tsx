@@ -1977,6 +1977,14 @@ export default function App() {
   );
 
   const persistReplaySnapshot = useCallback((snapshot: ExecutionSnapshot) => {
+    // Continue a responding provider's replay thread. Keep the frozen history
+    // for peers that missed the replay, without adding the replay's replies.
+    const restored = replayContextSessionRef.current;
+    if (restored?.sessionId === activeSessionId && replayExecutionGenerationRef.current === workflowExecutionGenerationRef.current) {
+      for (const step of snapshot.steps) {
+        if (step.provider && step.status === 'done' && step.outputRef.text?.trim()) restored.pending.delete(step.provider);
+      }
+    }
     snapshotOriginRef.current = {
       snapshotId: snapshot.snapshotId,
       sessionId: activeSessionId,
