@@ -459,9 +459,12 @@ class InactiveSendOperationError extends Error {
     }
   });
 
-  function installAdapter(next: AdapterConfig) {
+  function installAdapter(next: AdapterConfig & { hostRevision?: number }) {
     const state = window.__MAC_ENGINE__ as MacEngineState;
-    if (adapter && next.adapterVersion < adapter.adapterVersion) return;
+    // A newer host installation can explicitly switch sources or downgrade.
+    const current = (adapter as typeof next | undefined)?.hostRevision ?? 0;
+    const revision = next.hostRevision ?? 0;
+    if (adapter && (revision < current || (revision === current && next.adapterVersion < adapter.adapterVersion))) return;
     // Parse every fallback with this webview's CSS parser before replacing the
     // working adapter. A detached probe avoids querying the live transcript.
     try {

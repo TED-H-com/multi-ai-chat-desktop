@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
-use std::sync::{OnceLock, RwLock};
+use std::sync::{Arc, OnceLock, RwLock};
 use tauri::{Emitter, Manager};
 use tauri_plugin_opener::OpenerExt;
 
@@ -29,6 +29,9 @@ pub struct Adapter {
     pub schema_version: u32,
     #[serde(rename = "adapterVersion")]
     pub adapter_version: u32,
+    // Only the host orders installations. Neither a download nor a cache can supply this.
+    #[serde(rename = "hostRevision", skip_deserializing)]
+    host_revision: u64,
     pub provider: String,
     #[serde(rename = "displayName")]
     pub display_name: String,
@@ -66,33 +69,96 @@ pub struct AdapterUrls {
 
 static ADAPTERS: OnceLock<HashMap<String, Adapter>> = OnceLock::new();
 static BROKEN_ADAPTERS: OnceLock<HashSet<String>> = OnceLock::new();
-static OVERRIDES: OnceLock<RwLock<HashMap<String, Adapter>>> = OnceLock::new();
+static OVERRIDES: OnceLock<RwLock<Overrides>> = OnceLock::new();
 static REFRESH_LOCK: OnceLock<tauri::async_runtime::Mutex<()>> = OnceLock::new();
 
 const ADAPTER_FETCH_CAP: usize = 64 * 1024;
 const DEFAULT_ADAPTER_BASE: &str =
     "https://raw.githubusercontent.com/TED-H-com/multi-ai-chat-desktop/main/adapters";
 
-fn overrides() -> &'static RwLock<HashMap<String, Adapter>> {
-    OVERRIDES.get_or_init(|| RwLock::new(HashMap::new()))
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+pub(crate) struct AdapterSource {
+    base: String,
+    channel: String,
+}
+
+impl AdapterSource {
+    pub(crate) fn from_settings(settings: &serde_json::Value) -> Self {
+        let value = |key: &str| {
+            settings
+                .get(key)
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .trim()
+        };
+        let base = value("adapterBaseUrl");
+        let base = if base.is_empty() {
+            DEFAULT_ADAPTER_BASE
+        } else {
+            base
+        };
+        let normalized = tauri::Url::parse(base);
+        Self {
+            base: normalized
+                .as_ref()
+                .map(|url| url.as_str())
+                .unwrap_or(base)
+                .trim_end_matches('/')
+                .to_string(),
+            channel: value("adapterChannel").to_string(),
+        }
+    }
+}
+
+#[derive(Default)]
+struct Overrides {
+    source: Option<Arc<AdapterSource>>,
+    revision: u64,
+    entries: HashMap<String, Adapter>,
+}
+
+impl Overrides {
+    fn select(&mut self, source: AdapterSource) -> (Arc<AdapterSource>, HashMap<String, Adapter>) {
+        if let Some(current) = &self.source {
+            if **current == source {
+                return (current.clone(), HashMap::new());
+            }
+        }
+        let source = Arc::new(source);
+        self.source = Some(source.clone());
+        self.revision += 1;
+        (source, std::mem::take(&mut self.entries))
+    }
+
+    fn is_current(&self, source: &Arc<AdapterSource>) -> bool {
+        // A -> B -> A must also invalidate an outstanding fetch from the first A.
+        self.source
+            .as_ref()
+            .is_some_and(|active| Arc::ptr_eq(active, source))
+    }
+
+    fn install(&mut self, adapter: Adapter) {
+        self.revision += 1;
+        self.entries.insert(adapter.provider.clone(), adapter);
+    }
+
+    fn get(&self, provider: &str) -> Option<Adapter> {
+        let mut adapter = self
+            .entries
+            .get(provider)
+            .or_else(|| adapters().get(provider))?
+            .clone();
+        adapter.host_revision = self.revision;
+        Some(adapter)
+    }
+}
+
+fn overrides() -> &'static RwLock<Overrides> {
+    OVERRIDES.get_or_init(|| RwLock::new(Overrides::default()))
 }
 
 fn refresh_lock() -> &'static tauri::async_runtime::Mutex<()> {
     REFRESH_LOCK.get_or_init(|| tauri::async_runtime::Mutex::new(()))
-}
-
-fn set_override(provider: &str, adapter: Adapter) {
-    if let Ok(mut map) = overrides().write() {
-        map.insert(provider.to_string(), adapter);
-    }
-}
-
-fn overlay_version(provider: &str) -> u32 {
-    overrides()
-        .read()
-        .ok()
-        .and_then(|map| map.get(provider).map(|adapter| adapter.adapter_version))
-        .unwrap_or(0)
 }
 
 fn bundled_version(provider: &str) -> u32 {
@@ -103,7 +169,9 @@ fn bundled_version(provider: &str) -> u32 {
 }
 
 fn current_version(provider: &str) -> u32 {
-    overlay_version(provider).max(bundled_version(provider))
+    get_adapter(provider)
+        .map(|adapter| adapter.adapter_version)
+        .unwrap_or(0)
 }
 
 #[tauri::command]
@@ -191,16 +259,10 @@ pub async fn open_adapter_issue(
 }
 
 pub(crate) fn get_adapter(provider: &str) -> Result<Adapter, String> {
-    if let Some(adapter) = overrides()
+    overrides()
         .read()
-        .ok()
-        .and_then(|map| map.get(provider).cloned())
-    {
-        return Ok(adapter);
-    }
-    adapters()
+        .map_err(|_| "adapter state poisoned".to_string())?
         .get(provider)
-        .cloned()
         .ok_or_else(|| format!("unknown provider: {provider}"))
 }
 
@@ -548,7 +610,7 @@ fn build_source_url(base: Option<&str>, provider: &str) -> Result<String, String
 
 /// Returns Some(kind) if the fetched version should be applied; None to skip.
 fn apply_decision(fetched: u32, current: u32, allow_downgrade: bool) -> Option<&'static str> {
-    if fetched > current {
+    if fetched > current || (allow_downgrade && fetched == current) {
         Some("updated")
     } else if fetched == current {
         None
@@ -596,27 +658,50 @@ fn cache_path(app: &tauri::AppHandle, provider: &str) -> Result<std::path::PathB
         .app_data_dir()
         .map_err(|error| error.to_string())?
         .join("adapters-cache")
-        .join(format!("{provider}.json")))
+        .join(format!("{provider}.v2.json")))
 }
 
-fn hydrate_from_cache(app: &tauri::AppHandle, provider: &str) {
+// Keep provenance outside the adapter payload. Legacy raw JSON has no trusted source.
+#[derive(Serialize, Deserialize)]
+struct CacheEntry {
+    source: AdapterSource,
+    bundled_version: u32,
+    adapter: Adapter,
+}
+
+fn cached_adapter(provider: &str, source: &AdapterSource, text: &str) -> Option<Adapter> {
+    let entry: CacheEntry = serde_json::from_str(text).ok()?;
+    if entry.source != *source {
+        return None;
+    }
+    validate_downloaded_adapter(provider, &entry.adapter).ok()?;
+    // An explicit downgrade is sticky only for the bundle that authorized it.
+    let bundled = bundled_version(provider);
+    (entry.adapter.adapter_version >= bundled || entry.bundled_version == bundled)
+        .then_some(entry.adapter)
+}
+
+fn hydrate_from_cache(app: &tauri::AppHandle, provider: &str, source: &AdapterSource) {
     let Ok(path) = cache_path(app, provider) else {
         return;
     };
     let Ok(text) = std::fs::read_to_string(&path) else {
         return;
     };
-    let Ok(adapter) = serde_json::from_str::<Adapter>(&text) else {
+    let Some(adapter) = cached_adapter(provider, source, &text) else {
         return;
     };
-    if validate_downloaded_adapter(provider, &adapter).is_err() {
+    let mut state = overrides().write().unwrap();
+    if state
+        .entries
+        .get(provider)
+        .is_some_and(|active| active.adapter_version >= adapter.adapter_version)
+    {
         return;
     }
-    if adapter.adapter_version >= bundled_version(provider)
-        && adapter.adapter_version > overlay_version(provider)
-    {
-        set_override(provider, adapter);
-    }
+    state.install(adapter);
+    drop(state);
+    let _ = crate::webviews::push_engine_and_adapter(app, provider);
 }
 
 async fn fetch_adapter_text(url: &str) -> Result<String, String> {
@@ -665,15 +750,22 @@ fn emit_notice(
     let _ = app.emit_to("main", "adapter://notice", payload);
 }
 
-async fn refresh_one(app: &tauri::AppHandle, provider: &str, allow_downgrade: bool) {
-    let before_cache_version = overlay_version(provider);
-    hydrate_from_cache(app, provider);
-    if overlay_version(provider) > before_cache_version {
-        let _ = crate::webviews::push_engine_and_adapter(app, provider);
+async fn refresh_one(
+    app: &tauri::AppHandle,
+    provider: &str,
+    source: &Arc<AdapterSource>,
+    allow_downgrade: bool,
+) {
+    {
+        let Ok(_guard) = settings::lock_provider_lifecycle() else {
+            return;
+        };
+        if !overrides().read().unwrap().is_current(source) {
+            return;
+        }
+        hydrate_from_cache(app, provider, source);
     }
-
-    let base = settings::adapter_base_url(app).unwrap_or_default();
-    let url = match build_source_url(base.as_deref(), provider) {
+    let url = match build_source_url(Some(&source.base), provider) {
         Ok(url) => url,
         Err(err) => {
             if allow_downgrade {
@@ -683,7 +775,15 @@ async fn refresh_one(app: &tauri::AppHandle, provider: &str, allow_downgrade: bo
         }
     };
 
-    let text = match fetch_adapter_text(&url).await {
+    let result = fetch_adapter_text(&url).await;
+    // Settings replacement and the entire checked commit share this short critical section.
+    let Ok(_guard) = settings::lock_provider_lifecycle() else {
+        return;
+    };
+    if !overrides().read().unwrap().is_current(source) {
+        return;
+    }
+    let text = match result {
         Ok(text) => text,
         Err(_err) => {
             if allow_downgrade {
@@ -718,18 +818,57 @@ async fn refresh_one(app: &tauri::AppHandle, provider: &str, allow_downgrade: bo
     };
 
     let version = adapter.adapter_version;
-    if let Ok(path) = cache_path(app, provider) {
-        let _ = settings::write_atomic(&path, text.as_bytes());
+    let entry = CacheEntry {
+        source: (**source).clone(),
+        bundled_version: bundled_version(provider),
+        adapter,
+    };
+    if let (Ok(path), Ok(bytes)) = (cache_path(app, provider), serde_json::to_vec(&entry)) {
+        let _ = settings::write_atomic(&path, &bytes);
     }
-    set_override(provider, adapter);
+    overrides().write().unwrap().install(entry.adapter);
     let _ = crate::webviews::push_engine_and_adapter(app, provider);
     emit_notice(app, provider, kind, "", Some(version));
 }
 
+// Caller holds the lifecycle lock, including across the successful settings replacement.
+fn select_source(app: &tauri::AppHandle, source: AdapterSource) -> Arc<AdapterSource> {
+    let (selected, removed) = overrides().write().unwrap().select(source);
+    for (provider, old) in removed {
+        // Revoke the old source even if the next download fails or has the same version.
+        let _ = crate::webviews::push_engine_and_adapter(app, &provider);
+        let version = bundled_version(&provider);
+        if version < old.adapter_version {
+            emit_notice(app, &provider, "downgraded", "", Some(version));
+        }
+    }
+    selected
+}
+
+pub(crate) fn change_source(app: tauri::AppHandle, source: AdapterSource) {
+    let selected = select_source(&app, source);
+    tauri::async_runtime::spawn(refresh_source(app, selected, true));
+}
+
 pub async fn refresh_all_adapters(app: tauri::AppHandle, allow_downgrade: bool) {
+    let source = {
+        let Ok(_guard) = settings::lock_provider_lifecycle() else {
+            return;
+        };
+        let Ok(settings) =
+            settings::settings_path(&app).and_then(|path| settings::read_settings(&path))
+        else {
+            return;
+        };
+        select_source(&app, AdapterSource::from_settings(&settings))
+    };
+    refresh_source(app, source, allow_downgrade).await;
+}
+
+async fn refresh_source(app: tauri::AppHandle, source: Arc<AdapterSource>, allow_downgrade: bool) {
     let _guard = refresh_lock().lock().await;
     for provider in all_provider_states() {
-        refresh_one(&app, &provider, allow_downgrade).await;
+        refresh_one(&app, &provider, &source, allow_downgrade).await;
     }
 }
 
@@ -1108,6 +1247,77 @@ mod tests {
     }
 
     #[test]
+    fn unbound_legacy_cache_cannot_override_a_new_source() {
+        let mut adapter = adapters()["claude"].clone();
+        adapter.adapter_version += 50;
+        let text = serde_json::to_string(&adapter).unwrap();
+        let source = AdapterSource::from_settings(&serde_json::json!({}));
+        assert!(cached_adapter("claude", &source, &text).is_none());
+    }
+
+    #[test]
+    fn source_switch_revokes_overrides_and_in_flight_fetches_even_after_switching_back() {
+        let mut state = Overrides::default();
+        let a = AdapterSource::from_settings(&serde_json::json!({}));
+        let b = AdapterSource::from_settings(
+            &serde_json::json!({"adapterBaseUrl":"https://mirror.test"}),
+        );
+        let (first, _) = state.select(a.clone());
+        let mut adapter = adapters()["claude"].clone();
+        adapter.adapter_version += 50;
+        state.install(adapter);
+        let old = state.get("claude").unwrap();
+        state.select(a.clone());
+        assert!(state.is_current(&first));
+        assert_eq!(
+            state.get("claude").unwrap().adapter_version,
+            old.adapter_version
+        );
+        state.select(b);
+        assert!(!state.is_current(&first));
+        let fallback = state.get("claude").unwrap();
+        assert!(fallback.host_revision > old.host_revision);
+        assert_eq!(fallback.adapter_version, bundled_version("claude"));
+        state.select(a);
+        assert!(!state.is_current(&first));
+    }
+
+    #[test]
+    fn authorized_downgrade_survives_restart_only_for_its_source_and_bundle() {
+        let source = AdapterSource::from_settings(&serde_json::json!({}));
+        let mut entry = CacheEntry {
+            source: source.clone(),
+            bundled_version: bundled_version("chatgpt"),
+            adapter: adapters()["chatgpt"].clone(),
+        };
+        entry.adapter.adapter_version = 2;
+        entry.adapter.host_revision = 999;
+        let text = serde_json::to_string(&entry).unwrap();
+        for settings in [
+            serde_json::json!({"adapterBaseUrl":"https://mirror.test"}),
+            serde_json::json!({"adapterChannel":"test"}),
+        ] {
+            assert!(
+                cached_adapter("chatgpt", &AdapterSource::from_settings(&settings), &text)
+                    .is_none()
+            );
+        }
+        let restored = cached_adapter("chatgpt", &source, &text).unwrap();
+        assert_eq!(restored.host_revision, 0);
+        let mut state = Overrides::default();
+        state.select(source.clone());
+        state.install(restored);
+        let active = state.get("chatgpt").unwrap().adapter_version;
+        assert_eq!(active, 2);
+        assert_eq!(apply_decision(3, active, false), Some("updated"));
+        assert_eq!(apply_decision(1, active, false), None);
+        entry.bundled_version -= 1;
+        assert!(
+            cached_adapter("chatgpt", &source, &serde_json::to_string(&entry).unwrap()).is_none()
+        );
+    }
+
+    #[test]
     fn source_url_defaults_to_repo() {
         assert_eq!(
             build_source_url(None, "chatgpt").unwrap(),
@@ -1132,6 +1342,7 @@ mod tests {
     fn apply_decision_gates_versions() {
         assert_eq!(apply_decision(5, 3, false), Some("updated"));
         assert_eq!(apply_decision(3, 3, false), None);
+        assert_eq!(apply_decision(3, 3, true), Some("updated"));
         assert_eq!(apply_decision(2, 3, false), None);
         assert_eq!(apply_decision(2, 3, true), Some("downgraded"));
     }

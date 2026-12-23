@@ -331,7 +331,13 @@ pub async fn settings_set(app: AppHandle, settings: serde_json::Value) -> Result
     let _lifecycle_guard = lock_provider_lifecycle()?;
     let path = settings_path(&app)?;
     let previous = read_settings(&path).unwrap_or_else(|_| Value::Object(Map::new()));
-    let settings = normalize_settings_value(settings);
+    let mut settings = normalize_settings_value(settings);
+    // The current settings form does not edit the legacy adapter channel.
+    if settings.get("adapterChannel").is_none() {
+        if let Some(channel) = previous.get("adapterChannel").and_then(Value::as_str) {
+            settings["adapterChannel"] = Value::String(channel.to_string());
+        }
+    }
     let standby_provider = settings
         .get("standbyProvider")
         .and_then(Value::as_str)
@@ -342,27 +348,18 @@ pub async fn settings_set(app: AppHandle, settings: serde_json::Value) -> Result
     write_atomic_before_replace(&path, &bytes, || {
         crate::webviews::close_standby_provider(&app, standby_provider)
     })?;
-    let changed = |key: &str| {
-        previous.get(key).and_then(|value| value.as_str())
-            != settings.get(key).and_then(|value| value.as_str())
-    };
-    if changed("adapterBaseUrl") || changed("adapterChannel") {
-        let handle = app.clone();
-        tauri::async_runtime::spawn(async move {
-            crate::adapters::refresh_all_adapters(handle, true).await;
-        });
+    if adapter_source_changed(&previous, &settings) {
+        crate::adapters::change_source(
+            app,
+            crate::adapters::AdapterSource::from_settings(&settings),
+        );
     }
     Ok(())
 }
 
-pub(crate) fn adapter_base_url(app: &AppHandle) -> Result<Option<String>, String> {
-    let settings = read_settings(&settings_path(app)?)?;
-    Ok(settings
-        .get("adapterBaseUrl")
-        .and_then(|value| value.as_str())
-        .map(str::trim)
-        .filter(|value| !value.is_empty())
-        .map(str::to_string))
+fn adapter_source_changed(previous: &Value, settings: &Value) -> bool {
+    crate::adapters::AdapterSource::from_settings(previous)
+        != crate::adapters::AdapterSource::from_settings(settings)
 }
 
 #[tauri::command]
@@ -414,6 +411,7 @@ pub async fn open_external_url(
 
 #[cfg(test)]
 mod tests {
+    use super::adapter_source_changed;
     use super::{
         active_providers_for_settings, ensure_provider_active_value, normalize_settings_value,
         read_settings, read_settings_for_provider_guard, write_atomic_before_replace,
@@ -432,6 +430,31 @@ mod tests {
             NEXT_ID.fetch_add(1, Ordering::SeqCst),
             name
         ))
+    }
+
+    #[test]
+    fn ordinary_saves_do_not_authorize_downgrades() {
+        let missing = serde_json::json!({});
+        for base in [
+            "",
+            "  ",
+            "https://raw.githubusercontent.com/TED-H-com/multi-ai-chat-desktop/main/adapters/",
+        ] {
+            assert!(!adapter_source_changed(
+                &missing,
+                &serde_json::json!({"adapterBaseUrl": base, "language":"ja"})
+            ));
+        }
+        let custom = serde_json::json!({"adapterBaseUrl":"https://mirror.test/a"});
+        assert!(!adapter_source_changed(
+            &custom,
+            &serde_json::json!({"adapterBaseUrl":" https://MIRROR.test:443/a/// "})
+        ));
+        assert!(adapter_source_changed(&custom, &missing));
+        assert!(adapter_source_changed(
+            &missing,
+            &serde_json::json!({"adapterChannel":"test"})
+        ));
     }
 
     #[test]

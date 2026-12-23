@@ -108,6 +108,21 @@ describe('injected engine input hardening', () => {
     vi.resetModules();
   });
 
+  it('accepts a host-authorized downgrade and ignores stale adapter pushes', async () => {
+    vi.useFakeTimers();
+    const handler = await installEngine(createEnv({ inputKind: 'textarea' }));
+    const engine = (window as unknown as { __MAC_ENGINE__: { adapterVersion: number } }).__MAC_ENGINE__;
+    const install = (adapterVersion: number, hostRevision: number) =>
+      dispatchAdapter(handler, { adapterVersion, hostRevision } as Partial<TestAdapter>);
+    install(9, 1);
+    install(8, 1);
+    expect(engine.adapterVersion).toBe(9);
+    install(4, 2);
+    expect(engine.adapterVersion).toBe(4);
+    install(9, 1);
+    expect(engine.adapterVersion).toBe(4);
+  });
+
   it('reports a Grok challenge before a stale composer can claim logged-in', async () => {
     vi.useFakeTimers();
     const env = createEnv({ inputKind: 'textarea' });
