@@ -20,7 +20,7 @@ Die aktuelle stabile Version steht auf der [**Downloadseite für v1.9.8**](https
 | **macOS Apple Silicon** | `aarch64.dmg` | Ad-hoc signiert, aber nicht von Apple notarisiert. Es gibt keinen Intel-Build. Beachte beim ersten Start die Schritte unten. |
 | **Linux x86_64** | `.AppImage` | Zuerst `chmod +x Multi-AI*.AppImage` ausführen. Ubuntu 22.04 / Debian 12 oder neuer wird empfohlen. |
 
-Öffne beim ersten Start jeden Anbieter-Pane einmal und melde dich direkt auf der echten Anbieterseite an. Zugangsdaten und Cookies bleiben im getrennten lokalen WebView-Profil des jeweiligen Anbieters; Multi-AI Chat Desktop fragt nie nach deinem Passwort.
+Öffne beim ersten Start jeden Anbieter-Pane einmal und melde dich direkt auf der echten Anbieterseite an. Zugangsdaten und Cookies bleiben im getrennten lokalen WebView-Profil des jeweiligen Anbieters; Multi-AI Chat Desktop fragt nie nach deinem Passwort. Unter macOS teilen sich die Anbieter-Panes derzeit den einen lokalen WebKit-Datenspeicher der App, der von Safari und deinen anderen Browsern getrennt ist; eigene Profilverzeichnisse pro Anbieter gelten unter Windows und Linux.
 
 Beim experimentellen Meta-AI-Pfad die Gast-, E-Mail-/Mobil- oder Facebook/Instagram-Anmeldung **im Meta-Fenster** abschließen. Eine Anmeldung in einem anderen Browser kehrt nicht ins isolierte App-Profil zurück.
 
@@ -77,7 +77,7 @@ Die [Release Notes](https://github.com/TED-H-com/multi-ai-chat-desktop/releases/
 | | **Desktop (dieses Repository)** | [**Browser-Erweiterung**](https://ted-h-com.github.io/multi-ai-chat/?lang=de) |
 |---|---|---|
 | Am besten für | Vollständige geführte Workflows, fokussierte Live-Anbieteransicht, lokale Sitzungen, Snapshot/Replay und lokale Textdateien | Leichte Nutzung in Chrome mit vorhandenen Anbieter-Tabs |
-| Laufzeit | Tauri-App mit einem getrennten lokalen Profil pro Anbieter | Chrome Side Panel plus normale Browser-Tabs |
+| Laufzeit | Tauri-App mit einem getrennten lokalen Profil pro Anbieter (unter macOS ein gemeinsamer Datenspeicher der App) | Chrome Side Panel plus normale Browser-Tabs |
 | Installation | Release für Windows, Apple-Silicon-macOS oder Linux | [Chrome Web Store](https://chromewebstore.google.com/detail/multi-ai-chat/nomhpmmhkmolkmpkjfeainjoifkipdah), freigegebene Updates automatisch |
 | Gemeinsamer Kern | Keine API-Schlüssel, echte angemeldete Anbieterseiten, Zusammenarbeit mehrerer Anbieter | Keine API-Schlüssel, echte angemeldete Anbieterseiten, Zusammenarbeit mehrerer Anbieter |
 

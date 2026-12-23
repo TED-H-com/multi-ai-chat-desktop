@@ -20,7 +20,7 @@
 | **macOS Apple Silicon** | `aarch64.dmg` | 已做 ad-hoc 簽章，但未經 Apple notarize。目前沒有 Intel 版；第一次啟動請依下方步驟操作。 |
 | **Linux x86_64** | `.AppImage` | 先執行 `chmod +x Multi-AI*.AppImage`。建議 Ubuntu 22.04／Debian 12 或更新版本。 |
 
-第一次使用時，請逐一打開 provider pane，直接在 provider 的真實頁面登入。憑證與 cookie 只留在該 provider 的獨立本機 WebView profile；Multi-AI Chat Desktop 不會向你索取密碼。
+第一次使用時，請逐一打開 provider pane，直接在 provider 的真實頁面登入。憑證與 cookie 只留在該 provider 的獨立本機 WebView profile；Multi-AI Chat Desktop 不會向你索取密碼。在 macOS 上，各 provider 窗格目前共用 app 自己的單一本機 WebKit 資料儲存區（與 Safari 及其他瀏覽器分開）；每家 provider 各自的 profile 目錄適用於 Windows 與 Linux。
 
 使用實驗性的 Meta AI 時，請在 **Meta 窗格內** 完成訪客、Email／手機或 Facebook／Instagram 登入。在別的瀏覽器登入無法回到 app 的隔離 profile。
 
@@ -77,7 +77,7 @@ Chromium 重新掛載 100 則回覆後，單次掃描中位數由 **29.3 毫秒�
 | | **Desktop（本 repo）** | [**瀏覽器外掛**](https://ted-h-com.github.io/multi-ai-chat/?lang=zh-TW) |
 |---|---|---|
 | 最適合 | 完整引導 workflow、聚焦真實 provider、local session、snapshot／replay 與本機文字檔 | 在 Chrome 與既有 provider 分頁中輕量使用 |
-| 執行方式 | Tauri app，每家 provider 各有一份獨立本機 profile | Chrome Side Panel 加一般瀏覽器分頁 |
+| 執行方式 | Tauri app，每家 provider 各有一份獨立本機 profile（macOS 為 app 內共用的單一資料儲存區） | Chrome Side Panel 加一般瀏覽器分頁 |
 | 安裝 | Windows、Apple Silicon macOS 或 Linux release | [Chrome 線上應用程式商店](https://chromewebstore.google.com/detail/multi-ai-chat/nomhpmmhkmolkmpkjfeainjoifkipdah)，審核通過的更新會自動安裝 |
 | 共同核心 | 不需 API Key、使用真實登入頁面、多 provider 協作 | 不需 API Key、使用真實登入頁面、多 provider 協作 |
 

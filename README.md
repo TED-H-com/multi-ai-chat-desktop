@@ -20,7 +20,7 @@ Get the current stable release from the [**v1.9.8 download page**](https://githu
 | **macOS Apple Silicon** | `aarch64.dmg` | Ad-hoc signed, not Apple-notarized. No Intel build is published. Follow the steps below on first launch. |
 | **Linux x86_64** | `.AppImage` | Run `chmod +x Multi-AI*.AppImage`. Ubuntu 22.04 / Debian 12 or newer is recommended. |
 
-Open each provider pane once and sign in on the provider's real page. Credentials and cookies stay in that provider's isolated local WebView profile; Multi-AI Chat Desktop never asks for your password.
+Open each provider pane once and sign in on the provider's real page. Credentials and cookies stay in that provider's isolated local WebView profile; Multi-AI Chat Desktop never asks for your password. On macOS the provider panes currently share the app's single local WebKit data store, which is separate from Safari and your other browsers; per-provider profile directories apply on Windows and Linux.
 
 In the experimental Meta AI path, complete guest, email/mobile, or Facebook/Instagram sign-in **in the Meta pane**. A login in another browser cannot return to the isolated app profile.
 
@@ -77,7 +77,7 @@ Read the [release notes](https://github.com/TED-H-com/multi-ai-chat-desktop/rele
 | | **Desktop (this repository)** | [**Browser extension**](https://ted-h-com.github.io/multi-ai-chat/?lang=en) |
 |---|---|---|
 | Best for | Complete guided workflows, focused live-provider view, local sessions, snapshots/replay, and local text files | Lightweight use inside Chrome with existing provider tabs |
-| Runtime | Tauri app with one isolated local profile per provider | Chrome Side Panel plus normal browser tabs |
+| Runtime | Tauri app with one isolated local profile per provider (one shared app data store on macOS) | Chrome Side Panel plus normal browser tabs |
 | Install | Windows, Apple Silicon macOS, or Linux release | [Chrome Web Store](https://chromewebstore.google.com/detail/multi-ai-chat/nomhpmmhkmolkmpkjfeainjoifkipdah), with automatic approved updates |
 | Shared core | Zero API keys, real signed-in provider pages, and multi-provider collaboration | Zero API keys, real signed-in provider pages, and multi-provider collaboration |
 
