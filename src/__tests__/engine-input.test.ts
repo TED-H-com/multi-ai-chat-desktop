@@ -4250,7 +4250,7 @@ describe('injected engine input hardening', () => {
     const report = (window as unknown as {
       __MAC_REPORT__: { collect(adapter: unknown, version: string): import('../../injected/reportDigest').ReportDigest };
     }).__MAC_REPORT__;
-    for (const [provider, adapterVersion] of [['grok', 9], ['chatgpt', 10], ['meta', 4], ['claude', 6]] as const) {
+    for (const [provider, adapterVersion] of [['grok', 9], ['chatgpt', 10], ['meta', 4], ['claude', 7]] as const) {
       const digest = report.collect({
         provider, adapterVersion, inputSelectors: ['.new-input'], loginDetectors: ['.new-login'],
         sendButtonSelectors: ['.new-send'], responseSelectors: ['.new-response'],
