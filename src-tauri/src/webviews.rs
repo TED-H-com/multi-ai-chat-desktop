@@ -1129,17 +1129,15 @@ pub async fn provider_open(
     settings::ensure_provider_active_locked(&app, &provider)?;
     let label = provider_label(&provider);
     if let Some(webview) = app.get_webview(&label) {
-        webview.show().map_err(|error| error.to_string())?;
-        set_webview_bounds(&webview, position, size)?;
-        let state = current_state(&provider);
-        return Ok(state);
+        if current_state(&provider).webview != "none" {
+            webview.show().map_err(|error| error.to_string())?;
+            set_webview_bounds(&webview, position, size)?;
+            return Ok(current_state(&provider));
+        }
+        // The previous failed creation may also have failed to close its child.
+        retire_provider_child(&app, &provider)?;
     }
     start_staleness_watchdog(&app);
-    set_state(
-        &app,
-        state_with(&provider, "creating", "unknown", "unknown", false),
-    );
-
     let window = app
         .get_window("main")
         .ok_or_else(|| "main window not found".to_string())?;
@@ -1367,17 +1365,17 @@ pub async fn provider_open(
         });
 
     let prepared_epoch = prepare_grok_navigation(&provider)?;
-    let webview = match window.add_child(builder, position, size) {
-        Ok(webview) => webview,
-        Err(error) => {
-            cancel_grok_navigation(&provider, prepared_epoch);
-            return Err(error.to_string());
-        }
-    };
-    if let Err(error) = webview.show() {
-        cancel_grok_navigation(&provider, prepared_epoch);
-        return Err(error.to_string());
-    }
+    create_provider_child(
+        &provider,
+        |state| set_state(&app, state),
+        || {
+            let webview = window
+                .add_child(builder, position, size)
+                .map_err(|error| error.to_string())?;
+            webview.show().map_err(|error| error.to_string())
+        },
+        || retire_provider_child(&app, &provider),
+    )?;
     schedule_grok_navigation_start_lease(&provider, prepared_epoch, GrokNavigationOwner::Lifecycle);
     let current = current_state(&provider);
     let state = if current.webview == "loaded" {
@@ -1388,6 +1386,25 @@ pub async fn provider_open(
         state
     };
     Ok(state)
+}
+
+fn create_provider_child(
+    provider: &str,
+    publish: impl Fn(ProviderState),
+    create: impl FnOnce() -> Result<(), String>,
+    cleanup: impl FnOnce() -> Result<(), String>,
+) -> Result<(), String> {
+    publish(state_with(
+        provider, "creating", "unknown", "unknown", false,
+    ));
+    create().map_err(|error| {
+        let result = cleanup();
+        publish(state_with(provider, "none", "unknown", "unknown", false));
+        match result {
+            Ok(()) => error,
+            Err(close_error) => format!("{error} (child cleanup failed: {close_error})"),
+        }
+    })
 }
 
 #[tauri::command]
@@ -1401,6 +1418,15 @@ pub async fn provider_close(
 }
 
 fn close_provider(app: &AppHandle, provider: &str) -> Result<(), String> {
+    retire_provider_child(app, provider)?;
+    set_state(
+        app,
+        state_with(provider, "none", "unknown", "unknown", false),
+    );
+    Ok(())
+}
+
+fn retire_provider_child(app: &AppHandle, provider: &str) -> Result<(), String> {
     let label = provider_label(provider);
     retire_grok_document(provider);
     if let Some(webview) = app.get_webview(&label) {
@@ -1418,10 +1444,6 @@ fn close_provider(app: &AppHandle, provider: &str) -> Result<(), String> {
         guard.last_push_ms.remove(provider);
         guard.stale_check_sent.remove(provider);
     }
-    set_state(
-        app,
-        state_with(provider, "none", "unknown", "unknown", false),
-    );
     Ok(())
 }
 
@@ -2580,6 +2602,47 @@ mod tests {
         assert!(challenge_check < first_provider_write);
         serde_json::from_str::<serde_json::Value>(CHALLENGE_SIGNALS_JSON)
             .expect("shared challenge signals must remain valid JSON");
+    }
+
+    #[test]
+    fn failed_child_creation_releases_the_child_and_allows_retry() {
+        use std::cell::{Cell, RefCell};
+        for failure in ["add", "show"] {
+            let events = RefCell::new(Vec::new());
+            let registered = Cell::new(false);
+            let result = super::create_provider_child(
+                "claude",
+                |state| events.borrow_mut().push(state.webview),
+                || {
+                    registered.set(failure == "show");
+                    Err(failure.into())
+                },
+                || {
+                    registered.set(false);
+                    Ok(())
+                },
+            );
+            assert_eq!(result, Err(failure.into()));
+            assert!(!registered.get());
+            assert_eq!(*events.borrow(), ["creating", "none"]);
+        }
+        let events = RefCell::new(Vec::new());
+        let error = super::create_provider_child(
+            "claude",
+            |state| events.borrow_mut().push(state.webview),
+            || Err("show".into()),
+            || Err("close".into()),
+        )
+        .unwrap_err();
+        assert!(error.contains("show") && error.contains("close"));
+        assert_eq!(*events.borrow(), ["creating", "none"]);
+        super::create_provider_child(
+            "claude",
+            |state| assert_eq!(state.webview, "creating"),
+            || Ok(()),
+            || panic!("must preserve a successfully created child"),
+        )
+        .unwrap();
     }
 
     #[test]
