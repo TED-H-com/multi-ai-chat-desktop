@@ -1650,6 +1650,13 @@ export default function App() {
     setStepTimeout(undefined);
     setCheckpoint(undefined);
     setCheckpointDraft('');
+    const interrupted = new Set([...activeResponses.current.values()].map(({ id }) => id));
+    const cancelled = translate('chat.cancelled');
+    setMessages((current) => current.map((bubble) =>
+      bubble.role === 'ai' && !bubble.final && interrupted.has(bubble.id)
+        ? { ...bubble, final: true, modeRole: [bubble.modeRole, cancelled].filter(Boolean).join(' · ') }
+        : bubble,
+    ));
     activeResponses.current.clear();
     setProcessTrace((current) => (current ? settleProcessTrace(current) : current));
   };

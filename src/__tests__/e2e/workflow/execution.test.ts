@@ -52,7 +52,8 @@ vi.mock('../../../host', () => ({
     }
   }
 }));
-vi.mock('../../../i18n/resolve', () => ({
+vi.mock('../../../i18n/resolve', async (importOriginal) => ({
+  ...await importOriginal<typeof import('../../../i18n/resolve')>(),
   resolveUserLocale: vi.fn().mockReturnValue('en'),
 }));
 

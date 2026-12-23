@@ -384,6 +384,7 @@ export const ja: Record<I18nKey, string> = {
   'chat.noMessages': 'メッセージはまだありません。',
   'chat.noProviders': '左側でAIを開き、ログインしてチャットを始めてください。',
   'chat.readyPrompt': 'モードを選び、下にメッセージを入力してください。',
+  'chat.cancelled': 'キャンセル済み',
   'chat.streaming': 'ストリーミング中',
   'chat.thinking': '思考中…',
   'chat.truncated': '（省略）',

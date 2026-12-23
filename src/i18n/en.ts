@@ -382,6 +382,7 @@ export const en: Record<I18nKey, string> = {
   'chat.noMessages': 'No messages yet.',
   'chat.noProviders': 'Open an AI on the left and sign in to start chatting.',
   'chat.readyPrompt': 'Choose a mode, then type your message below.',
+  'chat.cancelled': 'Cancelled',
   'chat.streaming': 'streaming',
   'chat.thinking': 'Thinking…',
   'chat.truncated': '(truncated)',

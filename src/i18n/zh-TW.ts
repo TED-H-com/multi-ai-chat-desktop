@@ -371,6 +371,7 @@ export const zhTW: Record<I18nKey, string> = {
   'chat.noMessages': '尚無訊息。',
   'chat.noProviders': '請先在左側開啟並登入一個 AI。',
   'chat.readyPrompt': '請先選擇模式，再到下方輸入訊息。',
+  'chat.cancelled': '已取消',
   'chat.streaming': '串流中',
   'chat.thinking': '思考中…',
   'chat.truncated': '（已截斷）',

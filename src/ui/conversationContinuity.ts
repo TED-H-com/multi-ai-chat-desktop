@@ -1,5 +1,7 @@
 import { AI_PROVIDERS } from '../../shared/constants';
 import type { AIProvider } from '../../shared/types';
+import { LANGUAGE_SETTINGS } from '../i18n/resolve';
+import { t } from '../i18n/t';
 import { createUniqueSuffix } from './uniqueId';
 
 const MAX_REPLAY_MESSAGES = 16;
@@ -11,6 +13,7 @@ export interface ReplayableConversationMessage {
   content: string;
   provider?: string;
   authorLabel?: string;
+  modeRole?: string;
   final?: boolean;
 }
 
@@ -114,10 +117,17 @@ export function questionWithConversationContext(question: string, context?: stri
   ].join('\n');
 }
 
+// Role labels are persisted in the language of the original conversation.
+const cancelledLabels = new Set(LANGUAGE_SETTINGS.flatMap((locale) => locale === 'system' ? [] : [t('chat.cancelled', locale)]));
+
 function isReplayableMessage(message: ReplayableConversationMessage): boolean {
   const content = message.content.trim();
   if (!content) return false;
-  if (message.role === 'ai' && message.final === false) return false;
+  if (message.role === 'ai') {
+    if (message.final === false) return false;
+    const lastLabel = message.modeRole?.split(' · ').at(-1);
+    if (lastLabel && cancelledLabels.has(lastLabel)) return false;
+  }
   return !/^\[Error:/i.test(content);
 }
 

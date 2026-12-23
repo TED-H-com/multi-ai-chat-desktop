@@ -363,6 +363,7 @@ export const I18N_KEYS = [
   'chat.noProviders',
   'chat.readyPrompt',
   'chat.streaming',
+  'chat.cancelled',
   'chat.thinking',
   'chat.truncated',
   'fatal.title',

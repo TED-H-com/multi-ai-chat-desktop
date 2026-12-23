@@ -384,6 +384,7 @@ export const de: Record<I18nKey, string> = {
   'chat.noMessages': 'Noch keine Nachrichten.',
   'chat.noProviders': 'Öffne links eine KI und melde dich an, um zu chatten.',
   'chat.readyPrompt': 'Wähle einen Modus und gib unten deine Nachricht ein.',
+  'chat.cancelled': 'Abgebrochen',
   'chat.streaming': 'Streaming',
   'chat.thinking': 'Denkt nach…',
   'chat.truncated': '(gekürzt)',
