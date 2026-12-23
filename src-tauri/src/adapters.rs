@@ -938,9 +938,9 @@ fn select_source(app: &tauri::AppHandle, source: AdapterSource) -> Arc<AdapterSo
     selected
 }
 
-pub(crate) fn change_source(app: tauri::AppHandle, source: AdapterSource) {
+pub(crate) fn change_source(app: tauri::AppHandle, source: AdapterSource, allow_downgrade: bool) {
     let selected = select_source(&app, source);
-    tauri::async_runtime::spawn(refresh_source(app, selected, true));
+    tauri::async_runtime::spawn(refresh_source(app, selected, allow_downgrade));
 }
 
 pub async fn refresh_all_adapters(app: tauri::AppHandle, allow_downgrade: bool) {

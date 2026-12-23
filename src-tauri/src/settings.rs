@@ -80,8 +80,9 @@ pub(crate) fn check_write_size(bytes: &[u8], limit: usize) -> Result<(), String>
 
 pub fn read_settings(path: &Path) -> Result<Value, String> {
     match read_bounded(path, SETTINGS_CAP) {
-        Ok(content) if content.trim().is_empty() => Ok(Value::Object(Map::new())),
-        Ok(content) => serde_json::from_str(&content).map_err(|error| error.to_string()),
+        Ok(content) => serde_json::from_str::<Map<String, Value>>(&content)
+            .map(Value::Object)
+            .map_err(|error| error.to_string()),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(Value::Object(Map::new())),
         Err(error) => Err(error.to_string()),
     }
@@ -364,7 +365,25 @@ pub async fn settings_get(app: AppHandle) -> Result<serde_json::Value, String> {
 pub async fn settings_set(app: AppHandle, settings: serde_json::Value) -> Result<(), String> {
     let _lifecycle_guard = lock_provider_lifecycle()?;
     let path = settings_path(&app)?;
-    let previous = read_settings(&path).unwrap_or_else(|_| Value::Object(Map::new()));
+    save_settings(
+        &path,
+        settings,
+        |standby| crate::webviews::close_standby_provider(&app, standby),
+        |source, allow_downgrade| {
+            crate::adapters::change_source(app.clone(), source, allow_downgrade)
+        },
+    )
+}
+
+fn save_settings(
+    path: &Path,
+    settings: Value,
+    close_standby: impl FnOnce(&str) -> Result<(), String>,
+    refresh: impl FnOnce(crate::adapters::AdapterSource, bool),
+) -> Result<(), String> {
+    let previous = read_settings(path);
+    let repair = previous.is_err();
+    let previous = previous.unwrap_or_else(|_| Value::Object(Map::new()));
     let mut settings = normalize_settings_value(settings);
     // The current settings form does not edit the legacy adapter channel.
     if settings.get("adapterChannel").is_none() {
@@ -379,16 +398,39 @@ pub async fn settings_set(app: AppHandle, settings: serde_json::Value) -> Result
     let bytes = serialized_settings(&settings)?;
     // Prepare and validate the complete write before retiring the new standby. The final atomic
     // replace happens only after the WebView close succeeds.
-    write_atomic_before_replace(&path, &bytes, || {
-        crate::webviews::close_standby_provider(&app, standby_provider)
+    write_atomic_before_replace(path, &bytes, || {
+        close_standby(standby_provider)?;
+        if repair {
+            preserve_unreadable_settings(path);
+        }
+        Ok(())
     })?;
-    if adapter_source_changed(&previous, &settings) {
-        crate::adapters::change_source(
-            app,
+    let changed = adapter_source_changed(&previous, &settings);
+    if repair || changed {
+        refresh(
             crate::adapters::AdapterSource::from_settings(&settings),
+            changed,
         );
     }
     Ok(())
+}
+
+// Keep three generations without reading or copying a potentially huge file. Prefer a
+// hard link so the original stays in place until atomic replacement. Portable volumes
+// without link support can still move it aside after the replacement is prepared.
+fn preserve_unreadable_settings(path: &Path) {
+    if !path.is_file() {
+        return;
+    }
+    let backup = |generation| path.with_extension(format!("json.unreadable-{generation}"));
+    for generation in (1..3).rev() {
+        let _ = std::fs::rename(backup(generation), backup(generation + 1));
+    }
+    if std::fs::hard_link(path, backup(1)).is_err() {
+        if let Err(error) = std::fs::rename(path, backup(1)) {
+            eprintln!("[MAC settings] unable to preserve unreadable settings: {error}");
+        }
+    }
 }
 
 fn adapter_source_changed(previous: &Value, settings: &Value) -> bool {
@@ -525,6 +567,57 @@ mod tests {
         std::fs::remove_file(&path).unwrap();
         assert!(result.is_err());
         assert!(super::serialized_settings(&settings).is_err());
+    }
+
+    #[test]
+    fn repairing_settings_preserves_original_bytes_and_limits_backups() {
+        let dir = unique_path("repair");
+        std::fs::create_dir(&dir).unwrap();
+        let path = dir.join("settings.json");
+        let mut large = br#"{"standbyProvider":"grok"}"#.to_vec();
+        large.resize(super::SETTINGS_CAP + 1, b' ');
+        for original in [&large[..], b"{broken", b"[]", b"null", b"  "] {
+            std::fs::write(&path, original).unwrap();
+            assert_eq!(read_settings_for_provider_guard(&path), json!({}));
+            super::save_settings(&path, json!({}), |_| Ok(()), |_, _| {}).unwrap();
+            assert_eq!(read_settings(&path).unwrap()["standbyProvider"], "meta");
+            assert!(std::fs::read_dir(&dir).unwrap().flatten().any(|entry| {
+                entry
+                    .file_name()
+                    .to_string_lossy()
+                    .starts_with("settings.json.unreadable-")
+                    && std::fs::read(entry.path()).unwrap() == original
+            }));
+        }
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 4);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn repairing_settings_restarts_refresh_once_without_authorizing_downgrades() {
+        let path = unique_path("restart-refresh");
+        std::fs::write(&path, "{broken").unwrap();
+        let mut refreshes = Vec::new();
+        for _ in 0..2 {
+            super::save_settings(
+                &path,
+                json!({}),
+                |_| Ok(()),
+                |source, allow_downgrade| {
+                    refreshes.push((source, allow_downgrade));
+                },
+            )
+            .unwrap();
+        }
+        assert_eq!(
+            refreshes,
+            [(
+                crate::adapters::AdapterSource::from_settings(&json!({})),
+                false
+            )]
+        );
+        std::fs::remove_file(path.with_extension("json.unreadable-1")).unwrap();
+        std::fs::remove_file(path).unwrap();
     }
 
     #[test]
