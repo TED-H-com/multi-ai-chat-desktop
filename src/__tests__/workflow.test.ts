@@ -22,7 +22,8 @@ import { host } from '../host';
 import { abortWorkflow, getInFlightProviders, resetCancelState } from '../workflow/cancel';
 import { hasPendingCheckpoint, onCheckpoint, resetCheckpointForTests, resolveCheckpoint, type PendingCheckpoint } from '../workflow/checkpoint';
 import { emitSystemError } from '../workflow/events';
-import { preflightSerialMode } from '../workflow/preflight';
+import { consultGraph, debateGraph, preflightGraph } from '../workflow/graph';
+import { fillAndAwaitNativeSend } from '../workflow/nativeEdit';
 import { isSendable } from '../workflow/sendability';
 import { sendAndWait } from '../workflow/sendAndWait';
 import { flushSessionCheckpointForTests, resetSessionCheckpointForTests } from '../workflow/sessionCheckpoint';
@@ -45,6 +46,7 @@ import {
 } from '../workflow/waitForResponse';
 import { resetWorkflowRuntimeForTests, runWorkflow } from '../workflow';
 import { createResponseLanguagePolicy } from '../workflow/responseLanguage';
+import { createProcessTrace, reduceProcessTraceEvent } from '../ui/processTraceModel';
 import { activeProvidersForStandby, normalizeSettings } from '../ui/settingsModel';
 
 vi.mock('../host', () => ({
@@ -156,6 +158,39 @@ describe('workflow engine', () => {
     await expect(promise).resolves.toEqual({ response: 'real final', turn: 1 });
   });
 
+  it('rejects a reloaded turn while send IPC is pending and isolates a late failure from a reused turn', async () => {
+    let fail!: (error: Error) => void;
+    vi.mocked(host.provider.send).mockReturnValueOnce(new Promise<void>((_, reject) => { fail = reject; }));
+    const title = (bootId: string) =>
+      handleTitleMessage({ v: 1, action: 'STATUS_REPORT', provider: 'claude', transport: 'title', bootId });
+    title('old');
+    const failed = vi.fn();
+    const old = sendAndWait('claude', 'old', 7).catch(failed);
+    title('new');
+    await vi.advanceTimersByTimeAsync(0);
+    expect(failed).toHaveBeenCalledWith(expect.objectContaining({ name: 'ProviderPageReloadedError' }));
+    await old;
+    const next = sendAndWait('claude', 'replacement', 7);
+    fail(new Error('late send error'));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(hasWaiter('claude', 7)).toBe(true);
+    publishBridgeMessage(done('claude', 'replacement answer'));
+    await expect(next).resolves.toEqual({ response: 'replacement answer', turn: 7 });
+  });
+
+  it('offers recovery at the response deadline even if send IPC never settles', async () => {
+    vi.mocked(host.provider.send).mockReturnValueOnce(new Promise<void>(() => {}));
+    const events: StepTimeoutEvent[] = [];
+    const unsubscribe = onStepTimeoutEvent((event) => events.push(event));
+    const result = runStep('grok', 'stalled IPC');
+    await vi.advanceTimersByTimeAsync(STEP_TIMEOUT_MS);
+    unsubscribe();
+    expect(events.at(-1)?.timedOut).toBe(true);
+    chooseStepTimeoutAction('skip');
+    await expect(result).resolves.toEqual({ response: SKIP_RESPONSE, turn: -1 });
+    expect(getInFlightProviders()).toEqual([]);
+  });
+
   it('registers the waiter before sending so a synchronous DONE from send resolves', async () => {
     vi.mocked(host.provider.send).mockImplementationOnce(async () => {
       publishBridgeMessage(done('claude', 'fast'));
@@ -255,12 +290,12 @@ describe('workflow engine', () => {
 
   it('blocks serial preflight for unavailable providers and same-provider consult aliasing', async () => {
     vi.mocked(host.connections.get).mockResolvedValue([state('chatgpt'), state('claude', false), state('gemini'), state('grok')]);
-    await expect(preflightSerialMode('debate', { pro: 'chatgpt', con: 'claude', judge: 'grok', summary: 'gemini' })).resolves.toMatchObject({
+    await expect(preflightGraph(debateGraph, { pro: 'chatgpt', con: 'claude', judge: 'grok', summary: 'gemini' })).resolves.toMatchObject({
       ok: false,
       unavailable: ['claude'],
     });
     await expect(
-      preflightSerialMode('consult', { first: 'chatgpt', second: 'chatgpt', reviewer: 'claude', summary: 'gemini' }),
+      preflightGraph(consultGraph, { first: 'chatgpt', second: 'chatgpt', reviewer: 'claude', summary: 'gemini' }),
     ).resolves.toMatchObject({ ok: false, aliased: ['chatgpt'] });
   });
 
@@ -346,6 +381,47 @@ describe('workflow engine', () => {
     expect(getLastSnapshot()?.steps.every((step) => step.status === 'done')).toBe(true);
   });
 
+  it.each(['start', 'connections'])('does not send a Free question stopped during %s', async (phase) => {
+    let release!: (states: ProviderState[]) => void;
+    const snapshot = new Promise<ProviderState[]>((resolve) => { release = resolve; });
+    vi.mocked(host.connections.get).mockReturnValue(snapshot);
+    vi.mocked(host.provider.send).mockImplementation(async (provider) => publishBridgeMessage(done(provider)));
+    const run = runWorkflow({ text: 'cancel me', mode: 'free' });
+    if (phase === 'connections') {
+      await vi.advanceTimersByTimeAsync(0);
+      expect(host.connections.get).toHaveBeenCalledOnce();
+    }
+    publishBridgeMessage({ v: 1, action: 'CANCEL_WORKFLOW', transport: 'local' });
+    release(providers.map((provider) => state(provider)));
+    await run;
+    expect(host.provider.send).not.toHaveBeenCalled();
+    expect(getInFlightProviders()).toEqual([]);
+    expect(getLastSnapshot()).toBeUndefined();
+  });
+
+  it('emits no late system error or settlement after Stop during connection lookup', async () => {
+    let finish!: () => void;
+    vi.mocked(host.connections.get).mockReturnValueOnce(new Promise((resolve) => { finish = () => resolve([state('claude')]); }));
+    const run = runWorkflow({ mode: 'free', text: 'stopped' });
+    await vi.advanceTimersByTimeAsync(0);
+    publishBridgeMessage({ v: 1, action: 'CANCEL_WORKFLOW', transport: 'local' });
+    const late: BridgeMessage[] = [];
+    const unsubscribe = onBridgeMessage((message) => late.push(message));
+    finish();
+    await run;
+    unsubscribe();
+    expect(late).toEqual([]);
+  });
+
+  it('checks cancellation before each Free dispatch even within the same batch', async () => {
+    vi.mocked(host.provider.send).mockImplementation(async (provider) => {
+      publishBridgeMessage({ v: 1, action: 'CANCEL_WORKFLOW', transport: 'local' });
+      publishBridgeMessage(done(provider));
+    });
+    await runWorkflow({ text: 'cancel fan-out', mode: 'free', targets: ['claude', 'grok'] });
+    expect(host.provider.send).toHaveBeenCalledTimes(1);
+  });
+
   it('free mode sends only selected sendable targets and treats an empty target list as no-op', async () => {
     const statuses: string[] = [];
     const unsubscribe = onBridgeMessage((message) => {
@@ -366,6 +442,14 @@ describe('workflow engine', () => {
     unsubscribe();
     expect(host.provider.send).not.toHaveBeenCalled();
     expect(statuses).toEqual(['']);
+  });
+
+  it('sends only once per free target and preserves first selection order', async () => {
+    vi.mocked(host.provider.send).mockImplementation(async (provider) => {
+      publishBridgeMessage(done(provider, provider));
+    });
+    await runWorkflow({ text: 'once', mode: 'free', targets: ['claude', 'chatgpt', 'claude'] });
+    expect(vi.mocked(host.provider.send).mock.calls.map(([provider]) => provider)).toEqual(['claude', 'chatgpt']);
   });
 
   it('drops an explicitly selected standby provider even when stale state says it is sendable', async () => {
@@ -609,6 +693,86 @@ describe('workflow engine', () => {
     expect(host.provider.evalWithCallback).not.toHaveBeenCalled();
   });
 
+  it('releases silent Free providers and records a failure without losing a successful peer', async () => {
+    let trace = createProcessTrace('free', ['chatgpt', 'claude']);
+    onBridgeMessage((message) => { trace = reduceProcessTraceEvent(trace, message); });
+    vi.mocked(host.provider.send).mockImplementation(async (provider) => {
+      if (provider === 'claude') publishBridgeMessage(done(provider, 'success'));
+    });
+    const run = runWorkflow({ mode: 'free', targets: ['chatgpt', 'claude'], text: 'test' });
+    await vi.advanceTimersByTimeAsync(STEP_TIMEOUT_MS);
+    await run;
+    expect(trace.steps.map((step) => step.status)).toEqual(['error', 'error', 'done']);
+    expect(trace.steps[1].detail).toContain('timed out');
+    expect(trace.steps[2].content).toBe('success');
+    expect(host.provider.eval).toHaveBeenCalledWith('chatgpt', expect.stringContaining('CANCEL_WORKFLOW'));
+    expect(host.provider.eval).not.toHaveBeenCalledWith('claude', expect.any(String));
+    expect(getLastSnapshot()?.steps.map((step) => step.status)).toEqual(['done', 'error']);
+  });
+
+  it.each(['timeout', 'stop'])('requires passive release before reusing a page after failed %s cancellation', async (cause) => {
+    handleTitleMessage({ v: 1, provider: 'claude', action: 'STATUS_REPORT', bootId: 'same', transport: 'title' });
+    const first = sendAndWait('claude', 'old').catch((error: Error) => error.message);
+    const blocked = new Error('blocked');
+    if (cause === 'timeout') {
+      vi.mocked(host.provider.eval).mockRejectedValueOnce(blocked);
+      await vi.advanceTimersByTimeAsync(STEP_TIMEOUT_MS);
+      expect(await first).toContain('timed out');
+    } else {
+      vi.mocked(host.provider.stop).mockRejectedValueOnce(blocked);
+      await tearDownWaiters(['claude'], { stopClick: true });
+      expect(await first).toContain('cancelled');
+    }
+    vi.mocked(host.provider.evalWithCallback).mockClear();
+    vi.mocked(host.provider.eval).mockRejectedValueOnce(blocked);
+    const refused = sendAndWait('claude', 'blocked retry').catch((error: unknown) => error);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(host.provider.send).toHaveBeenCalledTimes(1);
+    expect(host.provider.evalWithCallback).not.toHaveBeenCalled();
+    expect(await refused).toMatchObject({ name: 'ProviderResponseError', provider: 'claude', response: '[Error: bridge degraded]' });
+    expect(getInFlightProviders()).toEqual([]);
+
+    let release!: () => void;
+    vi.mocked(host.provider.eval).mockReturnValueOnce(new Promise<void>((resolve) => { release = resolve; }));
+    const batch = (mid: number, text: string) => JSON.stringify([{ ...done('claude', text), bootId: 'same', mid }]);
+    vi.mocked(host.provider.evalWithCallback).mockResolvedValueOnce(batch(1, 'old answer')).mockResolvedValueOnce('[]');
+    const next = fillAndAwaitNativeSend('claude', 'new');
+    await vi.advanceTimersByTimeAsync(0);
+    expect(host.provider.fill).not.toHaveBeenCalled();
+    expect(host.provider.evalWithCallback).not.toHaveBeenCalled();
+    const scripts = vi.mocked(host.provider.eval).mock.calls.map(([, script]) => script);
+    expect(scripts).toHaveLength(cause === 'timeout' ? 3 : 2);
+    for (const script of scripts) {
+      expect(script).toContain('CANCEL_WORKFLOW');
+      expect(script).toContain('bootId === "same"');
+      expect(script).toBe(scripts[0]);
+    }
+    release();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(host.provider.evalWithCallback).toHaveBeenCalledTimes(2);
+    expect(host.provider.fill).toHaveBeenCalledOnce();
+    expect(host.provider.stop).toHaveBeenCalledTimes(cause === 'timeout' ? 0 : 1);
+    vi.mocked(host.provider.evalWithCallback).mockResolvedValueOnce(batch(2, 'new answer'));
+    await pullProvider('claude');
+    await expect(next).resolves.toMatchObject({ response: 'new answer' });
+  });
+
+  it('marks a timed-out role skipped, abandons the page capture and never clicks Stop', async () => {
+    let trace = createProcessTrace('debate');
+    onBridgeMessage((message) => { trace = reduceProcessTraceEvent(trace, message); });
+    vi.mocked(host.provider.send).mockImplementationOnce(async () => {}).mockImplementation(async (provider) => {
+      publishBridgeMessage(done(provider));
+    });
+    const run = runWorkflow({ mode: 'debate', text: 'test' });
+    await vi.advanceTimersByTimeAsync(STEP_TIMEOUT_MS);
+    chooseStepTimeoutAction('skip');
+    await run;
+    expect(trace.steps.map((step) => step.status)).toEqual(['skipped', 'done', 'done', 'done']);
+    expect(host.provider.eval).toHaveBeenCalledWith(DEFAULT_DEBATE_ROLES.pro, expect.stringContaining('CANCEL_WORKFLOW'));
+    expect(host.provider.stop).not.toHaveBeenCalled();
+    expect(getLastSnapshot()?.steps[0].status).toBe('skipped');
+  });
+
   it('waits for a timeout action supplied after the timeout event and then skips', async () => {
     const events: StepTimeoutEvent[] = [];
     const unsubscribe = onStepTimeoutEvent((event) => events.push(event));
@@ -728,6 +892,8 @@ describe('workflow engine', () => {
     await vi.advanceTimersByTimeAsync(1000);
     await degrade;
 
+    // The bridge recovers in time for the required pre-retry outbox drain.
+    vi.mocked(host.provider.evalWithCallback).mockResolvedValue('[]');
     chooseStepTimeoutAction('retry');
     await vi.advanceTimersByTimeAsync(STEP_TIMEOUT_MS);
     await vi.waitFor(() => expect(host.provider.send).toHaveBeenCalledTimes(2));
@@ -753,6 +919,21 @@ describe('workflow engine', () => {
     await vi.advanceTimersByTimeAsync(SEND_REJECTION_RETRY_DELAY_MS);
     await expect(step).resolves.toEqual({ response: 'accepted response', turn: 2 });
     expect(host.provider.send).toHaveBeenCalledTimes(2);
+  });
+
+  it('replaces a failed role with its successful retry on the same trace row', async () => {
+    let trace = createProcessTrace('debate');
+    onBridgeMessage((message) => { trace = reduceProcessTraceEvent(trace, message); });
+    vi.mocked(host.provider.send).mockImplementationOnce(async (provider) => {
+      publishBridgeMessage(done(provider, `[Error: ${provider} send was not accepted; draft is still in composer]`));
+    }).mockImplementation(async (provider) => publishBridgeMessage(done(provider, 'recovered')));
+    const run = runWorkflow({ mode: 'debate', text: 'retry' });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(trace.steps[0].status).toBe('error');
+    await vi.advanceTimersByTimeAsync(SEND_REJECTION_RETRY_DELAY_MS);
+    await run;
+    expect(trace.steps).toHaveLength(4);
+    expect(trace.steps[0]).toMatchObject({ status: 'done', content: 'recovered' });
   });
 
   it('stops after one automatic retry when the provider still rejects the send', async () => {
@@ -815,6 +996,31 @@ describe('workflow engine', () => {
     expect(hasWaiter('gemini', 1)).toBe(false);
   });
 
+  it('discards queued replies before a stopped provider is reused on the same page', async () => {
+    const replies: unknown[] = [];
+    onBridgeMessage((message) => { if (message.transport === 'pull') replies.push(message.payload); });
+    handleTitleMessage({ v: 1, provider: 'claude', action: 'STATUS_REPORT', bootId: 'same', transport: 'title' });
+    const first = runWorkflow({ mode: 'free', targets: ['claude'], text: 'old' });
+    await vi.advanceTimersByTimeAsync(0);
+    publishBridgeMessage({ v: 1, action: 'CANCEL_WORKFLOW', transport: 'local' });
+    await first;
+
+    const batch = (mid: number, text: string) => JSON.stringify([{ ...done('claude', text), bootId: 'same', mid }]);
+    vi.mocked(host.provider.evalWithCallback)
+      .mockResolvedValueOnce(batch(1, 'old answer'))
+      .mockResolvedValueOnce('[]');
+    const second = runWorkflow({ mode: 'free', targets: ['claude'], text: 'new' });
+    await vi.advanceTimersByTimeAsync(POLL_PULL_MS);
+    expect(host.provider.send).toHaveBeenCalledTimes(2);
+    expect(replies).toEqual([]);
+    expect(hasWaiter('claude', 1)).toBe(true);
+    vi.mocked(host.provider.evalWithCallback).mockResolvedValueOnce(batch(2, 'new answer'));
+    await pullProvider('claude');
+    await second;
+    expect(replies).toEqual(['new answer']);
+    expect(getLastSnapshot()?.steps[0].outputRef.text).toBe('new answer');
+  });
+
   it('CANCEL_WORKFLOW stop-clicks in-flight providers, rejects waiters, and stops after cancellation', async () => {
     const seen: BridgeMessage[] = [];
     const unsubscribe = onBridgeMessage((message) => seen.push(message));
@@ -830,6 +1036,37 @@ describe('workflow engine', () => {
     unsubscribe();
     expect(vi.mocked(host.provider.send).mock.calls.length).toBe(sendCount);
     expect(seen.filter((message) => message.action === 'ROLE_ASSIGNMENT')).toHaveLength(1);
+  });
+
+  it('keeps the replacement waiter and active turns when a previous Stop finishes after the drain', async () => {
+    let failSend!: (error: Error) => void;
+    let finishStop!: () => void;
+    vi.mocked(host.provider.send).mockReturnValueOnce(new Promise<void>((_, reject) => { failSend = reject; }));
+    vi.mocked(host.provider.stop).mockReturnValueOnce(new Promise<void>((resolve) => { finishStop = resolve; }));
+    handleTitleMessage({ v: 1, provider: 'claude', action: 'STATUS_REPORT', bootId: 'same', transport: 'title' });
+    const first = sendAndWait('claude', 'old', 1).catch((error: unknown) => error);
+    const cleanup = tearDownWaiters(['claude'], { stopClick: true });
+    failSend(new Error('previous dispatch failed'));
+    await first;
+
+    // Another run can reuse turn 1 on this document while the Stop callback is outstanding.
+    const next = sendAndWait('claude', 'replacement', 1).catch((error: unknown) => error);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(host.provider.evalWithCallback).toHaveBeenCalledOnce();
+    expect(hasWaiter('claude', 1)).toBe(true);
+    const peer = reserveTurn('gemini');
+    finishStop();
+    await cleanup;
+    expect(hasWaiter('claude', 1)).toBe(true);
+    expect(getActiveTurn('claude')).toBe(1);
+    expect(getActiveTurn('gemini')).toBe(peer);
+    expect(getInFlightProviders()).toEqual(['claude']);
+    vi.mocked(host.provider.evalWithCallback).mockResolvedValueOnce(JSON.stringify([
+      { ...done('claude', 'new answer'), bootId: 'same', mid: 1 },
+    ]));
+    await vi.advanceTimersByTimeAsync(POLL_PULL_MS);
+    expect(await next).toEqual({ response: 'new answer', turn: 1 });
+    expect(getInFlightProviders()).toEqual([]);
   });
 
   it('teardown bumps the turn epoch and clears active turns', async () => {
@@ -919,6 +1156,8 @@ describe('workflow engine', () => {
   );
 
   it('keeps free fan-out provider errors isolated without opening serial recovery UI', async () => {
+    let trace = createProcessTrace('free', ['chatgpt', 'claude']);
+    onBridgeMessage((message) => { trace = reduceProcessTraceEvent(trace, message); });
     const timeoutEvents: { provider: string; remainingMs: number; timedOut: boolean }[] = [];
     const unsubscribe = onStepTimeoutEvent((event) => timeoutEvents.push(event));
     vi.mocked(host.provider.send).mockImplementation(async (provider) => {
@@ -933,6 +1172,7 @@ describe('workflow engine', () => {
     expect(host.provider.send).toHaveBeenCalledTimes(2);
     expect(timeoutEvents.some((event) => event.timedOut)).toBe(false);
     expect(getLastSnapshot()?.steps.map((step) => step.status).sort()).toEqual(['done', 'error']);
+    expect(trace.steps.map((step) => step.status)).toEqual(['error', 'error', 'done']);
   });
 
   it('stops an unfinished Consult sibling immediately after another structured step fails', async () => {
@@ -1254,6 +1494,8 @@ describe('workflow engine', () => {
   });
 
   it('checkpoint skip does not send and flows SKIP_RESPONSE downstream with skipped status', async () => {
+    let trace = createProcessTrace('debate');
+    onBridgeMessage((message) => { trace = reduceProcessTraceEvent(trace, message); });
     const sent: { provider: AIProvider; prompt: string }[] = [];
     const unsubscribeCheckpoint = onCheckpoint((pending) => {
       if (!pending) return;
@@ -1278,6 +1520,7 @@ describe('workflow engine', () => {
     expect(host.provider.fill).not.toHaveBeenCalled();
     const skipped = getLastSnapshot()?.steps.find((step) => step.nodeId === 'pro');
     expect(skipped).toMatchObject({ status: 'skipped', outputRef: { text: SKIP_RESPONSE } });
+    expect(trace.steps[0].status).toBe('skipped');
   });
 
   it('does not checkpoint consult parallel first/second steps when checkpoints are enabled', async () => {

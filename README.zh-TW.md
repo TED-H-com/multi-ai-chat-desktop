@@ -8,7 +8,7 @@
 
 > 本 app 會自動操作你原本就在使用的 provider 網頁。第三方介面改版可能暫時使 adapter 失效，自動化使用也可能受各服務條款約束。請只使用你有權使用的帳號與內容；本 app 不會繞過登入、訂閱、年齡、用量或安全驗證。
 
-> **專案狀態：** 六個預設、底層五種 workflow mode、snapshot／replay，以及可選的 AI-Sister 四角色紀念版仍維持 feature-frozen。本次桌面更新包含 ChatGPT、Claude 相容性修補、回覆傳遞修正與安全維護。
+> **專案狀態：** 六個預設、底層五種 workflow mode、snapshot／replay，以及可選的 AI-Sister 紀念版仍維持 feature-frozen。本次桌面更新包含 ChatGPT、Claude 相容性修補、回覆傳遞修正與安全維護。
 
 ## 先安裝
 
@@ -20,7 +20,7 @@
 | **macOS Apple Silicon** | `aarch64.dmg` | 已做 ad-hoc 簽章，但未經 Apple notarize。目前沒有 Intel 版；第一次啟動請依下方步驟操作。 |
 | **Linux x86_64** | `.AppImage` | 先執行 `chmod +x Multi-AI*.AppImage`。建議 Ubuntu 22.04／Debian 12 或更新版本。 |
 
-第一次使用時，請逐一打開 provider pane，直接在 provider 的真實頁面登入。憑證與 cookie 只留在該 provider 的獨立本機 WebView profile；Multi-AI Chat Desktop 不會向你索取密碼。
+第一次使用時，請逐一打開 provider pane，直接在 provider 的真實頁面登入。憑證與 cookie 只留在該 provider 的獨立本機 WebView profile；Multi-AI Chat Desktop 不會向你索取密碼。在 macOS 上，各 provider 窗格目前共用 app 自己的單一本機 WebKit 資料儲存區（與 Safari 及其他瀏覽器分開）；每家 provider 各自的 profile 目錄適用於 Windows 與 Linux。
 
 使用實驗性的 Meta AI 時，請在 **Meta 窗格內** 完成訪客、Email／手機或 Facebook／Instagram 登入。在別的瀏覽器登入無法回到 app 的隔離 profile。
 
@@ -33,6 +33,16 @@
 Ad-hoc 簽章可保護 bundle 完整性，也避免 `v1.0.0` 曾出現的錯誤「app 已損毀」訊息；只有 Apple Developer ID 簽章加 notarization 才能完全移除這個例外。受管理的 Mac 可能不允許使用者放行。
 
 Windows portable 版不顯示 app 內更新控制，請自行到 [GitHub Releases](https://github.com/TED-H-com/multi-ai-chat-desktop/releases/latest) 更新。安裝版可以檢查新版本並打開下載頁，但 app 不會自行下載或安裝更新。
+
+## v1.9.8 之後的原始碼更新
+
+以下修正需重新建置桌面程式。單獨更新 adapter 檔案不會更新已安裝的引擎。
+
+- **試跑兩輪對話。** 可在「設定」將四家服務中的一家換成 Meta AI。在各自的窗格登入後，進入 **自由分送** 選兩家提問，再追問一次。每輪只對各目標送出一次，按下停止也會取消還沒寫入的草稿。
+- **查看回覆。** ChatGPT 可在原窗格繼續完成 Sentinel 登入驗證。引擎能辨識新版 ChatGPT 與 Claude 回覆區塊，也會等 Meta AI 生成完畢，保留程式碼前後的說明。
+- **找出缺少的控制項。** 在窗格選單按「回報」，預覽會依引擎實際使用的條件檢查 ChatGPT 送出按鈕與 Grok 輸入框。先檢視內容，再決定是否開啟 GitHub。檢查更新時會核對儲存庫與版本標籤，逾時 15 秒後可重試。
+
+Chromium 重新掛載 100 則回覆後，單次掃描中位數由 **29.3 毫秒降至 1.7 毫秒**。每版各量測九次，數據只涵蓋本機網頁處理。[雙輪測試與量測方法](./docs/COMPATIBILITY.md)涵蓋五家服務的模擬頁面，Windows 與 macOS 仍待實際登入驗證。
 
 ## v1.9.8 更新重點
 
@@ -67,7 +77,7 @@ Windows portable 版不顯示 app 內更新控制，請自行到 [GitHub Release
 | | **Desktop（本 repo）** | [**瀏覽器外掛**](https://ted-h-com.github.io/multi-ai-chat/?lang=zh-TW) |
 |---|---|---|
 | 最適合 | 完整引導 workflow、聚焦真實 provider、local session、snapshot／replay 與本機文字檔 | 在 Chrome 與既有 provider 分頁中輕量使用 |
-| 執行方式 | Tauri app，每家 provider 各有一份獨立本機 profile | Chrome Side Panel 加一般瀏覽器分頁 |
+| 執行方式 | Tauri app，每家 provider 各有一份獨立本機 profile（macOS 為 app 內共用的單一資料儲存區） | Chrome Side Panel 加一般瀏覽器分頁 |
 | 安裝 | Windows、Apple Silicon macOS 或 Linux release | [Chrome 線上應用程式商店](https://chromewebstore.google.com/detail/multi-ai-chat/nomhpmmhkmolkmpkjfeainjoifkipdah)，審核通過的更新會自動安裝 |
 | 共同核心 | 不需 API Key、使用真實登入頁面、多 provider 協作 | 不需 API Key、使用真實登入頁面、多 provider 協作 |
 
@@ -85,7 +95,7 @@ Windows portable 版不顯示 app 內更新控制，請自行到 [GitHub Release
 - **可讀且忠實的輸出。** 安全的 semantic Markdown 支援標題、巢狀清單、連結、引用、fenced code 與可橫向捲動表格，並保留數學式原始內容；ChatGPT 只產生圖片時也能正常完成。
 - **可重現工作。** 可選的 snapshot 與固定隱私分級、replay、checkpoint、Markdown 匯出、provider 診斷，以及 2,000 筆去重的記憶體 log 都會保留。
 - **介面與回覆語言分離。** UI 支援 English、繁體中文、日本語、Deutsch。自動回覆語言會優先採用明確指示，其次是本題與對話語言，最後才用 UI 語言備援。
-- **AI-Sister 四角色紀念版。** 可選 Theme 只裝飾 app 自己的介面，絕不重新 styling 第三方 provider 頁面。
+- **AI-Sister 紀念版。** 可選的角色主題（四位預設角色加上 Meta AI 肖像）只裝飾 app 自己的介面，絕不重新 styling 第三方 provider 頁面。
 - **Agent-ready 原始碼啟動。** 明確呼叫的 Codex 與 Claude Code repo Skills 可以檢查環境並開啟本機 source app，不需先 build 安裝檔。
 
 ## Workflows
@@ -101,7 +111,7 @@ Windows portable 版不顯示 app 內更新控制，請自行到 [GitHub Release
 
 結構化 workflow 會先檢查所有必要角色。如果 provider 不可用，app 會指出是哪一家，讓你開啟／登入、重新指派角色或改選其他模式，不會偷偷替換 provider。一般結構化 workflow 遇到持續錯誤會停止；腦力激盪則暫停，等待你明確選擇重試、略過或取消。
 
-腦力激盪刻意設計成最重的預設：請讓四個預設 provider session 都保持登入，並預留約 **45 到 90 分鐘**。48 次發言的恢復路徑已有自動測試；v1.9.6 沒有新增真實帳號的 ChatGPT↔Grok 慢速接力檢查。
+腦力激盪刻意設計成最重的預設：請讓四個啟用中的 provider session 都保持登入，並預留約 **45 到 90 分鐘**。48 次發言的恢復路徑已有自動測試；v1.9.6 沒有新增真實帳號的 ChatGPT↔Grok 慢速接力檢查。
 
 Workflow 完成後，可從底部 composer 繼續同一個 app conversation；要乾淨的 session context 時請選「**新增對話**」。
 
@@ -144,6 +154,26 @@ Skills 只能安裝 locked 專案依賴、build generated code 並啟動 `tauri 
 共同前提為 **Node.js ^22.13.0 || >=24.0.0**、pnpm／Corepack、stable Rust，以及 [Tauri 2 各平台 prerequisites](https://v2.tauri.app/start/prerequisites/)。第一次 Rust build 可能需要數分鐘。版本化合約位於 [`agent-release.json`](./agent-release.json) 與 [`docs/AGENT-READY-SOURCE-RELEASE.md`](./docs/AGENT-READY-SOURCE-RELEASE.md)。
 
 ## 開發
+
+Control pane 架構分為三個主要模組。詳細規格、參數型別與開發範例請見 [API 參考文件](./docs/API_REFERENCE.md)；文件中的範例皆假設模組直接位於 `src/` 之下。
+
+### 1. Host API (`src/host`)
+`host` 模組提供安全、具型別的代理層，連接 React 前端與 Tauri 後端，也是**唯一**獲准呼叫 `invoke` 與 `listen` 的模組。
+- 控制 webview 生命週期（建立、銷毀、顯示、隱藏、停駐）。
+- 直接向 provider 分派底層指令（例如 `host.provider.send`、`host.provider.fill`、`host.provider.newSession`）。
+- 透過 Tauri 讀取本機 `settings.json` 設定。
+
+### 2. Automation Bridge (`src/bridge`)
+`bridge` 模組管理內部訊息匯流排，以及與隔離 provider webview 之間的非同步通訊。
+- 接收原生 `document.title` 事件（輕量的 `STATUS_REPORT` 提示）。
+- 執行輪詢拉取機制（`startBridgePull`），透過回呼取得權威負載（`RESPONSE_CHUNK` 與 `RESPONSE_DONE`）。
+- 安全分發內部 React 狀態更新，並剝除內嵌的回覆語言策略以避免汙染後續 prompt。
+
+### 3. Workflow Engine (`src/workflow`)
+`workflow` 模組透過 `runWorkflow` 與底層的圖形執行器協調所有跨 provider 互動。
+- 嚴格執行依序或平行的相依流程（自由分送、四方辯證、多方諮詢、Coding、道理辯證、腦力激盪）。
+- 支援在自動回合之間插入可選的人工確認 checkpoint（`FILL_DRAFT`）。
+- 為重播（Replay）記錄 `ExecutionSnapshot`；僅在開啟可選的持久化設定時，才將遮蔽後的 snapshot 寫入磁碟。
 
 ```sh
 corepack enable # 只有尚未提供 pnpm 時才需要

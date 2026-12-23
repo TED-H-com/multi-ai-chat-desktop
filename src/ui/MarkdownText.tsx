@@ -22,9 +22,11 @@ interface MarkdownLinkMatch {
   raw: string;
 }
 
+const MAX_TABLE_CELLS = 4096;
+
 interface MarkdownTableMatch {
   header: string[];
-  rows: string[][];
+  rows: string[][] | null;
   nextCursor: number;
 }
 
@@ -370,19 +372,21 @@ function splitTableRow(line: string): string[] | null {
   return cells.length >= 2 ? cells : null;
 }
 
-function matchTable(lines: readonly string[], cursor: number): MarkdownTableMatch | null {
+function matchTable(lines: readonly string[], cursor: number, remainingCells: number): MarkdownTableMatch | null {
   if (cursor + 1 >= lines.length) return null;
   const header = splitTableRow(lines[cursor]);
   const delimiter = splitTableRow(lines[cursor + 1]);
   if (!header || !delimiter || delimiter.length !== header.length) return null;
   if (!delimiter.every((cell) => /^:?-{3,}:?$/.test(cell))) return null;
 
-  const rows: string[][] = [];
+  let rows: string[][] | null = header.length <= remainingCells ? [] : null;
   let nextCursor = cursor + 2;
   while (nextCursor < lines.length && lines[nextCursor].trim()) {
     const row = splitTableRow(lines[nextCursor]);
     if (!row) break;
-    rows.push([...row, ...Array.from({ length: Math.max(0, header.length - row.length) }, () => '')].slice(0, header.length));
+    // Charge the padded width before allocating missing cells, including the header.
+    if (rows && header.length * (rows.length + 2) > remainingCells) rows = null;
+    rows?.push([...row, ...Array.from({ length: Math.max(0, header.length - row.length) }, () => '')].slice(0, header.length));
     nextCursor += 1;
   }
   return { header, rows, nextCursor };
@@ -408,6 +412,7 @@ function renderBlocks(text: string): ReactNode[] {
   const blocks: ReactNode[] = [];
   let cursor = 0;
   let blockIndex = 0;
+  let remainingCells = MAX_TABLE_CELLS;
 
   const nextKey = (kind: string) => `${kind}-${blockIndex++}`;
 
@@ -452,9 +457,19 @@ function renderBlocks(text: string): ReactNode[] {
       continue;
     }
 
-    const table = matchTable(lines, cursor);
+    const table = matchTable(lines, cursor, remainingCells);
     if (table) {
       const key = nextKey('table');
+      if (!table.rows) {
+        blocks.push(
+          <pre key={key} className="my-3 overflow-x-auto whitespace-pre-wrap">
+            {lines.slice(cursor, table.nextCursor).join('\n')}
+          </pre>,
+        );
+        cursor = table.nextCursor;
+        continue;
+      }
+      remainingCells -= table.header.length * (table.rows.length + 1);
       blocks.push(
         <div key={key} className="my-3 overflow-x-auto rounded-md border border-zinc-200 dark:border-zinc-800">
           <table className="min-w-full border-collapse text-left text-sm">

@@ -26,6 +26,7 @@ export function SessionCheckpointNotice({
             {t('sessionCheckpoint.step', locale)} {notice.checkpoint.stepIndex}
             {notice.checkpoint.pendingCheckpointNodeId ? ` · ${t('sessionCheckpoint.pending', locale)} ${notice.checkpoint.pendingCheckpointNodeId}` : ''}
           </div>
+          {!notice.replaySnapshot ? <div className="mt-1">{t('sessionCheckpoint.noMatch', locale)}</div> : null}
         </div>
         <div className="flex gap-2">
           {notice.replaySnapshot && onReplay ? (

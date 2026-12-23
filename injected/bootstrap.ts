@@ -267,7 +267,7 @@ interface MacBridge {
     outbox.push(entry);
     outboxBytes += size;
     enforceOutboxCap();
-    scheduleBulkHint(entry.action === 'RESPONSE_DONE');
+    scheduleBulkHint(entry.action === 'RESPONSE_DONE' ? entry.mid : undefined);
     return entry;
   }
 
@@ -284,7 +284,7 @@ interface MacBridge {
       degraded = false;
       degradedReason = undefined;
     }
-    if (outbox.length > 0) scheduleBulkHint(false);
+    if (outbox.length > 0) scheduleBulkHint();
   }
 
   function enforceOutboxCap(): void {
@@ -298,11 +298,11 @@ interface MacBridge {
     }
   }
 
-  function scheduleBulkHint(immediate: boolean): void {
+  function scheduleBulkHint(doneMid?: number): void {
     if (hintTimer !== undefined) window.clearTimeout(hintTimer);
     const payload = () => (degraded ? { bridge: 'degraded', reason: degradedReason ?? 'outbox_degraded' } : {});
-    if (immediate) {
-      emitTitle('STATUS_REPORT', { ...payload(), doneReady: true }, { immediate: true });
+    if (doneMid !== undefined) {
+      emitTitle('STATUS_REPORT', { ...payload(), doneReady: true, doneMid }, { immediate: true });
       return;
     }
     hintTimer = window.setTimeout(() => {

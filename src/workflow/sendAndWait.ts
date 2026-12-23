@@ -1,35 +1,33 @@
 import type { AIProvider } from '../../shared/types';
-import { setProviderAwaiting } from '../bridge/pull';
+import { drainAbandonedResponses, setProviderAwaiting } from '../bridge/pull';
 import { host } from '../host';
 import { eventFromProviderSend } from '../diagnostics/eventLog';
 import { recordEventLog } from '../diagnostics/eventLogStore';
-import { clearInFlight, markInFlight } from './cancel';
-import { activateTurn, reserveTurn } from './state';
-import { rejectWaiter, waitForResponse } from './waitForResponse';
+import { checkAborted, clearInFlight, markInFlight } from './cancel';
+import { activateTurn, getActiveTurn, reserveTurn } from './state';
+import { waitForResponse } from './waitForResponse';
 
 export function reserveProviderTurn(provider: AIProvider): number {
   return reserveTurn(provider);
 }
 
 export async function sendAndWait(provider: AIProvider, text: string, reservedTurn?: number): Promise<{ response: string; turn: number }> {
-  const turn = reservedTurn ?? reserveTurn(provider);
-  const responsePromise = waitForResponse(provider, turn);
-  activateTurn(provider, turn);
-  setProviderAwaiting(provider, true);
-  markInFlight(provider);
-  try {
-    recordEventLog(eventFromProviderSend(provider, text));
-    await host.provider.send(provider, text);
-  } catch (error) {
-    rejectWaiter(provider, turn, error instanceof Error ? error : new Error(String(error)));
-    clearInFlight(provider);
-    await responsePromise.catch(() => undefined);
-    throw error;
+  const drain = drainAbandonedResponses(provider);
+  if (drain) {
+    await drain;
+    checkAborted();
   }
+  const turn = reservedTurn ?? reserveTurn(provider);
   try {
-    const response = await responsePromise;
+    const response = await waitForResponse(provider, turn, () => {
+      activateTurn(provider, turn);
+      setProviderAwaiting(provider, true);
+      markInFlight(provider);
+      recordEventLog(eventFromProviderSend(provider, text));
+      return host.provider.send(provider, text);
+    });
     return { response, turn };
   } finally {
-    clearInFlight(provider);
+    if (getActiveTurn(provider) === undefined) clearInFlight(provider);
   }
 }

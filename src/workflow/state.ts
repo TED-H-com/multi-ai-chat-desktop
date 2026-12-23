@@ -3,10 +3,22 @@ import type { AIProvider } from '../../shared/types';
 export const SKIP_RESPONSE = '(no response — skipped)';
 
 let nextTurn = 0;
+let dispatched = false;
+const dispatchListeners = new Set<() => void>();
+
+export function hasDispatched(): boolean {
+  return dispatched;
+}
+
+export function onFirstDispatch(listener: () => void): () => void {
+  dispatchListeners.add(listener);
+  return () => dispatchListeners.delete(listener);
+}
 const activeTurns = new Map<AIProvider, number>();
 
 export function resetWorkflowStateForTests(): void {
   nextTurn = 0;
+  dispatched = false;
   activeTurns.clear();
 }
 
@@ -16,13 +28,19 @@ export function resetWorkflowState(): void {
 
 export function reserveTurn(provider: AIProvider): number {
   nextTurn += 1;
-  activateTurn(provider, nextTurn);
+  // Reserving a role (possibly before a checkpoint) is not a dispatch.
+  activeTurns.set(provider, nextTurn);
   return nextTurn;
 }
 
 export function activateTurn(provider: AIProvider, turn: number): void {
   nextTurn = Math.max(nextTurn, turn);
   activeTurns.set(provider, turn);
+  // The waiter activates the turn after any abandoned-response drain.
+  if (!dispatched) {
+    dispatched = true;
+    for (const listener of dispatchListeners) listener();
+  }
 }
 
 export function getActiveTurn(provider: AIProvider): number | undefined {

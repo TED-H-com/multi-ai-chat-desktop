@@ -431,8 +431,24 @@ section:has(figure.fd) h2 { text-wrap: balance; }
     animation: none;
   }
 
+  .fd.is-drawn .fd-ticks {
+    position: static;
+    width: auto;
+    height: auto;
+    margin: 0.75rem 0 0;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.35rem 1.25rem;
+    overflow: visible;
+    clip: auto;
+    clip-path: none;
+    white-space: normal;
+  }
+
   .fd-tick,
-  .fd-status { opacity: 1; }
+  .fd.is-drawn .fd-status {
+    display: none;
+  }
 
   .fd-bar-fill { transform: scaleX(0.62); }
 

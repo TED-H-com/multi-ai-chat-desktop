@@ -15,7 +15,11 @@ use tauri::{
 };
 use tauri_plugin_opener::OpenerExt;
 
-use crate::{adapters, bridge::BridgeMessage, settings};
+use crate::{
+    adapters::{self, gemini_sorry_navigation_active},
+    bridge::BridgeMessage,
+    settings,
+};
 
 const BOOTSTRAP_JS: &str = include_str!(concat!(
     env!("CARGO_MANIFEST_DIR"),
@@ -36,6 +40,12 @@ const GROK_POPUP_RECOVERY_DELAY_MS: u64 = 500;
 const GROK_EXTERNAL_AUTH_RETURN_DELAY_MS: u64 = 1_000;
 const GROK_NAVIGATION_START_LEASE_MS: u64 = 15_000;
 const STATUS_STALE_CHECK_MS: u64 = 30_000;
+// SPEC §7.3 and §10.2, mirrored by shared/constants.ts and injected/reportDigest.ts.
+const PULL_MAX_BYTES: usize = 1_048_576;
+const DIAGNOSTIC_MAX_BYTES: usize = 10 * 1024;
+const SIGNAL_MAX_BYTES: usize = 1024;
+const TITLE_CONFIRM_TIMEOUT: Duration = Duration::from_millis(400);
+const HELLO_RETRY_DELAY: Duration = Duration::from_millis(100);
 const STATUS_EXPIRED_MS: u64 = 40_000;
 const GROK_APP_TITLE_UNCONFIRMED_REASON: &str = "grok_app_title_unconfirmed";
 
@@ -143,27 +153,174 @@ fn grok_document_title_signal(
     GrokDocumentTitleSignal::Ignore
 }
 
-fn handle_provider_document_title(app: &AppHandle, provider: &str, title: &str) {
-    let _ = crate::bridge::ingest_title(app, provider, title);
+fn title_snapshot(provider: &str) -> Option<(u64, Option<String>)> {
+    let guard = runtime().lock().ok()?;
+    Some((
+        guard.title_epoch.get(provider).copied().unwrap_or_default(),
+        guard.status_boot.get(provider).cloned(),
+    ))
 }
 
-fn set_provider_challenge_blocked(app: &AppHandle, provider: &str) {
-    let mut state = current_state(provider);
-    if state.webview == "loaded"
-        && state.dom == "unknown"
-        && state.login == "blocked"
-        && !state.thinking
-        && state.bridge_reason.is_none()
-    {
+fn handle_provider_document_title(
+    webview: &tauri::Webview,
+    app: &AppHandle,
+    provider: &str,
+    title: &str,
+    url: &tauri::Url,
+    epoch: u64,
+    expected: Option<&str>,
+) {
+    // Grok binds its boot through the delayed driver, independently of status.
+    let expected = expected.filter(|_| provider != "grok");
+    let Some(msg) = crate::bridge::title_message(provider, title, url, expected) else {
+        return;
+    };
+    if provider == "grok" || expected.is_some() {
+        ingest_provider_title(app, provider, epoch, msg);
         return;
     }
-    state.webview = "loaded".into();
-    state.dom = "unknown".into();
-    state.login = "blocked".into();
-    state.thinking = false;
-    state.last_status_at = now_ms();
-    state.bridge_reason = None;
-    set_state(app, state);
+
+    // A first frame may be queued from the previous document. Confirm the live
+    // bootstrap before letting it establish a boot or consume a sequence number.
+    let Ok(boot) = serde_json::to_string(&msg.boot_id) else {
+        return;
+    };
+    let script =
+        format!("Boolean(window.__MAC_BRIDGE__ && window.__MAC_BRIDGE__.bootId === {boot})");
+    let first = submit_provider_eval(webview, &script, SIGNAL_MAX_BYTES);
+    let webview = webview.clone();
+    let app = app.clone();
+    let provider = provider.to_string();
+    tauri::async_runtime::spawn(async move {
+        let still_current = || {
+            runtime()
+                .lock()
+                .is_ok_and(|guard| title_is_live(&guard, &provider, epoch, msg.boot_id.as_deref()))
+        };
+        let answer = confirm_first_title(first, || {
+            if !still_current() {
+                return None;
+            }
+            let Ok(url) = webview.url() else {
+                return Some(Err("provider URL unavailable".into()));
+            };
+            if !adapters::url_matches_provider_app(&provider, &url).ok()? || !still_current() {
+                return None;
+            }
+            Some(submit_provider_eval(&webview, &script, SIGNAL_MAX_BYTES))
+        })
+        .await;
+        if answer == Some(false) || !still_current() {
+            return;
+        }
+        // Keep title ingestion on the same thread as direct title events.
+        let _ = app.clone().run_on_main_thread(move || {
+            if !webview.url().is_ok_and(|url| {
+                adapters::url_matches_provider_app(&provider, &url).unwrap_or(false)
+            }) {
+                return;
+            }
+            if answer.is_none() {
+                eprintln!("No title confirmation for {provider} after retry, using title fallback");
+            }
+            ingest_provider_title(&app, &provider, epoch, msg);
+        });
+    });
+}
+
+// None means neither attempt answered. A retired document, like an
+// explicit mismatch, must never take the fallback.
+async fn confirm_first_title(
+    first: Result<CallbackReceiver, String>,
+    retry: impl FnOnce() -> Option<Result<CallbackReceiver, String>>,
+) -> Option<bool> {
+    async fn answer(submission: Result<CallbackReceiver, String>) -> Option<bool> {
+        let raw = await_callback(submission.ok()?, TITLE_CONFIRM_TIMEOUT)
+            .await
+            .ok()?;
+        eval_callback_boolean(&raw)
+    }
+    if let Some(answer) = answer(first).await {
+        return Some(answer);
+    }
+    tokio::time::sleep(HELLO_RETRY_DELAY).await;
+    let Some(second) = retry() else {
+        return Some(false);
+    };
+    answer(second).await
+}
+
+// Serialize title adoption and its notifications with document retirement.
+// Never wait for native provider calls or the lifecycle lock in this section.
+static TITLE_UPDATES: Mutex<()> = Mutex::new(());
+
+fn apply_current_title<T>(
+    provider: &str,
+    epoch: u64,
+    boot: Option<&str>,
+    apply: impl FnOnce(bool) -> Option<T>,
+) -> Option<T> {
+    let _updates = TITLE_UPDATES.lock().ok()?;
+    let guard = runtime().lock().ok()?;
+    if !title_is_live(&guard, provider, epoch, boot) {
+        return None;
+    }
+    let first = provider != "grok" && !guard.status_boot.contains_key(provider);
+    drop(guard);
+    apply(first)
+}
+
+fn title_is_live(guard: &ProviderRuntime, provider: &str, epoch: u64, boot: Option<&str>) -> bool {
+    guard
+        .states
+        .get(provider)
+        .is_some_and(|state| state.webview != "none")
+        && if provider == "grok" {
+            // Grok's adopted boot is checked separately at ingestion.
+            guard.title_epoch.get(provider).copied().unwrap_or_default() == epoch
+        } else {
+            title_boot_is_current(guard, provider, epoch, boot)
+        }
+}
+
+fn title_boot_is_current(
+    guard: &ProviderRuntime,
+    provider: &str,
+    epoch: u64,
+    boot: Option<&str>,
+) -> bool {
+    guard.title_epoch.get(provider).copied().unwrap_or_default() == epoch
+        && guard
+            .status_boot
+            .get(provider)
+            .map_or(true, |current| Some(current.as_str()) == boot)
+}
+
+fn set_provider_challenge_blocked(
+    provider: &str,
+    (epoch, boot): (u64, Option<String>),
+    publish: impl FnOnce(ProviderState),
+) {
+    apply_current_title(provider, epoch, boot.as_deref(), |_| {
+        set_grok_app_title_signal(provider, 0, false);
+        let mut state = current_state(provider);
+        if state.webview == "loaded"
+            && state.dom == "unknown"
+            && state.login == "blocked"
+            && !state.thinking
+            && state.bridge_reason.is_none()
+        {
+            return None;
+        }
+        state.webview = "loaded".into();
+        state.dom = "unknown".into();
+        state.login = "blocked".into();
+        state.thinking = false;
+        state.last_status_at = now_ms();
+        state.bridge_reason = None;
+        publish(state);
+        Some(())
+    });
 }
 
 fn clear_provider_challenge_blocked(app: &AppHandle, provider: &str) {
@@ -179,14 +336,16 @@ fn clear_provider_challenge_blocked(app: &AppHandle, provider: &str) {
     set_state(app, state);
 }
 
-fn gemini_sorry_navigation_active(provider: &str, url: &tauri::Url) -> bool {
-    provider == "gemini"
-        && url.scheme() == "https"
-        && url.host_str() == Some("www.google.com")
-        && (url.path() == "/sorry" || url.path().starts_with("/sorry/"))
-}
-
 fn challenge_auxiliary_navigation_allowed(provider: &str, url: &tauri::Url) -> bool {
+    // WKWebView reports the login challenge frame through on_navigation (#152).
+    // Keep this exception out of popup, adapter, and engine injection scopes.
+    if provider == "chatgpt" {
+        return url.scheme() == "https"
+            && url.host_str() == Some("sentinel.openai.com")
+            && url.port().is_none()
+            && url.username().is_empty()
+            && url.password().is_none();
+    }
     provider == "grok" && url.scheme() == "about" && matches!(url.path(), "blank" | "srcdoc")
 }
 
@@ -254,6 +413,7 @@ struct ProviderRuntime {
     engine_boot: HashMap<String, String>,
     bridge_boot: HashMap<String, String>,
     status_boot: HashMap<String, String>,
+    title_epoch: HashMap<String, u64>,
     grok_document_epoch: HashMap<String, u64>,
     grok_app_title_epoch: HashMap<String, u64>,
     grok_adopted_boot: HashMap<String, (u64, String)>,
@@ -831,8 +991,23 @@ fn provider_document_allows_generic_eval(
         && state.login != "blocked"
 }
 
+fn live_adapter_target<T>(
+    state: &ProviderState,
+    resolve: impl FnOnce() -> Result<T, String>,
+) -> Option<T> {
+    if !provider_state_allows_live_adapter(state) {
+        return None;
+    }
+    resolve().ok()
+}
+
+fn provider_state_allows_live_adapter(state: &ProviderState) -> bool {
+    // Gemini can report blocked when the login detectors themselves need an update.
+    state.webview == "loaded" && state.dom == "ready"
+}
+
 fn provider_state_allows_control_eval(state: &ProviderState) -> bool {
-    state.webview == "loaded" && state.dom == "ready" && state.login != "blocked"
+    provider_state_allows_live_adapter(state) && state.login != "blocked"
 }
 
 fn grok_bridge_drive_allowed(state: &ProviderState) -> bool {
@@ -897,6 +1072,9 @@ fn record_grok_bridge_challenge(provider: &str, observed_epoch: u64) -> Option<P
 }
 
 fn parse_grok_bridge_drive_outcome(raw: &str) -> Option<GrokBridgeDriveResult> {
+    if raw.len() > SIGNAL_MAX_BYTES {
+        return None;
+    }
     let mut value = serde_json::from_str::<serde_json::Value>(raw).ok()?;
     let value = match value {
         serde_json::Value::String(nested) => {
@@ -976,15 +1154,18 @@ fn drive_grok_bridge_on_webview(
     webview: &tauri::Webview,
     app: &AppHandle,
     provider: &str,
-    script: &str,
     observed_epoch: u64,
 ) {
     if !grok_bridge_result_is_current(provider, observed_epoch) {
         return;
     }
+    // A long-lived WebView can span many adapter refreshes and documents.
+    let Ok(script) = delayed_grok_bridge_script(provider) else {
+        return;
+    };
     let app = app.clone();
     let provider = provider.to_string();
-    let _ = webview.eval_with_callback(script, move |raw| {
+    let _ = webview.eval_with_callback(&script, move |raw| {
         if let Some(result) = parse_grok_bridge_drive_outcome(&raw) {
             apply_grok_bridge_drive_outcome(&app, &provider, observed_epoch, result);
         }
@@ -1065,17 +1246,15 @@ pub async fn provider_open(
     settings::ensure_provider_active_locked(&app, &provider)?;
     let label = provider_label(&provider);
     if let Some(webview) = app.get_webview(&label) {
-        webview.show().map_err(|error| error.to_string())?;
-        set_webview_bounds(&webview, position, size)?;
-        let state = current_state(&provider);
-        return Ok(state);
+        if current_state(&provider).webview != "none" {
+            webview.show().map_err(|error| error.to_string())?;
+            set_webview_bounds(&webview, position, size)?;
+            return Ok(current_state(&provider));
+        }
+        // The previous failed creation may also have failed to close its child.
+        retire_provider_child(&app, &provider)?;
     }
     start_staleness_watchdog(&app);
-    set_state(
-        &app,
-        state_with(&provider, "creating", "unknown", "unknown", false),
-    );
-
     let window = app
         .get_window("main")
         .ok_or_else(|| "main window not found".to_string())?;
@@ -1098,11 +1277,6 @@ pub async fn provider_open(
             .map_err(|error| error.to_string())?,
         BOOTSTRAP_JS
     );
-    let delayed_grok_script = if provider == "grok" {
-        Some(delayed_grok_bridge_script(&provider)?)
-    } else {
-        None
-    };
     let nav_app = app.clone();
     let nav_provider = provider.clone();
     let popup_app = app.clone();
@@ -1113,10 +1287,8 @@ pub async fn provider_open(
     // the old Windows-only `register_title_watcher` (whose non-Windows branch was a no-op stub).
     let title_app = app.clone();
     let title_provider = provider.clone();
-    let title_delayed_grok_script = delayed_grok_script.clone();
     let load_app = app.clone();
     let load_provider = provider.clone();
-    let load_delayed_grok_script = delayed_grok_script;
     let builder = WebviewBuilder::new(&label, WebviewUrl::External(url));
     // Grok's Cloudflare challenge must see a stock document from its first instruction.
     // Install the automation bridge only after the real app page is confirmed below.
@@ -1140,24 +1312,33 @@ pub async fn provider_open(
         .background_throttling(BackgroundThrottlingPolicy::Disabled)
         .additional_browser_args(PROVIDER_BROWSER_ARGS)
         .on_document_title_changed(move |webview, title| {
-            let document_epoch = current_grok_document_epoch(&title_provider);
-            handle_provider_document_title(&title_app, &title_provider, &title);
-            let Some(title_signal) = webview
-                .url()
-                .ok()
-                .map(|url| grok_document_title_signal(&title_provider, &title, &url))
-            else {
+            let Some((epoch, boot)) = title_snapshot(&title_provider) else {
                 return;
             };
+            let document_epoch = current_grok_document_epoch(&title_provider);
+            let Ok(url) = webview.url() else {
+                return;
+            };
+            handle_provider_document_title(
+                &webview,
+                &title_app,
+                &title_provider,
+                &title,
+                &url,
+                epoch,
+                boot.as_deref(),
+            );
+            let title_signal = grok_document_title_signal(&title_provider, &title, &url);
             match title_signal {
                 GrokDocumentTitleSignal::Ignore => return,
                 GrokDocumentTitleSignal::Challenge => {
-                    set_grok_app_title_signal(&title_provider, document_epoch, false);
                     // The title alone proves a challenge document is active. Mark it blocked from
                     // host state only — evaluating the probe script into the challenge document is
                     // itself the tampering Turnstile rejects, and each rejection reissues the
                     // challenge with a fresh Ray ID (an unrecoverable loop).
-                    set_provider_challenge_blocked(&title_app, &title_provider);
+                    set_provider_challenge_blocked(&title_provider, (epoch, boot), |state| {
+                        set_state(&title_app, state)
+                    });
                     return;
                 }
                 GrokDocumentTitleSignal::App => {
@@ -1169,20 +1350,11 @@ pub async fn provider_open(
             if !grok_bridge_drive_allowed(&current_state(&title_provider)) {
                 return;
             }
-            let Some(script) = title_delayed_grok_script.as_deref() else {
-                return;
-            };
 
             // Use this event's WebView directly: title events may arrive before the child is
             // discoverable through AppHandle's webview registry. The driver probes and installs
             // atomically in one JavaScript task.
-            drive_grok_bridge_on_webview(
-                &webview,
-                &title_app,
-                &title_provider,
-                script,
-                document_epoch,
-            );
+            drive_grok_bridge_on_webview(&webview, &title_app, &title_provider, document_epoch);
         })
         .on_page_load(move |webview, payload| {
             match payload.event() {
@@ -1196,9 +1368,6 @@ pub async fn provider_open(
                     if load_provider != "grok" {
                         return;
                     }
-                    let Some(script) = load_delayed_grok_script.as_deref() else {
-                        return;
-                    };
                     let state = current_state(&load_provider);
                     let document_epoch = current_grok_document_epoch(&load_provider);
                     // While blocked, challenge auto-retries also fire Finished on the grok.com
@@ -1218,7 +1387,6 @@ pub async fn provider_open(
                         &webview,
                         &load_app,
                         &load_provider,
-                        script,
                         document_epoch,
                     );
                 }
@@ -1229,7 +1397,11 @@ pub async fn provider_open(
                 return false;
             }
             if gemini_sorry_navigation_active(&nav_provider, url) {
-                set_provider_challenge_blocked(&nav_app, &nav_provider);
+                if let Some(snapshot) = title_snapshot(&nav_provider) {
+                    set_provider_challenge_blocked(&nav_provider, snapshot, |state| {
+                        set_state(&nav_app, state)
+                    });
+                }
                 return true;
             }
             if challenge_auxiliary_navigation_allowed(&nav_provider, url)
@@ -1326,17 +1498,17 @@ pub async fn provider_open(
         });
 
     let prepared_epoch = prepare_grok_navigation(&provider)?;
-    let webview = match window.add_child(builder, position, size) {
-        Ok(webview) => webview,
-        Err(error) => {
-            cancel_grok_navigation(&provider, prepared_epoch);
-            return Err(error.to_string());
-        }
-    };
-    if let Err(error) = webview.show() {
-        cancel_grok_navigation(&provider, prepared_epoch);
-        return Err(error.to_string());
-    }
+    create_provider_child(
+        &provider,
+        |state| set_state(&app, state),
+        || {
+            let webview = window
+                .add_child(builder, position, size)
+                .map_err(|error| error.to_string())?;
+            webview.show().map_err(|error| error.to_string())
+        },
+        || retire_provider_child(&app, &provider),
+    )?;
     schedule_grok_navigation_start_lease(&provider, prepared_epoch, GrokNavigationOwner::Lifecycle);
     let current = current_state(&provider);
     let state = if current.webview == "loaded" {
@@ -1349,6 +1521,25 @@ pub async fn provider_open(
     Ok(state)
 }
 
+fn create_provider_child(
+    provider: &str,
+    publish: impl Fn(ProviderState),
+    create: impl FnOnce() -> Result<(), String>,
+    cleanup: impl FnOnce() -> Result<(), String>,
+) -> Result<(), String> {
+    publish(state_with(
+        provider, "creating", "unknown", "unknown", false,
+    ));
+    create().map_err(|error| {
+        let result = cleanup();
+        publish(state_with(provider, "none", "unknown", "unknown", false));
+        match result {
+            Ok(()) => error,
+            Err(close_error) => format!("{error} (child cleanup failed: {close_error})"),
+        }
+    })
+}
+
 #[tauri::command]
 pub async fn provider_close(
     app: AppHandle,
@@ -1356,19 +1547,40 @@ pub async fn provider_close(
     provider: String,
 ) -> Result<(), String> {
     ensure_control_webview(&webview)?;
-    close_provider(&app, &provider)
+    close_explicitly(|| close_provider_locked(&app, &provider))
 }
 
-fn close_provider(app: &AppHandle, provider: &str) -> Result<(), String> {
+fn close_explicitly(close: impl FnOnce() -> Result<(), String>) -> Result<(), String> {
+    let _lifecycle_guard = settings::lock_provider_lifecycle()?;
+    close()
+}
+
+fn close_provider_locked(app: &AppHandle, provider: &str) -> Result<(), String> {
+    retire_provider_child(app, provider)?;
+    let _ = app.emit_to("main", "connections://update", current_state(provider));
+    Ok(())
+}
+
+fn retire_provider_child(app: &AppHandle, provider: &str) -> Result<(), String> {
     let label = provider_label(provider);
     retire_grok_document(provider);
     if let Some(webview) = app.get_webview(&label) {
         webview.close().map_err(|error| error.to_string())?;
     }
+    retire_provider_state(provider)
+}
+
+fn retire_provider_state(provider: &str) -> Result<(), String> {
+    let _updates = TITLE_UPDATES.lock().map_err(|_| "title state poisoned")?;
     if let Ok(mut guard) = runtime().lock() {
+        guard.states.insert(
+            provider.into(),
+            state_with(provider, "none", "unknown", "unknown", false),
+        );
         guard.engine_boot.remove(provider);
         guard.bridge_boot.remove(provider);
         guard.status_boot.remove(provider);
+        *guard.title_epoch.entry(provider.into()).or_default() += 1;
         guard.grok_app_title_epoch.remove(provider);
         guard.grok_adopted_boot.remove(provider);
         guard.grok_pending_navigation.remove(provider);
@@ -1376,19 +1588,16 @@ fn close_provider(app: &AppHandle, provider: &str) -> Result<(), String> {
         guard.last_push_ms.remove(provider);
         guard.stale_check_sent.remove(provider);
     }
-    set_state(
-        app,
-        state_with(provider, "none", "unknown", "unknown", false),
-    );
     Ok(())
 }
 
+// Settings already holds the provider lifecycle lock while retiring standby.
 pub(crate) fn close_standby_provider(app: &AppHandle, provider: &str) -> Result<(), String> {
     let has_webview = app.get_webview(&provider_label(provider)).is_some();
     if !has_webview && current_state(provider).webview == "none" {
         return Ok(());
     }
-    close_provider(app, provider)
+    close_provider_locked(app, provider)
 }
 
 #[tauri::command]
@@ -1451,8 +1660,57 @@ pub async fn provider_eval(
 ) -> Result<(), String> {
     ensure_control_webview(&webview)?;
     settings::ensure_provider_active(&app, &provider)?;
-    ensure_provider_control_eval_allowed(&provider)?;
-    eval_provider(&app, &provider, &js)
+    let script = {
+        let guard = runtime()
+            .lock()
+            .map_err(|_| "provider state poisoned".to_string())?;
+        control_eval_script(&guard, &provider, &js)?
+    };
+    let target = get_provider_webview_for_generic_eval(&app, &provider)?;
+    let receiver = submit_provider_eval(&target, &script, SIGNAL_MAX_BYTES)?;
+    dispatch_result(
+        &provider,
+        await_callback(receiver, Duration::from_secs(5)).await,
+    )
+}
+
+fn dispatch_result(provider: &str, result: Result<String, String>) -> Result<(), String> {
+    // Losing the receipt cannot cancel a submitted script. Keep the response
+    // waiter alive unless the in-page boot guard explicitly refused dispatch.
+    if result.ok().and_then(|raw| eval_callback_boolean(&raw)) == Some(false) {
+        return Err(format!(
+            "provider document changed before dispatch: {provider}"
+        ));
+    }
+    Ok(())
+}
+
+fn control_eval_script(
+    guard: &ProviderRuntime,
+    provider: &str,
+    js: &str,
+) -> Result<String, String> {
+    // Capture readiness and its boot together. The WebView may navigate after the
+    // native URL check, so test the boot in the same JS task as the dispatch.
+    let boot = guard
+        .status_boot
+        .get(provider)
+        .filter(|boot| {
+            !boot.is_empty()
+                && guard
+                    .states
+                    .get(provider)
+                    .is_some_and(provider_state_allows_control_eval)
+        })
+        .ok_or_else(|| format!("script evaluation is not ready for provider: {provider}"))?;
+    boot_guarded_script(boot, js)
+}
+
+fn boot_guarded_script(boot: &str, js: &str) -> Result<String, String> {
+    let expected = serde_json::to_string(boot).map_err(|error| error.to_string())?;
+    Ok(format!(
+        "(() => {{ if (!window.__MAC_BRIDGE__ || window.__MAC_BRIDGE__.bootId !== {expected}) return false;\n{js}\nreturn true; }})()"
+    ))
 }
 
 #[tauri::command]
@@ -1463,41 +1721,105 @@ pub async fn provider_eval_with_callback(
     js: String,
 ) -> Result<String, String> {
     ensure_control_webview(&webview)?;
-    eval_provider_with_callback_from_control(&app, &provider, &js).await
+    eval_control_callback(&app, &provider, &js, PULL_MAX_BYTES).await
 }
 
+// The internal caller is adapters::report_broken. Keep its smaller ceiling
+// independent of the public outbox pull command.
 pub(crate) async fn eval_provider_with_callback_from_control(
     app: &AppHandle,
     provider: &str,
     js: &str,
 ) -> Result<String, String> {
+    eval_control_callback(app, provider, js, DIAGNOSTIC_MAX_BYTES).await
+}
+
+async fn eval_control_callback(
+    app: &AppHandle,
+    provider: &str,
+    js: &str,
+    limit: usize,
+) -> Result<String, String> {
     settings::ensure_provider_active(app, provider)?;
     ensure_provider_control_eval_allowed(provider)?;
-    eval_provider_with_callback(app, provider, js).await
+    let script = bounded_callback_script(js, limit);
+    eval_provider_with_callback(app, provider, &script, limit).await
+}
+
+fn bounded_callback_result(result: String, limit: usize) -> Result<String, String> {
+    if result.len() <= limit {
+        return Ok(result);
+    }
+    // Native JSON writers can turn '/' into '\/' and '<' into '\u003C'.
+    // Bound the transport before parsing, then forward only compact JSON
+    // within the original page budget (also checked by diagnostics).
+    let too_large = "provider callback exceeded the size limit";
+    if result.len() > 6 * limit + 16 {
+        return Err(too_large.into());
+    }
+    let value: serde_json::Value = serde_json::from_str(&result).map_err(|_| too_large)?;
+    let compact = serde_json::to_string(&value).map_err(|_| too_large)?;
+    if compact.len() > limit {
+        return Err(too_large.into());
+    }
+    Ok(compact)
+}
+
+fn bounded_callback_script(js: &str, limit: usize) -> String {
+    // Return a bare snapshot, not a JSON string or a page object whose toJSON
+    // could change between measurement and WebView serialization.
+    let expression = js.trim().trim_end_matches(';');
+    format!(
+        r#"(() => {{
+        try {{
+            const encoded = JSON.stringify(({expression}));
+            if (typeof encoded !== 'string' || encoded.length > {limit} ||
+                new TextEncoder().encode(encoded).byteLength > {limit}) return null;
+            return JSON.parse(encoded);
+        }} catch (_) {{ return null; }}
+    }})()"#
+    )
 }
 
 async fn eval_provider_with_callback(
     app: &AppHandle,
     provider: &str,
     js: &str,
+    limit: usize,
 ) -> Result<String, String> {
     let webview = get_provider_webview_for_generic_eval(app, provider)?;
+    let receiver = submit_provider_eval(&webview, js, limit)?;
+    await_callback(receiver, Duration::from_secs(5)).await
+}
+
+type CallbackReceiver = tokio::sync::oneshot::Receiver<Result<String, String>>;
+
+fn submit_provider_eval(
+    webview: &tauri::Webview,
+    js: &str,
+    limit: usize,
+) -> Result<CallbackReceiver, String> {
     let (sender, receiver) = tokio::sync::oneshot::channel();
-    let sender = std::sync::Arc::new(std::sync::Mutex::new(Some(sender)));
-    let callback_sender = sender.clone();
+    let callback_sender = Mutex::new(Some(sender));
     webview
         .eval_with_callback(js, move |result| {
             if let Ok(mut sender) = callback_sender.lock() {
                 if let Some(sender) = sender.take() {
-                    let _ = sender.send(result);
+                    // Page intrinsics are untrusted. Enforce the cap again before
+                    // queueing any returned bytes for the control pane.
+                    let _ = sender.send(bounded_callback_result(result, limit));
                 }
             }
         })
         .map_err(|error| error.to_string())?;
-    tokio::time::timeout(Duration::from_secs(5), receiver)
+    Ok(receiver)
+}
+
+async fn await_callback(receiver: CallbackReceiver, timeout: Duration) -> Result<String, String> {
+    tokio::time::timeout(timeout, receiver)
         .await
         .map_err(|_| "eval_with_callback timed out".to_string())?
-        .map_err(|_| "eval_with_callback response channel closed".to_string())
+        .map_err(|_| "eval_with_callback response channel closed".to_string())?
 }
 
 #[tauri::command]
@@ -1692,6 +2014,7 @@ pub async fn provider_new_session(
                 &format!(
                     "Boolean(window.__MAC_BRIDGE__ && window.__MAC_BRIDGE__.bootId === {expected_boot})"
                 ),
+                SIGNAL_MAX_BYTES,
             )
             .await
             .ok()
@@ -1756,16 +2079,54 @@ pub(crate) fn bridge_title_is_eligible(provider: &str, msg: &BridgeMessage) -> b
     msg.action != "STATUS_REPORT" || grok_bridge_boot_is_current(provider, msg.boot_id.as_deref())
 }
 
-pub(crate) fn handle_bridge_title(
-    app: &AppHandle,
-    provider: &str,
-    msg: &BridgeMessage,
-) -> Result<bool, String> {
+fn ingest_provider_title(app: &AppHandle, provider: &str, epoch: u64, msg: BridgeMessage) {
+    let Some(boot) = msg.boot_id.clone() else {
+        return;
+    };
+    let setup = apply_current_title(provider, epoch, Some(&boot), |first| {
+        let accepted = crate::bridge::ingest_title(app, provider, msg)?;
+        Some(title_needs_setup(accepted.payload.as_ref()?, first))
+    });
+    if setup != Some(true) {
+        return;
+    }
+    // Setup follows acceptance of the title. It can fail independently of
+    // transport deduplication, and bootstrap emits HELLO only once.
+    let app = app.clone();
+    let provider = provider.to_string();
+    push_hello_with_retry(move |retry| {
+        {
+            let guard = runtime().lock().map_err(|_| "provider state poisoned")?;
+            if !hello_push_is_current(&guard, &provider, epoch, &boot) {
+                return Ok(());
+            }
+        }
+        let result = if retry {
+            // Navigation can race the native URL check. Never replay setup in
+            // the replacement document, which has its own HELLO.
+            let (adapter, js) = engine_and_adapter(&provider)?;
+            let result = eval_provider(&app, &provider, &boot_guarded_script(&boot, &js)?);
+            if result.is_ok() {
+                adapters::record_adapter_push(&adapter);
+            }
+            result
+        } else {
+            push_engine_and_adapter(&app, &provider)
+        };
+        let mut guard = runtime().lock().map_err(|_| "provider state poisoned")?;
+        if !title_is_live(&guard, &provider, epoch, Some(&boot)) {
+            return Ok(());
+        }
+        record_hello_push(&mut guard, &provider, &boot, result)
+    });
+}
+
+pub(crate) fn handle_bridge_title(app: &AppHandle, provider: &str, msg: &BridgeMessage) -> bool {
     if msg.action != "STATUS_REPORT" {
-        return Ok(true);
+        return true;
     }
     if !accept_status_for_session_reset(provider, msg.boot_id.as_deref()) {
-        return Ok(false);
+        return false;
     }
     if should_reset_bridge_on_boot_rotation(provider, msg.boot_id.as_deref()) {
         let mut state = current_state(provider);
@@ -1776,30 +2137,50 @@ pub(crate) fn handle_bridge_title(
         }
         set_state(app, state);
     }
-    let payload = msg.payload.as_ref();
-    if let Some(payload) = payload {
-        let dom = payload.get("dom").and_then(|v| v.as_str());
-        if let Some("unknown") = dom {
-            let boot = msg.boot_id.clone().unwrap_or_default();
-            let should_push = current_url_matches_provider(app, provider)? && {
-                let guard = runtime()
-                    .lock()
-                    .map_err(|_| "provider state poisoned".to_string())?;
-                let already_pushed = guard.engine_boot.get(provider) == Some(&boot);
-                (!already_pushed || can_push_now(&guard, provider))
-                    && can_push_now(&guard, provider)
-            };
-            if should_push {
-                let _ = push_engine_and_adapter(app, provider);
-                if let Ok(mut guard) = runtime().lock() {
-                    guard.engine_boot.insert(provider.to_string(), boot);
-                    guard.last_push_ms.insert(provider.to_string(), now_ms());
-                }
+    // A failed HELLO still means the document is no longer ready.
+    update_status_state(app, provider, msg.payload.as_ref(), msg.boot_id.as_deref());
+    true
+}
+
+fn title_needs_setup(payload: &serde_json::Value, first: bool) -> bool {
+    // A route can confirm before HELLO, making its lower sequence stale.
+    payload.get("dom").and_then(|v| v.as_str()) == Some("unknown")
+        || (first && payload.get("dom").is_none() && payload.get("route").is_some())
+}
+
+fn hello_push_is_current(guard: &ProviderRuntime, provider: &str, epoch: u64, boot: &str) -> bool {
+    title_is_live(guard, provider, epoch, Some(boot))
+        && guard.status_boot.get(provider).map(String::as_str) == Some(boot)
+        && guard.states[provider].dom == "unknown"
+        && can_push_now(guard, provider)
+}
+
+fn push_hello_with_retry(mut push: impl FnMut(bool) -> Result<(), String> + Send + 'static) {
+    if push(false).is_err() {
+        tauri::async_runtime::spawn(async move {
+            tokio::time::sleep(HELLO_RETRY_DELAY).await;
+            if push(true).is_err() {
+                eprintln!("Provider HELLO setup submission failed after retry");
             }
-        }
+        });
     }
-    update_status_state(app, provider, payload, msg.boot_id.as_deref());
-    Ok(true)
+}
+
+fn record_hello_push(
+    guard: &mut ProviderRuntime,
+    provider: &str,
+    boot: &str,
+    result: Result<(), String>,
+) -> Result<(), String> {
+    result?;
+    if guard.status_boot.get(provider).map(String::as_str) != Some(boot) {
+        return Err("provider document changed during HELLO".into());
+    }
+    guard
+        .engine_boot
+        .insert(provider.to_string(), boot.to_string());
+    guard.last_push_ms.insert(provider.to_string(), now_ms());
+    Ok(())
 }
 
 fn should_reset_bridge_on_boot_rotation(provider: &str, incoming_boot: Option<&str>) -> bool {
@@ -1823,6 +2204,30 @@ fn bridge_resets_on_boot_rotation(
 }
 
 pub(crate) fn push_engine_and_adapter(app: &AppHandle, provider: &str) -> Result<(), String> {
+    push_adapter(app, provider, false)
+}
+
+pub(crate) fn push_adapter(app: &AppHandle, provider: &str, live_only: bool) -> Result<(), String> {
+    let (adapter, js) = engine_and_adapter(provider)?;
+    let resolve = || get_provider_webview_for_generic_eval(app, provider);
+    let webview = if live_only {
+        let Some(target) = live_adapter_target(&current_state(provider), resolve) else {
+            return Ok(());
+        };
+        target
+    } else {
+        resolve()?
+    };
+    let result = webview.eval(js).map_err(|error| error.to_string());
+    // A genuine live submission error gets one reload notice. Do not repeat it
+    // on every status heartbeat. HELLO retries have their own lifecycle.
+    if live_only || result.is_ok() {
+        adapters::record_adapter_push(&adapter);
+    }
+    result
+}
+
+fn engine_and_adapter(provider: &str) -> Result<(adapters::Adapter, String), String> {
     let adapter = adapters::get_adapter(provider)?;
     let dispatch_adapter = serde_json::json!({
         "v": 1,
@@ -1841,11 +2246,15 @@ pub(crate) fn push_engine_and_adapter(app: &AppHandle, provider: &str) -> Result
         adapter_msg = serde_json::to_string(&dispatch_adapter).map_err(|error| error.to_string())?,
         check_msg = serde_json::to_string(&dispatch_check).map_err(|error| error.to_string())?,
     );
-    eval_provider(app, provider, &js)
+    Ok((adapter, js))
 }
 
 fn delayed_grok_bridge_script(provider: &str) -> Result<String, String> {
-    let adapter = adapters::get_adapter(provider)?;
+    build_grok_driver_script(&adapters::get_adapter(provider)?)
+}
+
+fn build_grok_driver_script(adapter: &adapters::Adapter) -> Result<String, String> {
+    let provider = adapter.provider.as_str();
     let challenge_signals = serde_json::from_str::<serde_json::Value>(CHALLENGE_SIGNALS_JSON)
         .map_err(|error| format!("invalid shared challenge signals: {error}"))?;
     let challenge_signals_json =
@@ -1952,14 +2361,6 @@ fn delayed_grok_bridge_script(provider: &str) -> Result<String, String> {
         .replace("__MAC_PROVIDER_JSON__", &provider_json)
         .replace("__MAC_APP_HOSTS_JSON__", &app_hosts_json)
         .replace("__MAC_BOOTSTRAP_JS__", BOOTSTRAP_JS))
-}
-
-fn cached_grok_bridge_script() -> Result<&'static str, String> {
-    static SCRIPT: OnceLock<Result<String, String>> = OnceLock::new();
-    match SCRIPT.get_or_init(|| delayed_grok_bridge_script("grok")) {
-        Ok(script) => Ok(script.as_str()),
-        Err(error) => Err(error.clone()),
-    }
 }
 
 fn update_status_state(
@@ -2121,6 +2522,9 @@ fn set_state(app: &AppHandle, state: ProviderState) {
     if let Ok(mut guard) = runtime().lock() {
         guard.states.insert(state.provider.clone(), state.clone());
     }
+    if provider_state_allows_live_adapter(&state) {
+        adapters::retry_pending_live(app, &state.provider);
+    }
     let _ = app.emit_to("main", "connections://update", &state);
 }
 
@@ -2149,15 +2553,6 @@ fn state_with(
     }
 }
 
-fn current_url_matches_provider(app: &AppHandle, provider: &str) -> Result<bool, String> {
-    let label = provider_label(provider);
-    let webview = app
-        .get_webview(&label)
-        .ok_or_else(|| format!("webview not found: {label}"))?;
-    let url = webview.url().map_err(|error| error.to_string())?;
-    adapters::url_matches_provider_app(provider, &url)
-}
-
 fn reset_state_for_page_load(state: &mut ProviderState) {
     state.dom = "unknown".into();
     state.thinking = false;
@@ -2167,7 +2562,14 @@ fn reset_state_for_page_load(state: &mut ProviderState) {
 }
 
 fn reset_bridge_state(app: &AppHandle, provider: &str) {
+    let Ok(_updates) = TITLE_UPDATES.lock() else {
+        return;
+    };
     if let Ok(mut guard) = runtime().lock() {
+        if provider != "grok" {
+            guard.status_boot.remove(provider);
+            *guard.title_epoch.entry(provider.into()).or_default() += 1;
+        }
         guard.engine_boot.remove(provider);
         guard.bridge_boot.remove(provider);
         guard.last_push_ms.remove(provider);
@@ -2244,6 +2646,9 @@ fn eval_callback_reports_true(raw: &str) -> bool {
 }
 
 fn eval_callback_boolean(raw: &str) -> Option<bool> {
+    if raw.len() > SIGNAL_MAX_BYTES {
+        return None;
+    }
     match serde_json::from_str::<serde_json::Value>(raw) {
         Ok(serde_json::Value::Bool(value)) => Some(value),
         Ok(serde_json::Value::String(value)) => serde_json::from_str::<bool>(&value).ok(),
@@ -2340,11 +2745,9 @@ fn run_staleness_check(app: &AppHandle) {
     for state in state_updates {
         let _ = app.emit_to("main", "connections://update", &state);
     }
-    if let Ok(script) = cached_grok_bridge_script() {
-        for (provider, document_epoch) in grok_to_drive {
-            if let Some(webview) = app.get_webview(&provider_label(&provider)) {
-                drive_grok_bridge_on_webview(&webview, app, &provider, script, document_epoch);
-            }
+    for (provider, document_epoch) in grok_to_drive {
+        if let Some(webview) = app.get_webview(&provider_label(&provider)) {
+            drive_grok_bridge_on_webview(&webview, app, &provider, document_epoch);
         }
     }
     for provider in to_check {
@@ -2489,6 +2892,253 @@ mod tests {
         assert!(challenge_check < first_provider_write);
         serde_json::from_str::<serde_json::Value>(CHALLENGE_SIGNALS_JSON)
             .expect("shared challenge signals must remain valid JSON");
+    }
+
+    #[test]
+    fn callback_limits_count_utf8_bytes_before_forwarding() {
+        for limit in [
+            super::DIAGNOSTIC_MAX_BYTES,
+            super::PULL_MAX_BYTES,
+            super::SIGNAL_MAX_BYTES,
+        ] {
+            let exact = "é".repeat(limit / 2);
+            assert_eq!(
+                super::bounded_callback_result(exact.clone(), limit).unwrap(),
+                exact
+            );
+            assert!(super::bounded_callback_result(format!("{exact}a"), limit).is_err());
+        }
+        assert!(super::parse_grok_bridge_drive_outcome(&format!(
+            r#"{{"outcome":"present","bootId":"{}"}}"#,
+            "x".repeat(1024)
+        ))
+        .is_none());
+    }
+
+    #[test]
+    fn native_escaping_does_not_reduce_the_page_callback_budget() {
+        for limit in [
+            super::PULL_MAX_BYTES,
+            super::DIAGNOSTIC_MAX_BYTES,
+            super::SIGNAL_MAX_BYTES,
+        ] {
+            for (plain, escaped) in [("/", r"\/"), ("<", r"\u003C")] {
+                let page = format!(r#"["{}"]"#, plain.repeat(limit - 4));
+                let native = format!(r#"["{}"]"#, escaped.repeat(limit - 4));
+                assert_eq!(page.len(), limit);
+                assert!(native.len() > limit);
+                assert_eq!(super::bounded_callback_result(native, limit).unwrap(), page);
+                let oversized = format!(r#"["{}x"]"#, escaped.repeat(limit - 4));
+                assert!(super::bounded_callback_result(oversized, limit).is_err());
+            }
+            let oversized = format!(r#"["{}"]"#, "x".repeat(limit - 3));
+            assert!(super::bounded_callback_result(oversized, limit).is_err());
+            let excessive = format!("{}[]", " ".repeat(6 * limit + 64));
+            assert!(super::bounded_callback_result(excessive, limit).is_err());
+        }
+    }
+
+    #[test]
+    fn callback_script_preserves_bare_batches_and_drops_oversized_collectors() {
+        let script = super::bounded_callback_script("collect()", 6);
+        let test = format!(
+            r#"
+            const assert = require('node:assert/strict');
+            const run = collect => eval({});
+            assert.deepEqual(run(() => ["é"]), ["é"]);
+            assert.equal(run(() => ["界"]), null);
+            assert.equal(run(() => ({{ huge: "x".repeat(100000) }})), null);
+            assert.deepEqual(run(() => ({{}})), {{}});
+        "#,
+            serde_json::to_string(&script).unwrap()
+        );
+        assert!(std::process::Command::new("node")
+            .args(["-e", &test])
+            .status()
+            .unwrap()
+            .success());
+    }
+
+    #[test]
+    fn explicit_close_waits_for_provider_creation() {
+        use std::{sync::mpsc, time::Duration};
+        let opening = crate::settings::lock_provider_lifecycle().unwrap();
+        let (started, ready) = mpsc::channel();
+        let (closed, observed) = mpsc::channel();
+        let worker = std::thread::spawn(move || {
+            started.send(()).unwrap();
+            super::close_explicitly(|| {
+                closed.send(()).unwrap();
+                Ok(())
+            })
+        });
+        ready.recv().unwrap();
+        let early = observed.recv_timeout(Duration::from_millis(100));
+        drop(opening);
+        worker.join().unwrap().unwrap();
+        assert_eq!(early, Err(mpsc::RecvTimeoutError::Timeout));
+        observed
+            .try_recv()
+            .expect("close runs after creation releases the lock");
+    }
+
+    #[test]
+    fn failed_child_creation_releases_the_child_and_allows_retry() {
+        use std::cell::{Cell, RefCell};
+        for failure in ["add", "show"] {
+            let events = RefCell::new(Vec::new());
+            let registered = Cell::new(false);
+            let result = super::create_provider_child(
+                "claude",
+                |state| events.borrow_mut().push(state.webview),
+                || {
+                    registered.set(failure == "show");
+                    Err(failure.into())
+                },
+                || {
+                    registered.set(false);
+                    Ok(())
+                },
+            );
+            assert_eq!(result, Err(failure.into()));
+            assert!(!registered.get());
+            assert_eq!(*events.borrow(), ["creating", "none"]);
+        }
+        let events = RefCell::new(Vec::new());
+        let error = super::create_provider_child(
+            "claude",
+            |state| events.borrow_mut().push(state.webview),
+            || Err("show".into()),
+            || Err("close".into()),
+        )
+        .unwrap_err();
+        assert!(error.contains("show") && error.contains("close"));
+        assert_eq!(*events.borrow(), ["creating", "none"]);
+        super::create_provider_child(
+            "claude",
+            |state| assert_eq!(state.webview, "creating"),
+            || Ok(()),
+            || panic!("must preserve a successfully created child"),
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn first_route_can_start_the_engine_when_it_overtakes_hello() {
+        let route = serde_json::json!({"route": "/chat", "bootId": "boot1234"});
+        assert!(super::title_needs_setup(&route, true));
+        assert!(!super::title_needs_setup(&route, false));
+        assert!(!super::title_needs_setup(
+            &serde_json::json!({"dom":"ready"}),
+            true
+        ));
+        assert!(super::title_needs_setup(
+            &serde_json::json!({"dom":"unknown"}),
+            false
+        ));
+    }
+
+    #[tokio::test]
+    async fn failed_hello_submission_retries_once_without_another_title() {
+        for retry_succeeds in [true, false] {
+            let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+            super::push_hello_with_retry(move |retry| {
+                tx.send(retry).unwrap();
+                if retry_succeeds && retry {
+                    Ok(())
+                } else {
+                    Err("eval failed".into())
+                }
+            });
+            assert_eq!(rx.recv().await, Some(false));
+            assert_eq!(rx.recv().await, Some(true));
+            assert_eq!(rx.recv().await, None);
+        }
+    }
+
+    #[test]
+    fn hello_retry_stops_after_close_rotation_reload_or_readiness() {
+        let provider = "chatgpt";
+        let mut guard = super::ProviderRuntime::default();
+        let eligible = |guard: &super::ProviderRuntime| {
+            super::hello_push_is_current(guard, provider, 0, "boot1234")
+        };
+        guard.status_boot.insert(provider.into(), "boot1234".into());
+        guard.states.insert(
+            provider.into(),
+            state_with(provider, "loaded", "unknown", "unknown", false),
+        );
+        assert!(eligible(&guard));
+        guard.title_epoch.insert(provider.into(), 1);
+        assert!(!eligible(&guard));
+        guard.title_epoch.remove(provider);
+        guard.status_boot.insert(provider.into(), "boot5678".into());
+        assert!(!eligible(&guard));
+        guard.status_boot.insert(provider.into(), "boot1234".into());
+        guard.states.get_mut(provider).unwrap().dom = "ready".into();
+        assert!(!eligible(&guard));
+        guard.states.insert(
+            provider.into(),
+            state_with(provider, "none", "unknown", "unknown", false),
+        );
+        assert!(!eligible(&guard));
+    }
+
+    #[test]
+    fn failed_hello_push_does_not_suppress_a_retry() {
+        let mut guard = super::ProviderRuntime::default();
+        let provider = "chatgpt";
+        guard.status_boot.insert(provider.into(), "boot1234".into());
+        let result =
+            super::record_hello_push(&mut guard, provider, "boot1234", Err("eval failed".into()));
+        assert!(!guard.engine_boot.contains_key(provider));
+        assert!(super::can_push_now(&guard, provider));
+        assert!(result.is_err());
+        assert!(super::record_hello_push(&mut guard, provider, "previous", Ok(())).is_err());
+        assert!(!guard.last_push_ms.contains_key(provider));
+        super::record_hello_push(&mut guard, provider, "boot1234", Ok(())).unwrap();
+        assert_eq!(guard.engine_boot[provider], "boot1234");
+        assert!(guard.last_push_ms.contains_key(provider));
+    }
+
+    #[test]
+    fn grok_driver_uses_current_selectors_after_a_hot_update() {
+        let mut adapter = crate::adapters::get_adapter("grok").unwrap();
+        let first = super::build_grok_driver_script(&adapter).unwrap();
+        adapter.adapter_version += 1;
+        adapter.input_selectors = vec!["#refreshed-grok-composer".into()];
+        let second = super::build_grok_driver_script(&adapter).unwrap();
+        assert!(!first.contains("#refreshed-grok-composer"));
+        assert!(second.contains("#refreshed-grok-composer"));
+        assert!(second.contains(&format!(r#""adapterVersion":{}"#, adapter.adapter_version)));
+    }
+
+    #[test]
+    fn chatgpt_keeps_the_sentinel_login_document_in_its_own_webview() {
+        let challenge = url("https://sentinel.openai.com/backend-api/sentinel/frame.html");
+        assert!(challenge_auxiliary_navigation_allowed(
+            "chatgpt", &challenge
+        ));
+        assert!(!crate::adapters::url_allowed_for_provider("chatgpt", &challenge).unwrap());
+        assert!(!crate::adapters::url_allowed_for_sso("chatgpt", &challenge).unwrap());
+        for provider in ["claude", "gemini", "grok", "meta"] {
+            assert!(!challenge_auxiliary_navigation_allowed(
+                provider, &challenge
+            ));
+        }
+        for other in [
+            "http://sentinel.openai.com/",
+            "https://sentinel.openai.com.example.org/",
+            "https://sentinel.openai.com:8443/",
+            "https://login@sentinel.openai.com/",
+            "https://sentinel.openai.com@example.org/",
+            "https://mac-bridge.invalid/",
+        ] {
+            assert!(!challenge_auxiliary_navigation_allowed(
+                "chatgpt",
+                &url(other)
+            ));
+        }
     }
 
     #[test]
@@ -2868,6 +3518,81 @@ mod tests {
     }
 
     #[test]
+    fn shared_sso_requires_plain_https_and_known_hosts() {
+        for provider in ["chatgpt", "claude", "gemini", "grok", "meta"] {
+            for host in [
+                "accounts.google.com",
+                "accounts.youtube.com",
+                "appleid.apple.com",
+                "login.microsoftonline.com",
+                "login.live.com",
+                "github.com",
+                "accounts.google.com.tw",
+                "accounts.google.de",
+            ] {
+                assert!(crate::adapters::url_allowed_for_sso(
+                    provider,
+                    &url(&format!("https://{host}:443/login?state=ok"))
+                )
+                .unwrap());
+                for bad in [
+                    format!("https://user:pass@{host}/"),
+                    format!("https://{host}:8443/"),
+                ] {
+                    assert!(
+                        !crate::adapters::url_allowed_for_sso(provider, &url(&bad)).unwrap(),
+                        "{provider} {bad}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn regional_google_sso_keeps_the_released_shape_rule_over_plain_https() {
+        // Unrecorded regions must keep signing in as they did in v1.9.8.
+        for host in [
+            "accounts.google.fr",
+            "accounts.google.jp",
+            "accounts.google.com.hk",
+            "accounts.google.com.br",
+        ] {
+            assert!(
+                crate::adapters::url_allowed_for_sso(
+                    "grok",
+                    &url(&format!("https://{host}/accounts/SetSID?ssdc=1"))
+                )
+                .unwrap(),
+                "{host}"
+            );
+            for bad in [
+                format!("http://{host}/"),
+                format!("https://user:pass@{host}/"),
+                format!("https://{host}:8443/"),
+            ] {
+                assert!(
+                    !crate::adapters::url_allowed_for_sso("grok", &url(&bad)).unwrap(),
+                    "{bad}"
+                );
+            }
+        }
+        for host in [
+            "accounts.google.net",
+            "accounts.google.com.net",
+            "accounts.google.evil.com",
+            "accounts.google.com.tw.evil.net",
+            "accounts.google.co.uk.evil",
+            "evil.accounts.google.de",
+        ] {
+            assert!(
+                !crate::adapters::url_allowed_for_sso("grok", &url(&format!("https://{host}/")))
+                    .unwrap(),
+                "{host}"
+            );
+        }
+    }
+
+    #[test]
     fn gemini_google_sorry_navigation_is_narrow_and_unmodified() {
         assert!(gemini_sorry_navigation_active(
             "gemini",
@@ -2881,6 +3606,8 @@ mod tests {
         ));
         for value in [
             "https://www.google.com/sorryevil",
+            "https://user:pass@www.google.com/sorry",
+            "https://www.google.com:8443/sorry/index",
             "https://www.google.com/search",
             "https://www.google.com.evil.net/sorry",
             "http://www.google.com/sorry",
@@ -3099,6 +3826,32 @@ mod tests {
     }
 
     #[test]
+    fn live_updates_skip_ineligible_documents_and_only_submit_to_ready_panes() {
+        let ready = state_with("claude", "loaded", "ready", "logged_in", false);
+        let loading = state_with("claude", "creating", "unknown", "unknown", false);
+        let blocked = state_with("grok", "loaded", "unknown", "blocked", false);
+        for state in [&ready, &loading, &blocked] {
+            // Generic eval rejects about:blank, SSO and unadopted Grok boots.
+            assert!(super::live_adapter_target::<()>(state, || Err("ineligible".into())).is_none());
+        }
+        assert_eq!(super::live_adapter_target(&loading, || Ok(1)), None);
+        assert_eq!(super::live_adapter_target(&blocked, || Ok(1)), None);
+        assert_eq!(super::live_adapter_target(&ready, || Ok(1)), Some(1));
+    }
+
+    #[test]
+    fn gemini_can_receive_a_pending_login_fix_on_its_next_ready_status() {
+        let mut state = state_with("gemini", "loaded", "unknown", "blocked", false);
+        let mut pending = Some(7);
+        let mut resolve = || pending.take().ok_or_else(|| "already sent".into());
+        assert_eq!(super::live_adapter_target(&state, &mut resolve), None);
+        state.dom = "ready".into();
+        assert!(!provider_state_allows_control_eval(&state));
+        assert_eq!(super::live_adapter_target(&state, resolve), Some(7));
+        assert!(super::live_adapter_target::<()>(&state, || Err("SSO".into())).is_none());
+    }
+
+    #[test]
     fn control_eval_requires_a_ready_non_challenge_document() {
         assert!(provider_state_allows_control_eval(&state_with(
             "chatgpt",
@@ -3117,6 +3870,185 @@ mod tests {
         assert!(!provider_state_allows_control_eval(&state_with(
             "grok", "loaded", "ready", "blocked", false
         )));
+    }
+
+    #[test]
+    fn title_publication_and_close_are_ordered_even_across_reopen() {
+        use std::{sync::mpsc, time::Duration};
+        let provider = "test-close-during-title";
+        let open = || {
+            runtime().lock().unwrap().states.insert(
+                provider.into(),
+                state_with(provider, "creating", "unknown", "unknown", false),
+            );
+        };
+        open();
+        let (started, ready) = mpsc::channel();
+        let (closed, observed) = mpsc::channel();
+        let worker = super::apply_current_title(provider, 0, Some("boot1234"), |first| {
+            assert!(first);
+            let worker = std::thread::spawn(move || {
+                started.send(()).unwrap();
+                super::retire_provider_state(provider).unwrap();
+                closed.send(()).unwrap();
+            });
+            ready.recv().unwrap();
+            let early = observed.recv_timeout(Duration::from_millis(100));
+            assert!(accept_status_for_session_reset(provider, Some("boot1234")));
+            Some((worker, early))
+        })
+        .unwrap();
+        worker.0.join().unwrap();
+        assert_eq!(worker.1, Err(mpsc::RecvTimeoutError::Timeout));
+        assert_eq!(super::current_state(provider).webview, "none");
+        open();
+        assert!(super::apply_current_title(provider, 0, Some("boot1234"), |_| Some(())).is_none());
+        let mut guard = runtime().lock().unwrap();
+        assert!(!guard.status_boot.contains_key(provider));
+        guard.states.remove(provider);
+        guard.title_epoch.remove(provider);
+    }
+
+    #[test]
+    fn late_challenge_cannot_clear_the_reopened_grok_title() {
+        let _test_guard = GROK_RUNTIME_TEST_LOCK.lock().unwrap();
+        let provider = "grok";
+        let open = |document| {
+            let mut guard = runtime().lock().unwrap();
+            guard.states.insert(
+                provider.into(),
+                state_with(provider, "loaded", "ready", "logged_in", false),
+            );
+            guard.grok_document_epoch.insert(provider.into(), document);
+            guard.grok_app_title_epoch.insert(provider.into(), document);
+        };
+        open(9);
+        let snapshot = super::title_snapshot(provider).unwrap();
+        assert_eq!(
+            grok_document_title_signal(provider, "Just a moment...", &url("https://grok.com/")),
+            GrokDocumentTitleSignal::Challenge
+        );
+        super::retire_grok_document(provider);
+        super::retire_provider_state(provider).unwrap();
+        open(11);
+        let mut published = None;
+        super::set_provider_challenge_blocked(provider, snapshot, |state| published = Some(state));
+        let current = super::grok_app_title_signal_is_current(provider, 11);
+        let mut live = None;
+        super::set_provider_challenge_blocked(
+            provider,
+            super::title_snapshot(provider).unwrap(),
+            |state| live = Some(state),
+        );
+        let cleared = !super::grok_app_title_signal_is_current(provider, 11);
+        let mut guard = runtime().lock().unwrap();
+        guard.states.remove(provider);
+        guard.grok_document_epoch.remove(provider);
+        guard.grok_app_title_epoch.remove(provider);
+        guard.title_epoch.remove(provider);
+        drop(guard);
+        assert!(published.is_none());
+        assert!(current);
+        assert!(cleared);
+        assert_eq!(live.unwrap().login, "blocked");
+    }
+
+    #[test]
+    fn gemini_challenge_accepts_the_live_boot_but_cannot_revive_a_closed_pane() {
+        let provider = "gemini";
+        {
+            let mut guard = runtime().lock().unwrap();
+            guard.states.insert(
+                provider.into(),
+                state_with(provider, "loaded", "ready", "logged_in", false),
+            );
+            guard.status_boot.insert(provider.into(), "boot1234".into());
+        }
+        let snapshot = super::title_snapshot(provider).unwrap();
+        let mut live = None;
+        super::set_provider_challenge_blocked(provider, snapshot.clone(), |state| {
+            live = Some(state)
+        });
+        super::retire_provider_state(provider).unwrap();
+        let mut late = None;
+        super::set_provider_challenge_blocked(provider, snapshot, |state| late = Some(state));
+        let mut guard = runtime().lock().unwrap();
+        guard.states.remove(provider);
+        guard.title_epoch.remove(provider);
+        drop(guard);
+        assert_eq!(live.unwrap().login, "blocked");
+        assert!(late.is_none());
+    }
+
+    #[test]
+    fn first_title_cannot_publish_into_a_closed_pane() {
+        let provider = "test-closed-title";
+        {
+            let mut guard = runtime().lock().unwrap();
+            guard.states.insert(
+                provider.into(),
+                state_with(provider, "none", "unknown", "unknown", false),
+            );
+        }
+        let accepted = super::apply_current_title(provider, 0, Some("boot1234"), |_| Some(()));
+        runtime().lock().unwrap().states.remove(provider);
+        assert!(accepted.is_none());
+    }
+
+    #[tokio::test]
+    async fn first_title_retries_a_lost_callback_and_honors_refusal() {
+        let (late, first) = tokio::sync::oneshot::channel();
+        let result = super::confirm_first_title(Ok(first), || {
+            let (tx, rx) = tokio::sync::oneshot::channel();
+            tx.send(Ok("true".into())).unwrap();
+            Some(Ok(rx))
+        })
+        .await;
+        assert_eq!(result, Some(true));
+        assert!(late.send(Ok("true".into())).is_err());
+
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        tx.send(Ok("false".into())).unwrap();
+        assert_eq!(
+            super::confirm_first_title(Ok(rx), || panic!("must not retry false")).await,
+            Some(false)
+        );
+    }
+
+    #[tokio::test]
+    async fn first_title_distinguishes_no_answer_from_a_retired_document() {
+        let missed = || Err("submission failed".to_string());
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        tx.send(Ok("null".into())).unwrap();
+        assert_eq!(
+            super::confirm_first_title(missed(), || Some(Ok(rx))).await,
+            None
+        );
+        assert_eq!(
+            super::confirm_first_title(missed(), || None).await,
+            Some(false)
+        );
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        drop(tx);
+        let (tx, retry) = tokio::sync::oneshot::channel();
+        tx.send(Ok("false".into())).unwrap();
+        assert_eq!(
+            super::confirm_first_title(Ok(rx), || Some(Ok(retry))).await,
+            Some(false)
+        );
+    }
+
+    #[test]
+    fn late_title_confirmation_cannot_adopt_a_superseded_boot() {
+        let mut guard = super::ProviderRuntime::default();
+        let current = |guard: &super::ProviderRuntime, epoch| {
+            super::title_boot_is_current(guard, "claude", epoch, Some("boot1234"))
+        };
+        assert!(current(&guard, 0));
+        guard.title_epoch.insert("claude".into(), 1);
+        assert!(!current(&guard, 0));
+        guard.status_boot.insert("claude".into(), "boot5678".into());
+        assert!(!current(&guard, 1));
     }
 
     #[test]
@@ -3487,6 +4419,75 @@ mod tests {
         guard.grok_pending_navigation.remove(provider);
         guard.last_push_ms.remove(provider);
         guard.stale_check_sent.remove(provider);
+    }
+
+    #[test]
+    fn control_eval_dispatches_only_to_the_checked_boot() {
+        let mut guard = super::ProviderRuntime::default();
+        let provider = "chatgpt";
+        guard.states.insert(
+            provider.into(),
+            state_with(provider, "loaded", "ready", "logged_in", false),
+        );
+        guard.status_boot.insert(provider.into(), "boot1234".into());
+        for action in ["SEND_MESSAGE", "FILL_DRAFT", "ADAPTER_UPDATE"] {
+            let js = format!(
+                r#"window.__MAC_BRIDGE__ && window.__MAC_BRIDGE__.dispatch({{action:"{action}"}});"#
+            );
+            let script = super::control_eval_script(&guard, provider, &js).unwrap();
+            let test = format!(
+                r#"
+                const assert = require('node:assert/strict');
+                const window = {{}}, calls = [];
+                function run() {{ return eval({}); }}
+                window.__MAC_BRIDGE__ = {{bootId: "changed1", dispatch: msg => calls.push(msg.action)}};
+                assert.equal(run(), false);
+                assert.deepEqual(calls, []);
+                delete window.__MAC_BRIDGE__;
+                assert.equal(run(), false);
+                window.__MAC_BRIDGE__ = {{bootId: "boot1234", dispatch: msg => calls.push(msg.action)}};
+                assert.equal(run(), true);
+                assert.deepEqual(calls, ["{action}"]);
+            "#,
+                serde_json::to_string(&script).unwrap()
+            );
+            assert!(std::process::Command::new("node")
+                .args(["-e", &test])
+                .status()
+                .unwrap()
+                .success());
+        }
+        guard.status_boot.clear();
+        assert!(super::control_eval_script(&guard, provider, "doSomething()").is_err());
+    }
+
+    #[test]
+    fn submitted_dispatch_rejects_only_a_document_mismatch() {
+        for raw in ["true", r#""true""#, "null", "", "unexpected"] {
+            assert!(
+                super::dispatch_result("claude", Ok(raw.into())).is_ok(),
+                "{raw}"
+            );
+        }
+        for raw in ["false", r#""false""#] {
+            assert!(super::dispatch_result("claude", Ok(raw.into())).is_err());
+        }
+    }
+
+    #[tokio::test]
+    async fn missing_callback_does_not_fail_an_already_submitted_dispatch() {
+        let (sender, receiver) = tokio::sync::oneshot::channel();
+        let timeout = super::await_callback(receiver, std::time::Duration::ZERO).await;
+        assert!(timeout.is_err());
+        // The script can still complete after the callback deadline.
+        assert!(sender.send(Ok("true".into())).is_err());
+        assert!(super::dispatch_result("claude", timeout).is_ok());
+
+        let (sender, receiver) = tokio::sync::oneshot::channel();
+        drop(sender);
+        let closed = super::await_callback(receiver, std::time::Duration::from_secs(5)).await;
+        assert!(closed.is_err());
+        assert!(super::dispatch_result("claude", closed).is_ok());
     }
 
     #[test]

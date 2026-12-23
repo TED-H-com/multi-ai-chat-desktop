@@ -128,8 +128,22 @@ describe('ReplayPanel', () => {
       ),
     );
 
+    await vi.waitFor(() => expect(panel.state.busyKey).toBeUndefined());
     propsOf(buttonWithText(panel.render(), t('replay.delete', 'en'))).onClick?.();
     await vi.waitFor(() => expect(host.snapshot.delete).toHaveBeenCalledWith('snapshot-new'));
+  });
+
+  it('identifies an oversized file and lets the user delete it without loading it', async () => {
+    vi.mocked(host.snapshot.list).mockResolvedValue([{ id: 'snapshot-large', oversized: true }]);
+    const panel = new ReplayPanel({});
+    await panel.refreshStoredSnapshots();
+    const tree = panel.render();
+    expect(textOf(tree)).toContain('snapshot-large');
+    expect(textOf(tree)).toContain('64 MiB');
+    expect(propsOf(buttonWithText(tree, t('replay.replay', 'en'))).disabled).toBe(true);
+    propsOf(buttonWithText(tree, t('replay.delete', 'en'))).onClick?.();
+    await vi.waitFor(() => expect(host.snapshot.delete).toHaveBeenCalledWith('snapshot-large'));
+    expect(host.snapshot.load).not.toHaveBeenCalled();
   });
 
   it('asks for the original question and re-invokes replay with the supplied question', async () => {
@@ -153,7 +167,7 @@ describe('ReplayPanel', () => {
 
     const blockedTree = panel.render();
     expect(renderToStaticMarkup(blockedTree)).toContain(t('replay.originalQuestionRequired', 'en'));
-    propsOf(firstElement(blockedTree, (element) => element.type === 'input' && propsOf(element).placeholder === t('replay.originalQuestion', 'en'))).onChange?.({
+    propsOf(firstElement(blockedTree, (element) => element.type === 'textarea' && propsOf(element).placeholder === t('replay.originalQuestion', 'en'))).onChange?.({
       target: { value: 'original question' },
     });
     propsOf(firstElement(panel.render(), (element) => element.type === 'form')).onSubmit?.({ preventDefault: vi.fn() });
@@ -198,6 +212,67 @@ describe('ReplayPanel', () => {
         { replayWithCurrentGraph: true, onSnapshotComplete: undefined, locale: 'en', responseLanguagePolicy: undefined },
       ),
     );
+  });
+
+  it('accepts a multiline original question for a stored snapshot without flattening file blocks', async () => {
+    vi.mocked(replaySnapshot).mockResolvedValueOnce({ ok: false, blocked: 'question-required' });
+    const panel = new ReplayPanel({});
+    await panel.startReplay({ kind: 'stored', snapshotId: 'old' });
+    const question = 'Explain this\n\nfile.txt\n  indented text\nsecond line';
+    const field = firstElement(panel.render(), (element) => element.type === 'textarea');
+    propsOf(field).onChange?.({ target: { value: question } });
+    propsOf(firstElement(panel.render(), (element) => element.type === 'form')).onSubmit?.({ preventDefault: vi.fn() });
+    expect(replaySnapshot).toHaveBeenLastCalledWith({ snapshotId: 'old', question }, expect.anything());
+  });
+
+  it('keeps graph approval with the same redacted snapshot through question entry', async () => {
+    const source = { kind: 'stored' as const, snapshotId: 'old' };
+    vi.mocked(replaySnapshot)
+      .mockResolvedValueOnce({ ok: false, blocked: 'graph-version-mismatch' })
+      .mockResolvedValueOnce({ ok: false, blocked: 'question-required' });
+    const panel = new ReplayPanel({});
+    await panel.startReplay(source);
+    propsOf(buttonWithText(panel.render(), t('replay.replayWithCurrentGraph', 'en'))).onClick?.();
+    await Promise.resolve();
+    propsOf(firstElement(panel.render(), (element) => element.type === 'textarea')).onChange?.({
+      target: { value: 'original question' },
+    });
+    propsOf(firstElement(panel.render(), (element) => element.type === 'form')).onSubmit?.({ preventDefault: vi.fn() });
+    expect(replaySnapshot).toHaveBeenNthCalledWith(3,
+      { snapshotId: 'old', question: 'original question' },
+      expect.objectContaining({ replayWithCurrentGraph: true }),
+    );
+    await Promise.resolve();
+    await panel.startReplay({ kind: 'stored', snapshotId: 'other' });
+    expect(replaySnapshot).toHaveBeenLastCalledWith(
+      { snapshotId: 'other' }, expect.objectContaining({ replayWithCurrentGraph: undefined }),
+    );
+  });
+
+  it('keeps a supplied question through graph approval without prefilling other snapshots', async () => {
+    vi.mocked(replaySnapshot).mockResolvedValueOnce({ ok: false, blocked: 'graph-version-mismatch' });
+    const panel = new ReplayPanel({});
+    await panel.startReplay({ kind: 'stored', snapshotId: 'old' }, { question: 'private question' });
+    propsOf(buttonWithText(panel.render(), t('replay.replayWithCurrentGraph', 'en'))).onClick?.();
+    expect(replaySnapshot).toHaveBeenLastCalledWith(
+      { snapshotId: 'old', question: 'private question' }, expect.objectContaining({ replayWithCurrentGraph: true }),
+    );
+    await Promise.resolve();
+    vi.mocked(replaySnapshot).mockResolvedValue({ ok: false, blocked: 'question-required' });
+    await panel.startReplay({ kind: 'stored', snapshotId: 'one' });
+    propsOf(firstElement(panel.render(), (element) => element.type === 'textarea')).onChange?.({ target: { value: 'private draft' } });
+    await panel.startReplay({ kind: 'stored', snapshotId: 'two' });
+    expect(panel.state.question).toBe('');
+  });
+
+  it('does not settle another workflow when replay is blocked', async () => {
+    vi.mocked(replaySnapshot).mockResolvedValueOnce({ ok: false, blocked: 'busy' });
+    const onReplaySettled = vi.fn();
+    const onReplayWillRun = vi.fn();
+    const panel = new ReplayPanel({ onReplaySettled, onReplayWillRun });
+    await panel.startReplay({ kind: 'last', snapshot: buildSnapshot() });
+    expect(onReplaySettled).not.toHaveBeenCalled();
+    expect(onReplayWillRun).not.toHaveBeenCalled();
   });
 
   it('shows preflight unavailable providers and does not re-invoke replay', async () => {

@@ -42,7 +42,7 @@ jobs:
           persist-credentials: false
 
       - name: Setup pnpm
-        uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413 # v6.1.0
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
 
       - name: Setup Node.js
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
@@ -89,8 +89,10 @@ jobs:
       - name: Verify (typecheck + lint + tests + adapters)
         run: pnpm verify
 
+      # Formatting and clippy are enforced by CI on the commit being tagged. They are not repeated
+      # here so that a lint added by a newer toolchain cannot block a release build.
       - name: Run Rust tests
-        run: cargo test --manifest-path src-tauri/Cargo.toml --lib
+        run: cargo test --locked --manifest-path src-tauri/Cargo.toml --lib
 
       - name: Build Tauri bundle
         run: pnpm tauri build
@@ -178,10 +180,28 @@ jobs:
         with:
           path: artifacts
 
+      # Release asset names replace spaces with dots, so the list uses the names users download.
+      - name: Generate SHA-256 checksums
+        shell: bash
+        run: |
+          set -euo pipefail
+          : > SHA256SUMS.txt
+          while IFS= read -r -d '' file; do
+            name="$(basename "$file")"
+            printf '%s  %s\n' "$(sha256sum "$file" | cut -d' ' -f1)" "${name// /.}" >> SHA256SUMS.txt
+          done < <(find artifacts -type f \( -name '*.exe' -o -name '*.zip' -o -name '*.dmg' -o -name '*.AppImage' \) -print0 | sort -z)
+          if [[ ! -s SHA256SUMS.txt ]]; then
+            echo "No release artifacts found to checksum" >&2
+            exit 1
+          fi
+          cat SHA256SUMS.txt
+
       - name: Create GitHub Release
-        uses: softprops/action-gh-release@efb35369e0ad2afab669f228072c1b0d510eae64 # v3.0.3
+        uses: softprops/action-gh-release@8a0cd651e5b2365bd640854a3fa5dfc70e4875f3 # v3.0.4
         with:
           tag_name: ${{ env.RELEASE_TAG }}
+          # Pin the draft to the tagged commit so it cannot detach from the tag while it is edited.
+          target_commitish: ${{ github.sha }}
           generate_release_notes: true
           # Create a DRAFT release — the maintainer reviews the built artifacts on GitHub and
           # clicks "Publish" manually. The pipeline never auto-publishes.
@@ -192,5 +212,6 @@ jobs:
             artifacts/**/*.zip
             artifacts/**/*.dmg
             artifacts/**/*.AppImage
+            SHA256SUMS.txt
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

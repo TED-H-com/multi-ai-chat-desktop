@@ -35,6 +35,69 @@ interface AdapterConfig {
   };
 }
 
+// The live controls first shipped against v7 of both providers. Newer hot
+// adapters must be able to retire them, including the separate activity checks.
+function usesGrokLiveControls(config: AdapterConfig): boolean {
+  return config.provider === 'grok' && [7, 8].includes(config.adapterVersion);
+}
+
+function usesChatGptLiveControls(config: AdapterConfig): boolean {
+  return config.provider === 'chatgpt' && [7, 8, 9].includes(config.adapterVersion);
+}
+
+// Resolve live controls once for both capture and diagnostics.
+function effectiveAdapter(config: AdapterConfig): AdapterConfig {
+  if (usesGrokLiveControls(config)) {
+    return {
+      ...config,
+      inputSelectors: [...GROK_LIVE_TEXTAREA_SELECTORS, ...config.inputSelectors],
+      loginDetectors: [...config.loginDetectors, ...GROK_LIVE_TEXTAREA_SELECTORS],
+    };
+  }
+  if (usesChatGptLiveControls(config)) {
+    if (config.adapterVersion !== 9) {
+      return {
+        ...config,
+        sendButtonSelectors: [...config.sendButtonSelectors, CHATGPT_SUBMIT_BUTTON, CHATGPT_SEND_MESSAGE_BUTTON],
+      };
+    }
+    return {
+      ...config,
+      sendButtonSelectors: [...config.sendButtonSelectors, ...CHATGPT_LIVE_SEND_BUTTON_SELECTORS],
+      responseSelectors: [
+        ...config.responseSelectors,
+        '[data-testid="assistant-message"]:not([data-markdown-text-tone="tertiary"])',
+        '[data-testid^="conversation-turn-"] [data-turn="assistant"] .markdown',
+        '[data-testid^="conversation-turn-"] [data-role="assistant"] .markdown',
+      ],
+      stopButtonSelectors: [...(config.stopButtonSelectors ?? []), 'button[data-testid="composer-stop-button"]'],
+    };
+  }
+  if (config.provider === 'meta' && config.adapterVersion === 3) {
+    const hydrated = [
+      '[data-testid="composer-input"][contenteditable="true"]',
+      'textarea[data-testid="composer-input"]',
+      'input[data-testid="composer-input"]',
+    ];
+    return {
+      ...config,
+      inputSelectors: [...hydrated, ...config.inputSelectors],
+      loginDetectors: [...hydrated, ...config.loginDetectors],
+    };
+  }
+  // Adapter v6 names the transcript body but not the bare reply-text body: the v1.9.8 engine reads
+  // the last match, so that selector would cut a transcript reply down to its last fragment there.
+  // Here a transcript root takes precedence over its nested reply-text fragments.
+  if (config.provider === 'claude' && [5, 6].includes(config.adapterVersion)) {
+    const bodies = [
+      '[data-testid="assistant-message"] [data-transcript-engine-root]',
+      '[data-testid="assistant-message"] [data-perf-reply-text]',
+    ].filter((selector) => !config.responseSelectors.includes(selector));
+    return { ...config, responseSelectors: [...config.responseSelectors, ...bodies] };
+  }
+  return config;
+}
+
 interface MacEngineState {
   bootId: string;
   adapterVersion: number;
@@ -70,9 +133,13 @@ const CHATGPT_USER_MESSAGE_SELECTORS = [
   '[data-user-message-bubble]',
 ];
 const CHATGPT_USER_MESSAGE_SELECTOR = CHATGPT_USER_MESSAGE_SELECTORS.join(', ');
+const CHATGPT_SUBMIT_BUTTON = 'button[data-testid="composer-submit-button"]';
+const CHATGPT_SEND_MESSAGE_BUTTON = 'button[aria-label="Send message"]';
 const CHATGPT_LIVE_SEND_BUTTON_SELECTORS = [
-  'button[data-testid="composer-submit-button"]',
-  'button[aria-label="Send message"]',
+  CHATGPT_SUBMIT_BUTTON,
+  'button[id="composer-submit-button"]:not([data-testid="composer-stop-button"])',
+  'button[data-testid="composer-send-button"]',
+  CHATGPT_SEND_MESSAGE_BUTTON,
 ];
 const CHATGPT_COLLAPSED_PROMPT_MIN_SOURCE_CHARS = 512;
 const CHATGPT_COLLAPSED_PROMPT_MIN_VISIBLE_CHARS = 80;
@@ -129,6 +196,15 @@ const CHATGPT_STRONG_ACTIVITY_SELECTORS = [
   '[class*="loading-shimmer"]',
 ];
 const CHATGPT_PROGRESS_SELECTORS = ['[role="progressbar"]', 'progress'];
+const REPLY_ACTIONS = '.turn-action-controls, [data-testid$="-action-button"]';
+const CHATGPT_ACTIONS_AND_THINKING = [
+  '[data-markdown-text-tone="tertiary"]',
+  '[data-testid="thinking-status"]',
+  REPLY_ACTIONS,
+].join(', ');
+const CHATGPT_REPLY_OMISSIONS = `${CHATGPT_ACTIONS_AND_THINKING}, [role="status"]`;
+const META_HIDDEN = '.hidden, [hidden], [aria-hidden="true"]';
+const META_THINKING_STATUS = '[data-testid="thinking-status"]';
 const CHATGPT_EXTERNAL_STATUS_SELECTORS = ['[role="status"]'];
 const CHATGPT_EXTERNAL_LIVE_REGION_SELECTORS = ['[aria-live]'];
 const CHATGPT_VERIFIED_SIDECAR_SELECTORS = ['[data-testid*="thinking"]', '[data-testid*="reasoning"]'];
@@ -192,6 +268,7 @@ interface ChatGptTerminalGateState {
 
 interface ResponseCandidate {
   element: Element;
+  tail: Element;
   text: string;
 }
 
@@ -289,12 +366,13 @@ class InactiveSendOperationError extends Error {
   let responseBaselineEls = new Set<Element>();
   let responseBaselineTextCounts = new Map<string, number>();
   let waitingForResponse = false;
+  let passivelyCancelled = false;
   let responseGeneration = 0;
   let activeResponseGeneration = 0;
   let nextSendOperation = 0;
   let activeSendOperation: number | undefined;
-  let draftStaging = false;
   let lastResponseText = '';
+  let lastMetaOwner: Element | null = null;
   let lastCompletionActivityAt = 0;
   let lastGrokThinking: boolean | undefined;
   let pendingPromptText = '';
@@ -319,7 +397,7 @@ class InactiveSendOperationError extends Error {
     collect(adapterJson: unknown, appVersion: string) {
       try {
         const adapter = typeof adapterJson === 'string' ? JSON.parse(adapterJson) : adapterJson;
-        return buildReportDigest(adapter as Parameters<typeof buildReportDigest>[0], {
+        return buildReportDigest(effectiveAdapter(adapter), {
           href: location.href,
           appVersion,
           querySelectorAll: (selector: string) =>
@@ -374,13 +452,17 @@ class InactiveSendOperationError extends Error {
       return;
     }
     if (message.action === 'FILL_DRAFT' && (!adapter || !message.provider || message.provider === adapter.provider)) {
-      if (!beginFillOperation(message.provider)) return;
-      if (abortAutomationForChallenge(message.provider, false, 'fill')) {
-        releaseFillOperation();
-        return;
-      }
+      const operation = beginSendOperation(message.provider, 'fill');
+      if (operation === undefined) return;
       const payload = message.payload as { text?: string } | undefined;
-      void fillDraft(payload?.text ?? '', message.provider).finally(releaseFillOperation);
+      void fillDraft(payload?.text ?? '', message.provider, operation).finally(() => releaseSendOperation(operation));
+      return;
+    }
+    if (message.action === 'CANCEL_WORKFLOW' && (!adapter || !message.provider || message.provider === adapter.provider)) {
+      // Timeout/Skip abandons capture only. Explicit Stop uses the separate stop() click path.
+      if (waitingForResponse) passivelyCancelled = true;
+      cancelResponseWait();
+      activeSendOperation = undefined;
       return;
     }
     if (message.action === 'CHECK_STATUS') {
@@ -388,15 +470,48 @@ class InactiveSendOperationError extends Error {
     }
   });
 
-  function installAdapter(next: AdapterConfig) {
-    const state = window.__MAC_ENGINE__ as MacEngineState;
-    if (adapter && next.adapterVersion < adapter.adapterVersion) return;
-    adapter = next;
-    state.adapterVersion = next.adapterVersion;
-    if (statusInterval !== undefined) window.clearInterval(statusInterval);
-    reportStatus();
-    statusInterval = window.setInterval(reportStatus, timing('statusIntervalMs', 10_000));
-    observeResponses();
+  function installAdapter(next: AdapterConfig & { hostRevision?: number }) {
+    try {
+      const state = window.__MAC_ENGINE__ as MacEngineState;
+      // A newer host installation can explicitly switch sources or downgrade.
+      const current = (adapter as typeof next | undefined)?.hostRevision ?? 0;
+      const revision = next.hostRevision ?? 0;
+      if (adapter && (revision < current || (revision === current && next.adapterVersion < adapter.adapterVersion))) return;
+      // Unsupported fallback syntax must not disable a usable adapter on reload.
+      // Probe detached from the live transcript and preserve fallback order.
+      const candidate = effectiveAdapter(next);
+      const probe = document.createElement('div');
+      const supported = (detector: Detector) => {
+        try {
+          probe.querySelector(typeof detector === 'string' ? detector : detector.selector);
+          return true;
+        } catch {
+          return false;
+        }
+      };
+      const inputSelectors = candidate.inputSelectors.filter(supported);
+      const responseSelectors = candidate.responseSelectors.filter(supported);
+      const loginDetectors = candidate.loginDetectors.filter(supported);
+      if (!inputSelectors.length || !responseSelectors.length || !loginDetectors.length) {
+        logEngine('adapter update rejected: no usable input, response or login selector');
+        return;
+      }
+      probe.querySelectorAll(responseSelectors.join(', '));
+      adapter = {
+        ...candidate, inputSelectors, responseSelectors, loginDetectors,
+        sendButtonSelectors: candidate.sendButtonSelectors.filter(supported),
+        loggedOutDetectors: candidate.loggedOutDetectors?.filter(supported),
+        thinkingDetectors: candidate.thinkingDetectors?.filter(supported),
+        stopButtonSelectors: candidate.stopButtonSelectors?.filter(supported),
+      };
+      state.adapterVersion = next.adapterVersion;
+      if (statusInterval !== undefined) window.clearInterval(statusInterval);
+      reportStatus();
+      statusInterval = window.setInterval(reportStatus, timing('statusIntervalMs', 10_000));
+      observeResponses();
+    } catch {
+      logEngine('adapter installation failed');
+    }
   }
 
   function queryFirst(selectors: string[] = []): Element | null {
@@ -485,13 +600,15 @@ class InactiveSendOperationError extends Error {
       !html.hasAttribute('readonly') &&
       html.getAttribute('aria-readonly') !== 'true' &&
       !html.inert &&
-      !element.closest('[inert]')
+      !element.closest(
+        '[inert], [disabled], [data-disabled="true"], [readonly], [aria-readonly="true"], [aria-disabled="true"], [aria-hidden="true"]',
+      )
     );
   }
 
   function queryInput(activeAdapter: AdapterConfig): Element | null {
     if (activeAdapter.provider === 'grok') {
-      return queryLastVisible([...GROK_LIVE_TEXTAREA_SELECTORS, ...activeAdapter.inputSelectors]);
+      return queryLastVisible(activeAdapter.inputSelectors);
     }
     if (activeAdapter.provider === 'meta') {
       return queryFirstUsable(activeAdapter.inputSelectors);
@@ -499,13 +616,20 @@ class InactiveSendOperationError extends Error {
     return queryFirst(activeAdapter.inputSelectors);
   }
 
+  function visibleStopButton(activeAdapter: AdapterConfig): Element | null {
+    const liveGrokButton =
+      usesGrokLiveControls(activeAdapter) ? queryFirstVisible([GROK_LIVE_STOP_BUTTON_SELECTOR]) : null;
+    return liveGrokButton ?? queryFirstVisible(activeAdapter.stopButtonSelectors);
+  }
+
   function stop() {
     try {
       if (adapter && !abortAutomationForChallenge(adapter.provider, false, 'stop')) {
-        const liveGrokButton =
-          adapter.provider === 'grok' ? queryFirstVisible([GROK_LIVE_STOP_BUTTON_SELECTOR]) : null;
-        const button = liveGrokButton ?? queryFirstVisible(adapter.stopButtonSelectors ?? []);
-        (button as HTMLElement | null)?.click?.();
+        const button = visibleStopButton(adapter);
+        if (button && typeof (button as HTMLElement).click === 'function') {
+          (button as HTMLElement).click();
+          passivelyCancelled = false;
+        }
       }
     } catch {
       // best effort
@@ -514,7 +638,6 @@ class InactiveSendOperationError extends Error {
       // page-side generation too, or beginSendOperation() rejects every later Retry until reload.
       cancelResponseWait();
       activeSendOperation = undefined;
-      draftStaging = false;
     }
   }
 
@@ -553,7 +676,7 @@ class InactiveSendOperationError extends Error {
       login = 'logged_out';
     } else if (
       hasDetector(adapter.loginDetectors) ||
-      (adapter.provider === 'grok' &&
+      (usesGrokLiveControls(adapter) &&
         (queryInput(adapter) !== null || queryFirstVisible([GROK_LIVE_STOP_BUTTON_SELECTOR]) !== null))
     ) {
       login = 'logged_in';
@@ -591,29 +714,14 @@ class InactiveSendOperationError extends Error {
     return true;
   }
 
-  function beginSendOperation(providerHint?: AIProvider): number | undefined {
-    if (activeSendOperation !== undefined || draftStaging || waitingForResponse) {
-      logEngine(`${providerHint ?? adapter?.provider ?? 'provider'} send rejected: response in flight`);
+  function beginSendOperation(providerHint: AIProvider | undefined, action: 'send' | 'fill' = 'send'): number | undefined {
+    if (activeSendOperation !== undefined || waitingForResponse) {
+      logEngine(`${providerHint ?? adapter?.provider ?? 'provider'} ${action} rejected: response in flight`);
       return undefined;
     }
     nextSendOperation += 1;
     activeSendOperation = nextSendOperation;
     return nextSendOperation;
-  }
-
-  function beginFillOperation(providerHint?: AIProvider): boolean {
-    if (activeSendOperation !== undefined || draftStaging || waitingForResponse) {
-      logEngine(`${providerHint ?? adapter?.provider ?? 'provider'} fill rejected: response in flight`);
-      return false;
-    }
-    draftStaging = true;
-    return true;
-  }
-
-  function releaseFillOperation() {
-    void Promise.resolve().then(() => {
-      draftStaging = false;
-    });
   }
 
   function isActiveSendOperation(sendOperation: number): boolean {
@@ -630,19 +738,12 @@ class InactiveSendOperationError extends Error {
 
   async function stageDraftForResponse(
     text: string,
-    providerHint?: AIProvider,
-    challengeErrorAsDone = true,
-    sendOperation?: number,
+    providerHint: AIProvider | undefined,
+    operation: 'send' | 'fill',
+    sendOperation: number,
   ): Promise<{ activeAdapter: AdapterConfig; input: Element; injectionStartedAt: number } | undefined> {
-    if (sendOperation !== undefined && !isActiveSendOperation(sendOperation)) return undefined;
-    if (
-      abortAutomationForChallenge(
-        providerHint,
-        challengeErrorAsDone,
-        challengeErrorAsDone ? 'send' : 'fill',
-        sendOperation,
-      )
-    ) {
+    if (!isActiveSendOperation(sendOperation)) return undefined;
+    if (abortAutomationForChallenge(providerHint, true, operation, sendOperation)) {
       return undefined;
     }
     const activeAdapter = adapter;
@@ -654,33 +755,27 @@ class InactiveSendOperationError extends Error {
       intervalMs: SELECTOR_RETRY_INTERVAL_MS,
       timeoutMs: INPUT_SELECTOR_TIMEOUT_MS,
     });
-    if (sendOperation !== undefined && !isActiveSendOperation(sendOperation)) return undefined;
+    if (!isActiveSendOperation(sendOperation)) return undefined;
     if (!input) {
       doneWithError(`${activeAdapter.provider} input element not found`, activeAdapter.provider, sendOperation);
       return undefined;
     }
-    if (
-      abortAutomationForChallenge(
-        activeAdapter.provider,
-        challengeErrorAsDone,
-        challengeErrorAsDone ? 'send' : 'fill',
-        sendOperation,
-      )
-    ) {
+    if (abortAutomationForChallenge(activeAdapter.provider, true, operation, sendOperation)) {
       return undefined;
     }
-    if (sendOperation !== undefined && rejectSendWhileProviderGenerating(activeAdapter.provider, sendOperation)) {
+    if (operation === 'send' && rejectSendWhileProviderGenerating(activeAdapter.provider, sendOperation)) {
       return undefined;
     }
 
     const existingResponses = document.querySelectorAll(activeAdapter.responseSelectors.join(', '));
-    lastSeenResponseEl = existingResponses.length > 0 ? existingResponses[existingResponses.length - 1] : null;
+    lastSeenResponseEl = existingResponses[existingResponses.length - 1] ?? null;
     responseBaselineEls = new Set(existingResponses);
-    responseBaselineTextCounts = countResponseTextKeys(Array.from(existingResponses));
+    responseBaselineTextCounts = countResponseTextKeys(responseGroups(existingResponses));
     responseGeneration += 1;
     activeResponseGeneration = responseGeneration;
     waitingForResponse = true;
     lastResponseText = '';
+    lastChunkTime = -Infinity;
     lastCompletionActivityAt = Date.now();
     pendingPromptText = text;
     chatGptPreSendUserTurns = matchingChatGptUserTurns(activeAdapter, text);
@@ -693,19 +788,11 @@ class InactiveSendOperationError extends Error {
     startResponsePolling();
 
     const injectionStartedAt = Date.now();
-    const operation = challengeErrorAsDone ? 'send' : 'fill';
     const assertCanMutate = () => {
-      if (sendOperation !== undefined && !isActiveSendOperation(sendOperation)) {
+      if (!isActiveSendOperation(sendOperation)) {
         throw new InactiveSendOperationError();
       }
-      if (
-        abortAutomationForChallenge(
-          activeAdapter.provider,
-          challengeErrorAsDone,
-          operation,
-          sendOperation,
-        )
-      ) {
+      if (abortAutomationForChallenge(activeAdapter.provider, true, operation, sendOperation)) {
         throw new ChallengeActiveError();
       }
     };
@@ -717,12 +804,11 @@ class InactiveSendOperationError extends Error {
       await syncFillTitleTurn();
       assertCanMutate();
       await inputStrategies[activeAdapter.inputStrategy](input, text, assertCanMutate);
-      emitComposerFill('done', fillChars, Math.max(0, Date.now() - fillStartedAt));
       assertCanMutate();
+      emitComposerFill('done', fillChars, Math.max(0, Date.now() - fillStartedAt));
       assertInputLanded(input, text, activeAdapter.inputStrategy);
     } catch (error) {
       if (error instanceof ChallengeActiveError) {
-        if (!challengeErrorAsDone) cancelResponseWait();
         return undefined;
       }
       if (error instanceof InactiveSendOperationError) {
@@ -740,7 +826,7 @@ class InactiveSendOperationError extends Error {
   }
 
   async function sendMessage(text: string, providerHint: AIProvider | undefined, sendOperation: number) {
-    const staged = await stageDraftForResponse(text, providerHint, true, sendOperation);
+    const staged = await stageDraftForResponse(text, providerHint, 'send', sendOperation);
     if (!staged) return;
     if (!isActiveSendOperation(sendOperation)) return;
     const { activeAdapter, input, injectionStartedAt } = staged;
@@ -760,8 +846,8 @@ class InactiveSendOperationError extends Error {
     }, preSendDelayMs);
   }
 
-  async function fillDraft(text: string, providerHint?: AIProvider) {
-    const staged = await stageDraftForResponse(text, providerHint, false);
+  async function fillDraft(text: string, providerHint: AIProvider | undefined, operation: number) {
+    const staged = await stageDraftForResponse(text, providerHint, 'fill', operation);
     if (!staged) return;
     logEngine(`${staged.activeAdapter.provider} fill: draft staged, awaiting native send`);
   }
@@ -1271,6 +1357,58 @@ class InactiveSendOperationError extends Error {
     }
   }
 
+  // querySelectorAll visits each subtree contiguously, parent first. Keep every
+  // match in the group so a remount can be recognized at any matching depth.
+  function responseGroups(matches: NodeListOf<Element>, exclude?: Set<Element>): Element[][] {
+    const groups: Element[][] = [];
+    let group: Element[] | undefined;
+    for (const match of matches) {
+      // A new body can appear inside a placeholder or a reused history wrapper.
+      if (exclude?.has(match)) continue;
+      if (!group || !group[0].contains(match)) {
+        group = [];
+        groups.push(group);
+      }
+      group.push(match);
+    }
+    return groups;
+  }
+
+  function readResponseGroup(group: Element[]): ResponseCandidate | null {
+    // The common path ends just before the first match that excludes the
+    // last one. Reading any deeper would drop a sibling after a fork.
+    const last = group[group.length - 1];
+    let deepest = 0;
+    while (deepest + 1 < group.length && group[deepest + 1].contains(last)) deepest += 1;
+    // A reply-text fragment can leave code or prose unmarked beside it. Keep
+    // the narrower legacy font body when there are no such fragments.
+    if (adapter?.provider === 'claude' && [5, 6].includes(adapter.adapterVersion)) {
+      const transcript = group.findIndex(element => element.hasAttribute('data-transcript-engine-root'));
+      if (transcript >= 0 && transcript < deepest && group.some(element => element.hasAttribute('data-perf-reply-text'))) {
+        deepest = transcript;
+      }
+    }
+    // A fork needs the common ancestor for text, but an action inside that
+    // ancestor can precede the final body. Skip empty trailing placeholders.
+    let tail: Element | undefined;
+    if (adapter?.provider === 'chatgpt') {
+      for (let index = group.length - 1; index > deepest; index -= 1) {
+        const body = group[index];
+        if (!isUserMessageElement(body) && extractResponseText(body)) {
+          tail = body;
+          break;
+        }
+      }
+    }
+    for (let index = deepest; index >= 0; index -= 1) {
+      const element = group[index];
+      if (isUserMessageElement(element)) continue;
+      const text = extractResponseText(element);
+      if (text) return { element, tail: tail ?? element, text };
+    }
+    return null;
+  }
+
   function getLatestResponseText(): string | null {
     return getLatestResponseCandidate()?.text ?? null;
   }
@@ -1282,16 +1420,27 @@ class InactiveSendOperationError extends Error {
     // A missing anchor used to hard-stop ChatGPT reads. After generation has been seen, fall
     // through to the baseline filters below instead of staying silent.
     if (adapter.provider === 'chatgpt' && !chatGptAnchor && !chatGptMayReadResponseWithoutAnchor()) return null;
-    const responseEls = Array.from(document.querySelectorAll(adapter.responseSelectors.join(', ')));
-    if (responseEls.length === 0) return null;
-    for (let index = responseEls.length - 1; index >= 0; index -= 1) {
-      const response = responseEls[index];
-      if (chatGptAnchor && !elementFollows(chatGptAnchor, response)) continue;
-      if (!chatGptAnchor && waitingForResponse && responseBaselineEls.has(response)) continue;
-      if (isUserMessageElement(response)) continue;
-      const text = extractResponseText(response);
-      if (!chatGptAnchor && waitingForResponse && text && !responseTextIsBeyondBaseline(text, responseEls)) continue;
-      if (text && !isLikelyPromptEcho(text, pendingPromptText)) return { element: response, text };
+    const matches = document.querySelectorAll(adapter.responseSelectors.join(', '));
+    const useBaseline = !chatGptAnchor && waitingForResponse;
+    const groups = responseGroups(matches, useBaseline ? responseBaselineEls : undefined);
+    let currentCounts: Map<string, number> | undefined;
+    for (let index = groups.length - 1; index >= 0; index -= 1) {
+      const group = groups[index];
+      if (chatGptAnchor && !elementFollows(chatGptAnchor, group[0])) continue;
+      const candidate = readResponseGroup(group);
+      if (!candidate) continue;
+      const { text } = candidate;
+      if (useBaseline) {
+        const key = compactVisibleText(text);
+        const baseline = responseBaselineTextCounts.get(key);
+        if (baseline !== undefined) {
+          // A remount can replace every node at once. Count duplicate answers once per
+          // DOM sample, only when a candidate actually collides with the baseline.
+          currentCounts ??= countResponseTextKeys(responseGroups(matches));
+          if ((currentCounts.get(key) ?? 0) <= baseline) continue;
+        }
+      }
+      if (!isLikelyPromptEcho(text, pendingPromptText)) return candidate;
     }
     return null;
   }
@@ -1307,18 +1456,35 @@ class InactiveSendOperationError extends Error {
   }
 
   function extractResponseText(response: Element): string | null {
-    const text = serializeResponseText(response);
+    // Serialize the whole row. Meta can interleave plain prose, markdown and
+    // code blocks, with a hidden preview alongside the expanded code.
+    const meta = adapter?.provider === 'meta';
+    const chatGpt = adapter?.provider === 'chatgpt';
+    const omitSelector = meta ? `.hidden, [hidden], ${META_THINKING_STATUS}`
+      : chatGpt ? CHATGPT_REPLY_OMISSIONS
+      : adapter?.provider === 'grok' ? '.thinking-container' : undefined;
+    if (!chatGpt && omitSelector && response.closest(omitSelector)) return null;
+    if (chatGpt && response.closest(CHATGPT_ACTIONS_AND_THINKING)) return null;
+    // A live region can wrap the entire answer. Filter its internal status rows only.
+    const text = serializeResponseText(response, omitSelector, chatGpt ? isChatGptCopyControl : undefined);
     if (text) return text;
-    const responseTag = typeof response.tagName === 'string' ? response.tagName.toUpperCase() : '';
-    const asset = ['IMG', 'CANVAS', 'VIDEO'].includes(responseTag)
-      ? response
-      : response.querySelector?.('img, canvas, video') ?? null;
+    if (meta) {
+      // The thinking row can be a sibling of the matched assistant body.
+      const row = response.closest('[data-message-item]') ?? response;
+      if (queryFirstVisibleWithin(row, [META_THINKING_STATUS], status =>
+        !status.closest(META_HIDDEN) && hasDisplayedText(status))) return null;
+    }
+    const asset = meta ? loadedGeneratedMedia(response, omitSelector) : responseMedia(response, omitSelector)[0];
     if (!asset) return null;
     const alt = asset instanceof HTMLImageElement ? asset.alt.trim() : '';
     return alt ? `[Image generated: ${alt}]` : '[Image generated]';
   }
 
-  function loadedGeneratedMedia(response: Element): Element | null {
+  function isChatGptCopyControl(element: Element): boolean {
+    return element.matches?.('div[role="button"]') && element.textContent?.trim() === 'Copy';
+  }
+
+  function responseMedia(response: Element, omitSelector?: string): Element[] {
     const responseTag = typeof response.tagName === 'string' ? response.tagName.toUpperCase() : '';
     const candidates: Element[] = ['IMG', 'CANVAS', 'VIDEO'].includes(responseTag) ? [response] : [];
     for (const media of Array.from(response.querySelectorAll?.('img, canvas, video') ?? [])) {
@@ -1326,7 +1492,27 @@ class InactiveSendOperationError extends Error {
     }
     const first = response.querySelector?.('img, canvas, video') ?? null;
     if (first && !candidates.includes(first)) candidates.push(first);
-    return candidates.find((media) => isElementVisible(media) && generatedMediaIsLoaded(media)) ?? null;
+    // A completed image can coexist with an empty status row and its spinner.
+    if (!omitSelector) return candidates;
+    if (adapter?.provider === 'grok') return candidates.filter(media => !media.closest(omitSelector));
+    // Prefer standalone assets to control icons, but a zoom button can be the
+    // only container for a generated image. Use the same order for completion.
+    const standalone: Element[] = [];
+    const clickable: Element[] = [];
+    for (const media of candidates) {
+      if (media.closest('[aria-hidden="true"], [hidden]')) continue;
+      const omitted = media.closest(`${omitSelector}, ${REPLY_ACTIONS}, [role="status"]`);
+      if (omitted && response.contains(omitted)) continue;
+      const button = media.closest('button, [role="button"]');
+      if (button && adapter?.provider === 'chatgpt' && isChatGptCopyControl(button)) continue;
+      (button ? clickable : standalone).push(media);
+    }
+    return [...standalone, ...clickable];
+  }
+
+  function loadedGeneratedMedia(response: Element, omitSelector = CHATGPT_REPLY_OMISSIONS): Element | null {
+    return responseMedia(response, omitSelector)
+      .find((media) => isElementVisible(media) && generatedMediaIsLoaded(media)) ?? null;
   }
 
   function generatedMediaIsLoaded(media: Element): boolean {
@@ -1349,7 +1535,7 @@ class InactiveSendOperationError extends Error {
     const signal = TURN_COMPLETION_SIGNALS.chatgpt;
     const copyMarker = signal
       ? queryFirstVisibleWithin(turn, [signal.complete], (control) =>
-          !isUserMessageElement(control) && completionControlCounts(response.element, control),
+          !isUserMessageElement(control) && completionControlCounts(response.tail, control),
         )
       : null;
     if (copyMarker) return copyMarker;
@@ -1447,7 +1633,9 @@ class InactiveSendOperationError extends Error {
 
   function chatGptHasStrongActivity(turn?: Element | null): boolean {
     const activeTurn = turn ?? latestChatGptTurn();
-    if (queryFirstVisible(CHATGPT_STRONG_STOP_SELECTORS)) return true;
+    const stopSelectors = adapter?.provider === 'chatgpt' && !usesChatGptLiveControls(adapter)
+      ? adapter.stopButtonSelectors : CHATGPT_STRONG_STOP_SELECTORS;
+    if (queryFirstVisible(stopSelectors)) return true;
     if (activeTurn && queryFirstVisibleWithin(activeTurn, CHATGPT_STRONG_ACTIVITY_SELECTORS)) return true;
     if (activeTurn && chatGptTurnHasActiveProgress(activeTurn)) return true;
     if (chatGptHasPlainActivityLabel(activeTurn)) return true;
@@ -1630,9 +1818,11 @@ class InactiveSendOperationError extends Error {
   }
 
   function providerStillGeneratingBeforeSend(providerHint?: AIProvider): boolean {
-    if (!adapter || adapter.provider !== 'chatgpt') return false;
+    if (!adapter) return false;
     if (providerHint && providerHint !== adapter.provider) return false;
-    return chatGptHasStrongActivity();
+    // Passive indicators like a completed progress bar can outlive the abandoned turn.
+    if (passivelyCancelled && visibleStopButton(adapter)) return true;
+    return adapter.provider === 'chatgpt' && chatGptHasStrongActivity();
   }
 
   function rejectSendWhileProviderGenerating(providerHint: AIProvider | undefined, sendOperation: number): boolean {
@@ -1689,8 +1879,10 @@ class InactiveSendOperationError extends Error {
   }
 
   function isThinking(): boolean {
-    if (hasDetector(adapter?.thinkingDetectors)) return true;
-    return adapter?.provider === 'grok' && queryFirstVisible([GROK_LIVE_STOP_BUTTON_SELECTOR]) !== null;
+    const thinking = hasDetector(adapter?.thinkingDetectors)
+      || Boolean(adapter && usesGrokLiveControls(adapter) && queryFirstVisible([GROK_LIVE_STOP_BUTTON_SELECTOR]));
+    if (!thinking) passivelyCancelled = false;
+    return thinking;
   }
 
   // Response completion asks this instead of isThinking(). The split is deliberate: sendStarted()
@@ -1705,8 +1897,34 @@ class InactiveSendOperationError extends Error {
     );
   }
 
+  // textContent also returns a label the page has hidden.
+  function hasDisplayedText(element: Element): boolean {
+    return Array.from(element.childNodes).some(node => {
+      if (node.nodeType === 3) return Boolean(node.textContent?.trim());
+      if (node.nodeType !== 1) return false;
+      const child = node as Element;
+      return !child.matches(META_HIDDEN) && isElementVisible(child) && hasDisplayedText(child);
+    });
+  }
+
   function lastTurnIncomplete(): boolean {
     if (!waitingForResponse || !adapter || !lastResponseText) return false;
+    if (adapter.provider === 'meta') {
+      const response = getLatestResponseCandidate()?.element;
+      // The body can temporarily disappear while its owner is still streaming.
+      const row = response?.closest('[data-message-item]') ?? response ?? lastMetaOwner;
+      if (!row || !elementIsInDocument(row)) return false;
+      // The body can finish before its owner or a later fragment in the same row.
+      return [row, ...row.querySelectorAll('[data-streaming-state]')].some(element => {
+        if (element !== row) {
+          if (element.closest(META_HIDDEN)) return false;
+          const status = element.closest(META_THINKING_STATUS);
+          if (status && (status !== element || !isElementVisible(status) || !hasDisplayedText(status))) return false;
+        }
+        const state = element.getAttribute('data-streaming-state');
+        return Boolean(state && state !== 'DONE');
+      });
+    }
     const signal = TURN_COMPLETION_SIGNALS[adapter.provider];
     if (!signal) return false;
     const response = getLatestResponseCandidate();
@@ -1717,8 +1935,7 @@ class InactiveSendOperationError extends Error {
 
   function failIfTurnCompletionTimedOut(expectedGeneration: number): boolean {
     const thinking = isThinking();
-    const completionTurn = currentChatGptCompletionTurn();
-    const strongTurnActivity = chatGptHasStrongActivity(completionTurn);
+    const strongTurnActivity = adapter?.provider === 'chatgpt' && chatGptHasStrongActivity(currentChatGptCompletionTurn());
     if (thinking || strongTurnActivity) {
       lastCompletionActivityAt = Date.now();
     }
@@ -1726,11 +1943,12 @@ class InactiveSendOperationError extends Error {
       !waitingForResponse ||
       expectedGeneration !== activeResponseGeneration ||
       !adapter ||
-      !TURN_COMPLETION_SIGNALS[adapter.provider] ||
+      (adapter.provider !== 'meta' && !TURN_COMPLETION_SIGNALS[adapter.provider]) ||
       !lastResponseText ||
       thinking ||
       strongTurnActivity ||
-      Date.now() - lastCompletionActivityAt < TURN_COMPLETION_CONFIRM_TIMEOUT_MS
+      Date.now() - lastCompletionActivityAt < TURN_COMPLETION_CONFIRM_TIMEOUT_MS ||
+      (adapter.provider === 'meta' && !lastTurnIncomplete())
     ) {
       return false;
     }
@@ -1804,6 +2022,7 @@ class InactiveSendOperationError extends Error {
 
   function cancelResponseWait() {
     waitingForResponse = false;
+    lastMetaOwner = null;
     clearTimersForResponse();
     responseBaselineEls.clear();
     responseBaselineTextCounts.clear();
@@ -1835,7 +2054,8 @@ class InactiveSendOperationError extends Error {
     const thinking = isThinking();
     const resumed = thinking && lastGrokThinking === false;
     lastGrokThinking = thinking;
-    if (!resumed) return;
+    // Before the first answer there is no stability window to restart.
+    if (!resumed || !lastResponseText) return;
     // Heavy can resume without changing its intermediate answer. Cancel both the text
     // stability timer and the post-generation timer, then wait for generation to stop again.
     if (responseTimeout !== undefined) window.clearTimeout(responseTimeout);
@@ -1862,24 +2082,7 @@ class InactiveSendOperationError extends Error {
       // clears is still readable. The observer otherwise never reaches the text read.
       noteChatGptResponseGeneration();
       if (isThinking()) return;
-      const currentText = getLatestResponseText();
-      if (!currentText || currentText === lastResponseText) return;
-      clearFinishResponseTimeout();
-      lastResponseText = currentText;
-      lastCompletionActivityAt = Date.now();
-      resetChatGptTerminalGate();
-
-      const now = Date.now();
-      if (now - lastChunkTime >= timing('chunkDebounceMs', 500)) {
-        lastChunkTime = now;
-        if (adapter) bridge.emit({ v: 1, action: 'RESPONSE_CHUNK', provider: adapter.provider, payload: currentText });
-      }
-      if (responseTimeout !== undefined) window.clearTimeout(responseTimeout);
-      const expectedGeneration = activeResponseGeneration;
-      responseTimeout = window.setTimeout(
-        () => checkIfDone(expectedGeneration),
-        timing('doneDelayMs', 3000),
-      );
+      captureResponseChange(true);
     });
     observer.observe(document.body, { childList: true, subtree: true, characterData: true });
     observerInstalled = true;
@@ -1894,20 +2097,33 @@ class InactiveSendOperationError extends Error {
         return;
       }
       recordGrokGenerationActivity();
-      const currentText = getLatestResponseText();
-      if (!currentText || currentText === lastResponseText) return;
-      clearFinishResponseTimeout();
-      lastResponseText = currentText;
-      lastCompletionActivityAt = Date.now();
-      resetChatGptTerminalGate();
-      if (adapter) bridge.emit({ v: 1, action: 'RESPONSE_CHUNK', provider: adapter.provider, payload: currentText });
-      if (responseTimeout !== undefined) window.clearTimeout(responseTimeout);
-      const expectedGeneration = activeResponseGeneration;
-      responseTimeout = window.setTimeout(
-        () => checkIfDone(expectedGeneration),
-        timing('doneDelayMs', 3000),
-      );
+      captureResponseChange(false);
     }, timing('backupPollMs', 3000));
+  }
+
+  function captureResponseChange(debounce: boolean) {
+    const candidate = getLatestResponseCandidate();
+    if (candidate && adapter?.provider === 'meta') {
+      lastMetaOwner = candidate.element.closest('[data-message-item]') ?? candidate.element;
+    }
+    const currentText = candidate?.text;
+    if (!currentText || currentText === lastResponseText) return;
+    clearFinishResponseTimeout();
+    lastResponseText = currentText;
+    lastCompletionActivityAt = Date.now();
+    resetChatGptTerminalGate();
+
+    const now = Date.now();
+    if (!debounce || now - lastChunkTime >= timing('chunkDebounceMs', 500)) {
+      if (debounce) lastChunkTime = now;
+      if (adapter) bridge.emit({ v: 1, action: 'RESPONSE_CHUNK', provider: adapter.provider, payload: currentText });
+    }
+    if (responseTimeout !== undefined) window.clearTimeout(responseTimeout);
+    const expectedGeneration = activeResponseGeneration;
+    responseTimeout = window.setTimeout(
+      () => checkIfDone(expectedGeneration),
+      timing('doneDelayMs', 3000),
+    );
   }
 
   function clearCheckDone() {
@@ -2052,31 +2268,18 @@ class InactiveSendOperationError extends Error {
     }
   }
 
-  function countResponseTextKeys(responses: Element[]): Map<string, number> {
+  function countResponseTextKeys(groups: Element[][]): Map<string, number> {
     const counts = new Map<string, number>();
-    for (const response of responses) {
-      if (isUserMessageElement(response)) continue;
-      const text = extractResponseText(response);
-      if (!text) continue;
-      const key = compactVisibleText(text);
-      counts.set(key, (counts.get(key) ?? 0) + 1);
+    for (const group of groups) {
+      const keys = new Set<string>();
+      for (const element of group) {
+        if (isUserMessageElement(element)) continue;
+        const text = extractResponseText(element);
+        if (text) keys.add(compactVisibleText(text));
+      }
+      for (const key of keys) counts.set(key, (counts.get(key) ?? 0) + 1);
     }
     return counts;
-  }
-
-  function responseTextIsBeyondBaseline(text: string, responses: Element[]): boolean {
-    const key = compactVisibleText(text);
-    const baselineCount = responseBaselineTextCounts.get(key) ?? 0;
-    if (baselineCount === 0) return true;
-    let currentCount = 0;
-    for (const response of responses) {
-      if (isUserMessageElement(response)) continue;
-      const currentText = extractResponseText(response);
-      if (!currentText || compactVisibleText(currentText) !== key) continue;
-      currentCount += 1;
-      if (currentCount > baselineCount) return true;
-    }
-    return false;
   }
 
   function initialSendConfirmationDelay(activeAdapter: AdapterConfig): number {
@@ -2107,8 +2310,8 @@ class InactiveSendOperationError extends Error {
       return !chatGptPendingDraftStillInComposer(activeAdapter);
     }
     if (isThinking()) return true;
-    const responses = document.querySelectorAll(activeAdapter.responseSelectors.join(', '));
-    const latest = responses.length > 0 ? responses[responses.length - 1] : null;
+    const matches = document.querySelectorAll(activeAdapter.responseSelectors.join(', '));
+    const latest = matches[matches.length - 1];
     if (latest && latest !== lastSeenResponseEl) return true;
     const currentInput = queryInput(activeAdapter);
     if (activeAdapter.provider === 'grok') {
@@ -2128,10 +2331,7 @@ class InactiveSendOperationError extends Error {
   }
 
   function querySendButton(activeAdapter: AdapterConfig, input: Element): Element | null {
-    const selectors =
-      activeAdapter.provider === 'chatgpt'
-        ? [...activeAdapter.sendButtonSelectors, ...CHATGPT_LIVE_SEND_BUTTON_SELECTORS]
-        : activeAdapter.sendButtonSelectors;
+    const selectors = activeAdapter.sendButtonSelectors;
     const closest = (input as Element & { closest?: (selectors: string) => Element | null }).closest;
     if (typeof closest === 'function') {
       const container = closest.call(input, 'form, fieldset, [data-testid*="composer"]');

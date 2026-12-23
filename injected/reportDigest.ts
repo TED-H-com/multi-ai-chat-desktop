@@ -1,5 +1,6 @@
 export interface ReportElement {
   tagName: string;
+  parentElement?: ReportElement | null;
   getAttribute(name: string): string | null;
   textContent: string | null;
   value?: string;
@@ -15,6 +16,7 @@ export interface FieldHealth {
   field: string;
   matched: string[];
   missed: string[];
+  counts?: { matched: number; total: number };
   state: 'available' | 'missing' | 'not-rendered';
   reason?: 'composer-empty' | 'new-session';
 }
@@ -48,10 +50,13 @@ interface AdapterLike {
   loginDetectors?: string[];
 }
 
-const ATTR_ALLOWLIST = ['id', 'class', 'data-testid', 'aria-label'];
+export const CANDIDATE_TAGS = ['input', 'textarea', 'button', 'div', 'span', 'article', 'section', 'model-response', 'message-content'];
+export const CANDIDATE_ATTRS = ['id', 'class', 'data-testid'];
+const REGION_ATTRS = [...CANDIDATE_ATTRS, 'aria-label', 'aria-labelledby', 'name', 'type', 'autocomplete', 'title', 'href'];
+const CONTAINER_CLASS = /^@(?:container(?:\/[\w-]+)?|[\w-]+(?:\/[\w-]+)?:[^@]+)$/;
 const CANDIDATE_PROBES: Record<string, string[]> = {
-  inputSelectors: ['textarea', '[contenteditable="true"]', '[role="textbox"]', '[data-testid]'],
-  sendButtonSelectors: ['button', '[role="button"]', '[data-testid]'],
+  inputSelectors: ['textarea', '[contenteditable="true"]', '[role="textbox"]'],
+  sendButtonSelectors: ['button', '[role="button"]'],
   responseSelectors: [
     'model-response',
     'message-content',
@@ -61,13 +66,12 @@ const CANDIDATE_PROBES: Record<string, string[]> = {
     '[class*="response"]',
     '[class*="message"]',
   ],
-  loginDetectors: ['textarea', '[contenteditable="true"]', '[role="textbox"]', 'button', '[data-testid]'],
+  loginDetectors: ['textarea', '[contenteditable="true"]', '[role="textbox"]', 'button'],
 };
 export const DIGEST_CAP_BYTES = 10 * 1024;
 
 export function buildReportDigest(adapter: AdapterLike, env: ReportEnv): ReportDigest {
-  const path = safePath(env.href);
-  const pageContext = classifyPageContext(adapter.provider, path);
+  const { path, pageContext } = reportLocation(adapter.provider, readPath(env.href));
   const composer = queryFirst(adapter.inputSelectors ?? [], env);
   const composerHasText = Boolean(elementText(composer).trim());
   const fieldDefs: Array<[string, string[]]> = [
@@ -105,10 +109,17 @@ export function buildReportDigest(adapter: AdapterLike, env: ReportEnv): ReportD
   if (byteLength(JSON.stringify(digest)) > DIGEST_CAP_BYTES) {
     digest = { ...digest, candidates: [] };
   }
+  if (byteLength(JSON.stringify(digest)) > DIGEST_CAP_BYTES) {
+    digest.fields = fields.map(({ matched, missed, ...field }) => ({
+      ...field, matched: [], missed: [],
+      counts: { matched: matched.length, total: matched.length + missed.length },
+    }));
+    if (byteLength(JSON.stringify(digest)) > DIGEST_CAP_BYTES) throw new Error('Report metadata exceeds the size limit');
+  }
   return digest;
 }
 
-function fieldObservation(
+export function fieldObservation(
   field: string,
   selectorCount: number,
   matchedCount: number,
@@ -130,28 +141,58 @@ function collectCandidates(env: ReportEnv, field: string): CandidateSummary[] {
   const out: CandidateSummary[] = [];
   const seen = new Set<ReportElement>();
   const probes = CANDIDATE_PROBES[field] ?? CANDIDATE_PROBES.inputSelectors;
+  const newest = field === 'responseSelectors';
   for (const probe of probes) {
-    for (const el of queryAll(env, probe)) {
+    const elements = queryAll(env, probe);
+    for (let i = 0; i < elements.length; i += 1) {
+      const el = elements[newest ? elements.length - i - 1 : i];
       if (seen.has(el)) continue;
       seen.add(el);
+      if (!isCandidate(el, field)) continue;
       out.push(summarize(el));
-      if (out.length >= 50) break;
+      if (out.length === 5) return newest ? out.reverse() : out;
     }
-    if (out.length >= 50) break;
   }
-  return field === 'responseSelectors' ? out.slice(-5) : out.slice(0, 5);
+  return newest ? out.reverse() : out;
+}
+
+function isCandidate(el: ReportElement, field: string): boolean {
+  if (!CANDIDATE_TAGS.includes(el.tagName.toLowerCase())) return false;
+  let relevant = false;
+  for (let node: ReportElement | null | undefined = el; node; node = node.parentElement) {
+    const tag = node.tagName.toLowerCase();
+    const role = node.getAttribute('role');
+    if (tag === 'nav' || tag === 'aside' || role === 'navigation' || role === 'menu') return false;
+    for (const attr of REGION_ATTRS) {
+      const value = node.getAttribute(attr);
+      if (!value) continue;
+      if (/profile|account|user|avatar|e-?mail|password|login|sign[- ]?in/i.test(value)) return false;
+      // Tailwind container utilities and variants use @ as a class prefix.
+      // Keep excluding handles, addresses and @ in all other attributes.
+      if (value.includes('@')) {
+        if (attr !== 'class') return false;
+        if (value.split(/\s+/).some(token => token.includes('@') && !CONTAINER_CLASS.test(token))) return false;
+      }
+      if (/composer|chat-input|input-area/i.test(value)) relevant = true;
+    }
+    if (tag === 'form' || tag === 'fieldset') relevant = true;
+    if ((tag === 'main' || role === 'main') && (field === 'inputSelectors' || field === 'responseSelectors')) {
+      relevant = true;
+    }
+  }
+  return relevant;
 }
 
 function summarize(el: ReportElement): CandidateSummary {
+  // Even an innocuous ID or class can contain a name or message. Record presence only.
   const attrs: Record<string, string> = {};
-  for (const name of ATTR_ALLOWLIST) {
-    const value = el.getAttribute(name);
-    if (value != null) attrs[name] = value.slice(0, 40);
+  for (const name of CANDIDATE_ATTRS) {
+    if (el.getAttribute(name) != null) attrs[name] = '…';
   }
   return { tag: el.tagName.toLowerCase(), attrs, textLength: (el.textContent ?? '').length };
 }
 
-function safePath(href: string): string {
+function readPath(href: string): string {
   try {
     return new URL(href).pathname.slice(0, 200);
   } catch {
@@ -159,23 +200,27 @@ function safePath(href: string): string {
   }
 }
 
-function classifyPageContext(provider: string, path: string): ReportDigest['pageContext'] {
+// Only fixed routes may leave the page. Slugs, account names and opaque IDs
+// can all occur in path segments, including on otherwise familiar routes.
+export function reportLocation(provider: string, path: string): Pick<ReportDigest, 'path' | 'pageContext'> {
   const normalized = path.length > 1 ? path.replace(/\/+$/, '') : path;
   const newSessionPaths: Record<string, string[]> = {
     chatgpt: ['/', '/new'],
     claude: ['/new'],
     gemini: ['/app'],
     grok: ['/'],
+    meta: ['/'],
   };
-  if (newSessionPaths[provider]?.includes(normalized)) return 'new-session';
+  if (newSessionPaths[provider]?.includes(normalized)) return { path: normalized, pageContext: 'new-session' };
   const conversationPrefixes: Record<string, string[]> = {
     chatgpt: ['/c/', '/g/'],
     claude: ['/chat/'],
     gemini: ['/app/'],
     grok: ['/c/'],
   };
-  if (conversationPrefixes[provider]?.some((prefix) => normalized.startsWith(prefix))) return 'conversation';
-  return 'unknown';
+  const prefix = conversationPrefixes[provider]?.find((prefix) => normalized.startsWith(prefix));
+  if (prefix) return { path: prefix + '…', pageContext: 'conversation' };
+  return { path: '', pageContext: 'unknown' };
 }
 
 function queryFirst(selectors: string[], env: ReportEnv): ReportElement | undefined {

@@ -4,7 +4,7 @@
 
 Ask once. Let four signed-in AI web sessions answer, review, challenge, and refine one another. **ChatGPT, Claude, Gemini, and Grok remain the default lineup; Meta AI is an experimental fifth standby option in Settings.** Multi-AI Chat Desktop is a Tauri 2 workflow hub, not four chat windows placed side by side.
 
-[**Visit the official website →**](https://ted-h-com.github.io/multi-ai-chat-desktop/) · [Download v1.9.8](https://github.com/TED-H-com/multi-ai-chat-desktop/releases/tag/v1.9.8) · [All releases](https://github.com/TED-H-com/multi-ai-chat-desktop/releases) · MIT · no API keys · no analytics
+[**Visit the official website →**](https://ted-h-com.github.io/multi-ai-chat-desktop/?lang=en) · [Download v1.9.8](https://github.com/TED-H-com/multi-ai-chat-desktop/releases/tag/v1.9.8) · [All releases](https://github.com/TED-H-com/multi-ai-chat-desktop/releases) · MIT · no API keys · no analytics
 
 > This app automates provider web pages you already use. Provider UI changes can temporarily break an adapter, and automated use may be subject to each provider's terms. Use only accounts and content you are authorized to use. The app never bypasses login, subscription, age, rate-limit, or security checks.
 
@@ -20,7 +20,7 @@ Get the current stable release from the [**v1.9.8 download page**](https://githu
 | **macOS Apple Silicon** | `aarch64.dmg` | Ad-hoc signed, not Apple-notarized. No Intel build is published. Follow the steps below on first launch. |
 | **Linux x86_64** | `.AppImage` | Run `chmod +x Multi-AI*.AppImage`. Ubuntu 22.04 / Debian 12 or newer is recommended. |
 
-Open each provider pane once and sign in on the provider's real page. Credentials and cookies stay in that provider's isolated local WebView profile; Multi-AI Chat Desktop never asks for your password.
+Open each provider pane once and sign in on the provider's real page. Credentials and cookies stay in that provider's isolated local WebView profile; Multi-AI Chat Desktop never asks for your password. On macOS the provider panes currently share the app's single local WebKit data store, which is separate from Safari and your other browsers; per-provider profile directories apply on Windows and Linux.
 
 In the experimental Meta AI path, complete guest, email/mobile, or Facebook/Instagram sign-in **in the Meta pane**. A login in another browser cannot return to the isolated app profile.
 
@@ -33,6 +33,16 @@ In the experimental Meta AI path, complete guest, email/mobile, or Facebook/Inst
 The ad-hoc signature protects bundle integrity and avoids the false “app is damaged” result seen in `v1.0.0`; only Developer ID signing plus notarization could remove this exception. Managed Macs may prohibit it.
 
 Portable Windows builds do not show in-app update controls. Update them manually from [GitHub Releases](https://github.com/TED-H-com/multi-ai-chat-desktop/releases/latest). Installed builds can check for a newer release and open its download page, but the app does not download or install updates itself.
+
+## In source since v1.9.8
+
+These changes require a new desktop build. Updating the adapter files alone leaves the installed engine unchanged.
+
+- **Try a two-turn conversation.** In **Settings**, optionally swap one of the four providers for Meta AI. Sign in inside each pane. In **Free**, select two providers and ask a follow-up. Each target receives one send per turn. Stopping a turn cancels pending draft writes.
+- **Watch the replies.** ChatGPT sign-in can continue through Sentinel inside its pane. Capture recognizes newer ChatGPT and Claude layouts. Meta AI waits for generation to finish and keeps the explanation around code blocks.
+- **Check a missing control.** Choose **Report** in the pane menu. The preview uses the same ChatGPT and Grok controls as the engine. Review it before opening GitHub. Update checks validate the repository and tag, and let you retry after a 15-second timeout.
+
+In Chromium, scanning 100 remounted replies took **1.7 ms** per sample, down from **29.3 ms** (median of nine runs per build). This measures local page processing. [Two-turn tests and benchmark details](./docs/COMPATIBILITY.md) cover simulated pages for all five providers. Signed-in Windows and macOS checks are still pending.
 
 ## What's new in v1.9.8
 
@@ -64,10 +74,10 @@ Read the [release notes](https://github.com/TED-H-com/multi-ai-chat-desktop/rele
 
 ## Desktop or browser extension?
 
-| | **Desktop (this repository)** | [**Browser extension**](https://ted-h-com.github.io/multi-ai-chat/) |
+| | **Desktop (this repository)** | [**Browser extension**](https://ted-h-com.github.io/multi-ai-chat/?lang=en) |
 |---|---|---|
 | Best for | Complete guided workflows, focused live-provider view, local sessions, snapshots/replay, and local text files | Lightweight use inside Chrome with existing provider tabs |
-| Runtime | Tauri app with one isolated local profile per provider | Chrome Side Panel plus normal browser tabs |
+| Runtime | Tauri app with one isolated local profile per provider (one shared app data store on macOS) | Chrome Side Panel plus normal browser tabs |
 | Install | Windows, Apple Silicon macOS, or Linux release | [Chrome Web Store](https://chromewebstore.google.com/detail/multi-ai-chat/nomhpmmhkmolkmpkjfeainjoifkipdah), with automatic approved updates |
 | Shared core | Zero API keys, real signed-in provider pages, and multi-provider collaboration | Zero API keys, real signed-in provider pages, and multi-provider collaboration |
 
@@ -85,7 +95,7 @@ Choose Desktop when you want a dedicated workspace and the full local workflow t
 - **Readable, faithful output.** Safe semantic Markdown supports headings, nested lists, links, quotes, fenced code, and scrollable tables while preserving math source. Image-only ChatGPT responses can also complete.
 - **Reproducible work.** Opt-in snapshots with frozen privacy tiers, replay, checkpoints, Markdown export, provider diagnostics, and a 2,000-event deduplicated in-memory log remain available.
 - **Independent interface and response languages.** The UI supports English, Traditional Chinese, Japanese, and German. Auto response language follows an explicit request, then the current question and conversation, using UI language only as fallback.
-- **AI-Sister Commemorative Edition.** The optional four-character theme decorates only app-owned surfaces and never reskins provider pages.
+- **AI-Sister Commemorative Edition.** The optional character theme (four default portraits plus Meta AI) decorates only app-owned surfaces and never reskins provider pages.
 - **Agent-ready source launch.** Explicit Codex and Claude Code repository Skills can audit prerequisites and launch the local source app without building an installer.
 
 ## Workflows
@@ -101,7 +111,7 @@ Choose Desktop when you want a dedicated workspace and the full local workflow t
 
 Structured workflows preflight every required role. If a provider is unavailable, the app identifies it and lets you open/login, reassign the role, or choose another mode; it never silently substitutes a provider. Standard structured workflows stop on a persistent provider error. Brainstorm instead pauses for an explicit Retry, Skip, or Cancel choice.
 
-Brainstorm is intentionally heavy: keep all four default provider sessions authenticated and allow roughly **45 to 90 minutes**. Its 48-contribution recovery path has automated coverage; v1.9.6 does not add a new real-account ChatGPT↔Grok slow-handoff check.
+Brainstorm is intentionally heavy: keep all four active provider sessions authenticated and allow roughly **45 to 90 minutes**. Its 48-contribution recovery path has automated coverage; v1.9.6 does not add a new real-account ChatGPT↔Grok slow-handoff check.
 
 After a workflow finishes, continue from the bottom composer to keep the same app conversation. Choose **New conversation** for clean session context.
 
@@ -162,8 +172,8 @@ The `bridge` module manages the internal message bus and asynchronous communicat
 ### 3. Workflow Engine (`src/workflow`)
 The `workflow` module orchestrates all multi-provider interactions through `runWorkflow` and its underlying graph-based executor.
 - Enforces strict sequential or parallel dependency chains (Free, Debate, Consult, Coding, Roundtable, Brainstorm).
-- Injects standard human-confirm checkpoints (`FILL_DRAFT`) between automated turns.
-- Generates and writes `ExecutionSnapshot` records to disk for the Replay timeline and diagnostics bundle.
+- Supports optional human-confirm checkpoints (`FILL_DRAFT`) between automated turns.
+- Records `ExecutionSnapshot` runs for Replay, writing redacted snapshots to disk only when opt-in persistence is enabled.
 
 ```sh
 corepack enable # only if pnpm is unavailable

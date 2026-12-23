@@ -15,6 +15,8 @@ let currentSnapshot: ExecutionSnapshot | undefined;
 let lastSnapshot: ExecutionSnapshot | undefined;
 
 export interface BeginSnapshotParams {
+  snapshotId?: string;
+  createdAt?: string;
   graph: WorkflowGraph;
   question: string;
   roleMap: Record<string, AIProviderV2>;
@@ -43,6 +45,8 @@ export interface RecordHumanEditParams {
 }
 
 export function beginSnapshot({
+  snapshotId = nextSnapshotId(),
+  createdAt = nowIso(),
   graph,
   question,
   roleMap,
@@ -50,11 +54,11 @@ export function beginSnapshot({
   appVersion = SNAPSHOT_APP_VERSION,
 }: BeginSnapshotParams): ExecutionSnapshot {
   const snapshot: ExecutionSnapshot = {
-    snapshotId: nextSnapshotId(),
+    snapshotId,
     graphId: graph.id,
     graphVersion: graph.version ?? 1,
     appVersion,
-    createdAt: nowIso(),
+    createdAt,
     adapterVersions: { ...(adapterVersions ?? {}) },
     roleMap: { ...roleMap },
     redactionTier: REDACTION_TIER,

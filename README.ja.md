@@ -8,7 +8,7 @@
 
 > このアプリは、普段利用しているプロバイダーのWebページを自動操作します。プロバイダー側のUI変更でアダプターが一時的に動かなくなる場合があり、自動操作には各サービスの利用規約が適用されることがあります。利用権限のあるアカウントとコンテンツだけを使用してください。ログイン、契約、年齢、利用上限、セキュリティ確認を回避する機能はありません。
 
-> **プロジェクト状況：** 6プリセット、基盤となる5ワークフローモード、snapshot／replay、任意のAI-Sister 4キャラクター記念版は引き続き機能凍結です。ChatGPTとClaudeの互換性修正、回答転送の修正、セキュリティ保守を含むデスクトップ更新です。
+> **プロジェクト状況：** 6プリセット、基盤となる5ワークフローモード、snapshot／replay、任意のAI-Sister 記念版は引き続き機能凍結です。ChatGPTとClaudeの互換性修正、回答転送の修正、セキュリティ保守を含むデスクトップ更新です。
 
 ## まずインストール
 
@@ -20,7 +20,7 @@
 | **macOS Apple Silicon** | `aarch64.dmg` | Ad-hoc署名済みですが、Appleのnotarizationは未実施です。Intel版はありません。初回は下記の手順に従ってください。 |
 | **Linux x86_64** | `.AppImage` | `chmod +x Multi-AI*.AppImage` を実行してください。Ubuntu 22.04／Debian 12以降を推奨します。 |
 
-初回は各プロバイダーのpaneを開き、実際のプロバイダーページでログインします。認証情報とcookieはプロバイダーごとに分離されたローカルWebView profileに残り、Multi-AI Chat Desktopがパスワードを尋ねることはありません。
+初回は各プロバイダーのpaneを開き、実際のプロバイダーページでログインします。認証情報とcookieはプロバイダーごとに分離されたローカルWebView profileに残り、Multi-AI Chat Desktopがパスワードを尋ねることはありません。macOSでは現在、各プロバイダーのペインがアプリ専用の単一のローカルWebKitデータストアを共有します（Safariや他のブラウザーとは別です）。プロバイダーごとのprofileディレクトリはWindowsとLinuxに適用されます。
 
 実験的なMeta AIでは、ゲスト、メール／携帯、またはFacebook／Instagramのログインを**Metaペイン内**で完了してください。別のブラウザでログインしても、隔離されたapp profileには戻りません。
 
@@ -33,6 +33,16 @@
 Ad-hoc署名はbundleの完全性を守り、`v1.0.0` で発生した誤った「アプリが壊れています」判定を防ぎます。ただし、この例外を完全になくせるのはDeveloper ID署名とnotarizationだけです。管理対象Macでは利用者による例外指定が禁止されている場合があります。
 
 Windows portable版にはアプリ内更新UIがありません。[GitHub Releases](https://github.com/TED-H-com/multi-ai-chat-desktop/releases/latest)から手動で更新してください。インストール版は新しいリリースを確認してダウンロードページを開けますが、アプリ自身が更新をダウンロード／インストールすることはありません。
+
+## v1.9.8 以降のソースコードの変更点
+
+以下の修正にはデスクトップアプリの再ビルドが必要です。アダプターだけを更新しても、インストール済みのエンジンは変わりません。
+
+- **2 往復の会話を試す。** 「設定」で 4 社のうち 1 社を Meta AI に入れ替えられます。各ペインでログインし、**Free** で 2 社を選んで質問した後、続けて質問します。各ターンの送信は相手ごとに 1 回です。停止すると、保留中の下書きの書き込みも取り消されます。
+- **返信を確認する。** ChatGPT の Sentinel 認証は同じペイン内で続行できます。ChatGPT と Claude の新しい回答レイアウトを認識し、Meta AI では生成完了を待ってコードの前後の説明も残します。
+- **不足しているコントロールを確認する。** ペインのメニューから「報告」を選びます。プレビューではエンジンと同じ条件で ChatGPT の送信ボタンと Grok の入力欄を確認します。GitHub を開く前に内容を確認してください。更新の確認ではリポジトリとタグを照合し、15 秒でタイムアウトした後に再試行できます。
+
+Chromium で返信 100 件を再マウントした後の走査時間は、各ビルド 9 回の中央値で **29.3 ミリ秒から 1.7 ミリ秒** に短縮しました。測定対象はローカルのページ処理です。[2 往復のテストと測定方法](./docs/COMPATIBILITY.md)では 5 社の模擬ページを使用しました。Windows と macOS での実際のログイン確認はまだです。
 
 ## v1.9.8 の更新内容
 
@@ -67,7 +77,7 @@ Windows portable版にはアプリ内更新UIがありません。[GitHub Releas
 | | **Desktop（このrepo）** | [**ブラウザー拡張**](https://ted-h-com.github.io/multi-ai-chat/?lang=ja) |
 |---|---|---|
 | 最適な用途 | 完全なガイド付きworkflow、実プロバイダーのfocus表示、local session、snapshot／replay、ローカルテキストファイル | Chromeと既存のプロバイダータブ内で軽量に利用 |
-| 実行方式 | プロバイダーごとに独立したローカルprofileを持つTauriアプリ | Chrome Side Panelと通常のブラウザータブ |
+| 実行方式 | プロバイダーごとに独立したローカルprofileを持つTauriアプリ（macOSはアプリ内で共有の単一データストア） | Chrome Side Panelと通常のブラウザータブ |
 | インストール | Windows、Apple Silicon macOS、Linux向けrelease | [Chrome ウェブストア](https://chromewebstore.google.com/detail/multi-ai-chat/nomhpmmhkmolkmpkjfeainjoifkipdah)、承認済みアップデートは自動適用 |
 | 共通する核 | APIキー不要、実際のログイン済みWebページ、複数プロバイダー連携 | APIキー不要、実際のログイン済みWebページ、複数プロバイダー連携 |
 
@@ -85,7 +95,7 @@ Windows portable版にはアプリ内更新UIがありません。[GitHub Releas
 - **読みやすく忠実な出力。** 安全なsemantic Markdownで見出し、ネストしたlist、link、quote、fenced code、数式source、横scroll可能なtableを保持します。ChatGPTの画像のみの回答も完了できます。
 - **再現可能な作業。** Opt-in snapshotと固定済みprivacy tier、replay、checkpoint、Markdown export、provider診断、重複除去された2,000件のin-memory logを利用できます。
 - **UI言語と回答言語を分離。** UIはEnglish、繁體中文、日本語、Deutschに対応。回答言語Autoは明示指定、現在の質問、会話の順に従い、UI言語は最後のfallbackにだけ使います。
-- **AI-Sister 4キャラクター記念版。** 任意のThemeはアプリ所有のUIだけを装飾し、第三者のprovider pageを変更しません。
+- **AI-Sister 記念版。** 任意のキャラクターテーマ（標準4キャラクターとMeta AIのポートレート）はアプリ所有のUIだけを装飾し、第三者のprovider pageを変更しません。
 - **Agent-ready source launch。** 明示的なCodex／Claude Code repo Skillで、installerをbuildせず前提条件を監査し、ローカルsource appを起動できます。
 
 ## Workflows
@@ -101,7 +111,7 @@ Windows portable版にはアプリ内更新UIがありません。[GitHub Releas
 
 構造化workflowは開始前に必要な全roleを確認します。利用できないプロバイダーがあれば、その名前を示し、open／login、role再割り当て、別modeへの切り替えを案内します。暗黙のプロバイダー置換はしません。通常の構造化workflowは継続するprovider errorで停止し、Brainstormだけは再試行・スキップ・キャンセルの明示選択まで一時停止します。
 
-Brainstormは意図的に最も重いpresetです。標準の4 provider sessionをすべてログイン済みにし、約 **45〜90分** を見込んでください。48件の復旧経路には自動テストがあります。v1.9.6では実アカウントによるChatGPT↔Grokの遅いハンドオフ確認は新たに実施していません。
+Brainstormは意図的に最も重いpresetです。有効な4つのprovider sessionをすべてログイン済みにし、約 **45〜90分** を見込んでください。48件の復旧経路には自動テストがあります。v1.9.6では実アカウントによるChatGPT↔Grokの遅いハンドオフ確認は新たに実施していません。
 
 Workflow完了後は画面下のcomposerから同じapp conversationを続けられます。文脈を一新する場合は「**新しい会話**」を選んでください。
 
@@ -144,6 +154,26 @@ Skillが行えるのはlocked project dependencyのinstall、generated codeのbu
 共通の前提条件は **Node.js ^22.13.0 || >=24.0.0**、pnpm／Corepack、stable Rust、[Tauri 2の各platform prerequisites](https://v2.tauri.app/start/prerequisites/)です。最初のRust buildには数分かかる場合があります。Versioned contractは [`agent-release.json`](./agent-release.json) と [`docs/AGENT-READY-SOURCE-RELEASE.md`](./docs/AGENT-READY-SOURCE-RELEASE.md) にあります。
 
 ## 開発
+
+control pane のアーキテクチャは3つの主要モジュールに分かれています。詳細な仕様、パラメーター型、利用例は [API リファレンス](./docs/API_REFERENCE.md) を参照してください。API リファレンスの例は `src/` 直下で動作するモジュールを前提としています。
+
+### 1. Host API (`src/host`)
+`host` モジュールは React フロントエンドと Tauri バックエンドをつなぐ型安全なプロキシであり、`invoke` と `listen` の呼び出しを許可された**唯一**のモジュールです。
+- webview のライフサイクル（作成、破棄、表示、非表示、ドック配置）を制御します。
+- provider へ直接コマンドを送出します（例：`host.provider.send`、`host.provider.fill`、`host.provider.newSession`）。
+- Tauri 経由でローカルの `settings.json` から設定を読み取ります。
+
+### 2. Automation Bridge (`src/bridge`)
+`bridge` モジュールは内部メッセージバスと、分離された provider webview との非同期通信を管理します。
+- ネイティブの `document.title` イベント（軽量な `STATUS_REPORT` ヒント）を取り込みます。
+- ポーリング機構（`startBridgePull`）を実行し、コールバック経由で正式なペイロード（`RESPONSE_CHUNK` と `RESPONSE_DONE`）を取得します。
+- 埋め込まれた言語ポリシーを除去して後続の prompt を保護しながら、React 内部の状態更新を安全に配信します。
+
+### 3. Workflow Engine (`src/workflow`)
+`workflow` モジュールは `runWorkflow` とその基盤であるグラフベースの実行エンジンを通じて、複数 provider 間の連携を統括します。
+- 直列または並列の依存チェーン（Free、Debate、Consult、Coding、Roundtable、Brainstorm）を厳密に実行します。
+- 自動ターンの間に任意の手動確認 checkpoint（`FILL_DRAFT`）を挟むことができます。
+- 再実行（Replay）用に `ExecutionSnapshot` を記録し、任意の永続化が有効な場合のみ秘匿化済み snapshot をディスクへ書き込みます。
 
 ```sh
 corepack enable # pnpmがない場合のみ

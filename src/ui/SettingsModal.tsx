@@ -355,6 +355,13 @@ export function SettingsModal({
       !controller.signal.aborted &&
       modalSession === modalSessionRef.current &&
       updateCheckSeq === updateCheckSeqRef.current;
+    const timeout = window.setTimeout(() => {
+      if (!isCurrent()) return;
+      controller.abort();
+      setUpdateCheck({ status: 'unavailable' });
+    }, 15_000);
+    const clearTimeoutOnAbort = () => window.clearTimeout(timeout);
+    controller.signal.addEventListener('abort', clearTimeoutOnAbort, { once: true });
     setUpdateCheck({ status: 'checking' });
     try {
       const currentVersion = await host.app.version();
@@ -374,6 +381,8 @@ export function SettingsModal({
       if (!isCurrent()) return;
       setUpdateCheck({ status: 'error', message: reason instanceof Error ? reason.message : String(reason) });
     } finally {
+      controller.signal.removeEventListener('abort', clearTimeoutOnAbort);
+      window.clearTimeout(timeout);
       if (updateCheckAbortRef.current === controller) updateCheckAbortRef.current = undefined;
     }
   };

@@ -123,6 +123,7 @@ export function beginNewConversationSession({
     const archivedSession: ConversationSession = {
       ...base,
       title: titleFromFirstUserMessage(normalizedMessages),
+      createdAt: Math.min(base.createdAt, timestamp),
       updatedAt: timestamp,
       mode,
       messages: normalizedMessages,
@@ -193,7 +194,7 @@ export function normalizeConversationSession(value: unknown): ConversationSessio
   };
 }
 
-export function normalizeConversationSessions(value: unknown): ConversationSession[] {
+export function normalizeConversationSessions(value: unknown, activeSessionId?: string): ConversationSession[] {
   if (!Array.isArray(value)) return [];
 
   const sessionsById = new Map<string, ConversationSession>();
@@ -204,9 +205,15 @@ export function normalizeConversationSessions(value: unknown): ConversationSessi
     if (!current || isMoreRecent(session, current)) sessionsById.set(session.id, session);
   }
 
-  return Array.from(sessionsById.values())
-    .sort(compareMostRecentFirst)
-    .slice(0, MAX_CONVERSATION_SESSIONS);
+  // After a clock correction, future dates must not crowd out every new
+  // conversation. Keep the original dates and order within each group.
+  const now = Date.now();
+  const sorted = Array.from(sessionsById.values()).sort((left, right) =>
+    Number(left.updatedAt > now) - Number(right.updatedAt > now) || compareMostRecentFirst(left, right));
+  const retained = sorted.slice(0, MAX_CONVERSATION_SESSIONS);
+  const active = activeSessionId && sessionsById.get(activeSessionId);
+  if (active && !retained.includes(active)) retained[retained.length - 1] = active;
+  return retained;
 }
 
 export function sessionContentChanged(
@@ -249,7 +256,7 @@ export function upsertConversationSession(
   return normalizeConversationSessions([
     normalizedSession,
     ...normalizedSessions.filter((candidate) => candidate.id !== normalizedSession.id),
-  ]);
+  ], normalizedSession.id);
 }
 
 export function removeConversationSession(
@@ -275,52 +282,88 @@ export function saveConversationSessions(
   sessions: readonly ConversationSession[],
   storage?: ConversationSessionStorage,
 ): boolean {
-  const target = storage ?? defaultStorage();
-  if (!target) return false;
-
-  try {
-    target.setItem(
-      CONVERSATION_SESSIONS_STORAGE_KEY,
-      JSON.stringify(normalizeConversationSessions(sessions)),
-    );
-    return true;
-  } catch {
-    return false;
-  }
+  return saveConversationSessionsWithQuotaRecovery(sessions, storage).saved;
 }
 
 export function saveConversationSessionsWithQuotaRecovery(
   sessions: readonly ConversationSession[],
   storage?: ConversationSessionStorage,
+  activeSessionId?: string,
+  protectedSessionIds: readonly string[] = [],
 ): ConversationSessionSaveResult {
-  const normalized = normalizeConversationSessions(sessions);
+  const normalized = normalizeConversationSessions(sessions, activeSessionId);
   const target = storage ?? defaultStorage();
   if (!target) {
     return { saved: false, sessions: normalized, evictedSessionIds: [], reason: 'storage-unavailable' };
   }
 
-  let candidate = normalized;
-  const evictedSessionIds: string[] = [];
-  for (;;) {
-    try {
-      target.setItem(CONVERSATION_SESSIONS_STORAGE_KEY, JSON.stringify(candidate));
-      return {
-        saved: true,
-        sessions: candidate,
-        evictedSessionIds,
-        ...(evictedSessionIds.length > 0 ? { reason: 'quota' as const } : {}),
-      };
-    } catch (error) {
-      if (!isQuotaExceededError(error)) {
-        return { saved: false, sessions: normalized, evictedSessionIds: [], reason: 'write-error' };
+  try {
+    const stored = target.getItem(CONVERSATION_SESSIONS_STORAGE_KEY);
+    let previous: unknown = [];
+    if (stored !== null) {
+      try {
+        previous = JSON.parse(stored);
+      } catch {
+        previous = stored;
       }
-      if (candidate.length <= 1) {
-        return { saved: false, sessions: normalized, evictedSessionIds: [], reason: 'quota' };
+      if (!Array.isArray(previous)) {
+        // Never replace a recoverable fragment with a blank or a JSON placeholder.
+        if ((typeof previous === 'string' && previous.trim()) || (isRecord(previous) && Object.keys(previous).length)) {
+          try {
+            target.setItem(CONVERSATION_SESSIONS_STORAGE_KEY + ':corrupt', stored);
+          } catch (error) {
+            // Replacing damaged history can still succeed when duplicating it fails,
+            // but only messages are worth its last copy.
+            if (!normalized.some(({ messages }) => messages.length > 0)) throw error;
+          }
+        }
+        previous = [];
       }
-      const evicted = candidate[candidate.length - 1];
-      evictedSessionIds.push(evicted.id);
-      candidate = candidate.slice(0, -1);
     }
+
+    const pinned = activeSessionId ?? normalized[0]?.id;
+    const evictedSessionIds: string[] = [];
+    const unsaved = new Set<string>();
+    let priorSessions: ConversationSession[] | undefined;
+    let available = normalized;
+    let candidate = available;
+    for (;;) {
+      try {
+        target.setItem(CONVERSATION_SESSIONS_STORAGE_KEY, JSON.stringify(candidate));
+        return {
+          saved: unsaved.size === 0,
+          sessions: normalized.filter(({ id }) => !evictedSessionIds.includes(id) || unsaved.has(id)),
+          evictedSessionIds,
+          ...(unsaved.size || evictedSessionIds.length ? { reason: 'quota' as const } : {}),
+        };
+      } catch (error) {
+        if (!isQuotaExceededError(error)) throw error;
+        // Keep empty chats in memory, but never make room for them at the expense of messages.
+        if (candidate === normalized && candidate.some(({ messages }) => !messages.length)) {
+          available = candidate.filter(({ messages }) => messages.length > 0);
+          candidate = available;
+          continue;
+        }
+        const oldest = [...candidate].reverse().find(({ id }) => id !== pinned && !protectedSessionIds.includes(id));
+        // Keep the last good history if the protected chats or the last non-empty chat cannot fit.
+        if (!oldest || candidate.length === 1) throw error;
+        priorSessions ??= normalizeConversationSessions(previous).filter(({ messages }) => messages.length > 0);
+        const prior = priorSessions.find(({ id }) => id === oldest.id);
+        if (!unsaved.has(oldest.id) && (!prior || sessionContentChanged(prior, oldest.messages, oldest.mode, oldest.presetId))) {
+          // A just-archived answer cannot fit even without older sessions.
+          // Keep it in memory for export and retry the other records with its last good copy.
+          unsaved.add(oldest.id);
+          available = available.flatMap((entry) => entry.id !== oldest.id ? [entry] : prior ? [prior] : []);
+          candidate = available;
+          evictedSessionIds.length = 0;
+        } else {
+          evictedSessionIds.push(oldest.id);
+          candidate = candidate.filter(({ id }) => id !== oldest.id);
+        }
+      }
+    }
+  } catch (error) {
+    return { saved: false, sessions: normalized, evictedSessionIds: [], reason: isQuotaExceededError(error) ? 'quota' : 'write-error' };
   }
 }
 

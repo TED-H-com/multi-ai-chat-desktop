@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import chatgptAdapterSeed from '../../adapters/chatgpt.json';
 import claudeAdapterSeed from '../../adapters/claude.json';
+import geminiAdapterSeed from '../../adapters/gemini.json';
 import grokAdapterSeed from '../../adapters/grok.json';
 import type { AIProvider, BridgeMessage } from '../../shared/types';
 
@@ -108,6 +109,21 @@ describe('injected engine input hardening', () => {
     vi.resetModules();
   });
 
+  it('accepts a host-authorized downgrade and ignores stale adapter pushes', async () => {
+    vi.useFakeTimers();
+    const handler = await installEngine(createEnv({ inputKind: 'textarea' }));
+    const engine = (window as unknown as { __MAC_ENGINE__: { adapterVersion: number } }).__MAC_ENGINE__;
+    const install = (adapterVersion: number, hostRevision: number) =>
+      dispatchAdapter(handler, { adapterVersion, hostRevision } as Partial<TestAdapter>);
+    install(9, 1);
+    install(8, 1);
+    expect(engine.adapterVersion).toBe(9);
+    install(4, 2);
+    expect(engine.adapterVersion).toBe(4);
+    install(9, 1);
+    expect(engine.adapterVersion).toBe(4);
+  });
+
   it('reports a Grok challenge before a stale composer can claim logged-in', async () => {
     vi.useFakeTimers();
     const env = createEnv({ inputKind: 'textarea' });
@@ -211,7 +227,7 @@ describe('injected engine input hardening', () => {
     expect(env.sendButton?.clickCount).toBe(0);
   });
 
-  it('refuses FILL_DRAFT without mutation or an unsolicited error DONE', async () => {
+  it('refuses FILL_DRAFT without mutation and completes the native waiter with one challenge error', async () => {
     vi.useFakeTimers();
     const env = createEnv({ inputKind: 'textarea' });
     const handler = await installEngine(env);
@@ -224,7 +240,8 @@ describe('injected engine input hardening', () => {
     expect(env.input.textContent).toBe('');
     expect(env.sendButton?.clickCount).toBe(0);
     expect(keyEventCount(env.input)).toBe(0);
-    expect(errorDone(env)).toBeUndefined();
+    expect(env.emitted.filter((message) => message.action === 'RESPONSE_DONE').map((message) => message.payload))
+      .toEqual(['[Error: grok security challenge is active]']);
   });
 
   it('does not click or press Enter when a challenge appears during the pre-send delay', async () => {
@@ -289,6 +306,7 @@ describe('injected engine input hardening', () => {
     expect(env.input.textContent).toBe('');
     expect(env.sendButton?.clickCount).toBe(0);
     expect(keyEventCount(env.input)).toBe(0);
+    expect(errorDone(env)?.payload).toBe('[Error: grok security challenge is active]');
     env.cloudflareChallenge = false;
     env.input.onDispatch = undefined;
 
@@ -298,7 +316,7 @@ describe('injected engine input hardening', () => {
 
     expect(env.input.textContent).toBe('later send');
     expect(env.sendButton?.clickCount).toBe(1);
-    expect(errorDone(env)).toBeUndefined();
+    expect(env.emitted.filter((message) => message.action === 'RESPONSE_DONE')).toHaveLength(1);
   });
 
   it('reports ChatGPT logged out when the login form and a stale composer coexist', async () => {
@@ -540,6 +558,402 @@ describe('injected engine input hardening', () => {
     expect(submitted).toBe(prompt);
     expect(env.sendButton?.clickCount).toBe(1);
     expect(errorDone(env)).toBeUndefined();
+  });
+
+  it.each([true, false])('checks ancestor gating on hydrated Meta composers (blocked=%s)', async (blocked) => {
+    vi.useFakeTimers();
+    const env = createEnv({ inputKind: 'textarea' });
+    const wrapper = new FakeElement(env.document, 'div');
+    wrapper.setAttribute('aria-disabled', String(blocked));
+    env.input.setAttribute('data-testid', 'composer-input');
+    wrapper.appendChild(env.input);
+    env.document.body.appendChild(wrapper);
+    env.detectorElements.set(META_SEND_BUTTON_SELECTOR, env.sendButton ? [env.sendButton] : []);
+    const handler = await installEngine(env);
+    dispatchAdapter(handler, metaAdapter({ adapterVersion: 3 }));
+    expect(env.emitted.at(-1)?.payload).toMatchObject({ login: blocked ? 'logged_out' : 'logged_in' });
+    send(handler, 'test hydrated composer', 'meta');
+    await vi.advanceTimersByTimeAsync(PRE_SEND_DELAY_MS);
+    expect(env.sendButton?.clickCount).toBe(blocked ? 0 : 1);
+    expect((env.input as FakeTextAreaElement).value).toBe(blocked ? '' : 'test hydrated composer');
+  });
+
+  it.each(['ur-markdown', 'legacy'])('keeps prose around embedded Meta code in a %s row', async (layout) => {
+    vi.useFakeTimers();
+    const env = createEnv({ inputKind: 'textarea' });
+    const handler = await installEngine(env);
+    dispatchAdapter(handler, {
+      provider: 'meta',
+      timing: { doneDelayMs: 50, chunkDebounceMs: 0, backupPollMs: 100, statusIntervalMs: 10000 },
+    });
+    send(handler, 'explain the example', 'meta');
+    await vi.advanceTimersByTimeAsync(PRE_SEND_DELAY_MS);
+    env.input.setVisibleText('');
+    const row = new ReplyElement(env.document, 'div');
+    row.setAttribute('class', layout);
+    row.setAttribute('data-testid', 'assistant-message');
+    row.appendChild(new ReplyElement(env.document, 'p', 'Before the example'));
+    const preview = new ReplyElement(env.document, 'pre', 'folded preview');
+    preview.setAttribute('class', 'hidden');
+    row.appendChild(preview);
+    row.appendChild(new ReplyElement(env.document, 'pre', 'return 42;'));
+    row.appendChild(new ReplyElement(env.document, 'p', 'Important caveat'));
+    env.responses = [row];
+    await vi.advanceTimersByTimeAsync(300);
+    const reply = env.emitted.find(message => message.action === 'RESPONSE_DONE')?.payload;
+    expect(reply).toMatch(/^Before the example[\s\S]+return 42;[\s\S]+Important caveat$/);
+    expect(reply).not.toContain('folded preview');
+  });
+
+  it.each(['owner', 'descendant', 'thinking-status'])('waits for the Meta %s streaming marker on a nested reply', async (marker) => {
+    vi.useFakeTimers();
+    const env = createEnv({ inputKind: 'textarea' });
+    const handler = await installEngine(env);
+    dispatchAdapter(handler, {
+      provider: 'meta',
+      responseSelectors: metaAdapter().responseSelectors,
+      timing: { doneDelayMs: 5000, chunkDebounceMs: 0, backupPollMs: 100, statusIntervalMs: 10000 },
+    });
+    send(handler, 'question', 'meta');
+    await vi.advanceTimersByTimeAsync(PRE_SEND_DELAY_MS);
+    expect(env.sendButton?.clickCount).toBe(1);
+    env.input.setVisibleText('');
+    const row = new ReplyElement(env.document, 'div');
+    row.setAttribute('data-message-item', '');
+    row.setAttribute('data-streaming-state', 'DONE');
+    const body = new ReplyElement(env.document, 'div');
+    body.setAttribute('data-testid', 'assistant-message');
+    body.setAttribute('data-streaming-state', 'DONE');
+    const text = new ReplyElement(env.document, 'p', 'Partial');
+    body.appendChild(text);
+    row.appendChild(body);
+    let active = marker === 'owner' ? row : text;
+    if (marker === 'thinking-status') {
+      active = new ReplyElement(env.document, 'div', 'Thinking…');
+      active.setAttribute('data-testid', 'thinking-status');
+      row.appendChild(active);
+    }
+    active.setAttribute('data-streaming-state', 'STREAMING');
+    env.document.body.appendChild(row);
+    await vi.advanceTimersByTimeAsync(6500);
+    expect(env.emitted.filter(m => m.action === 'RESPONSE_CHUNK').map(m => m.payload)).toEqual(['Partial']);
+    expect(env.emitted.filter(m => m.action === 'RESPONSE_DONE')).toEqual([]);
+    text.setVisibleText('Complete');
+    active.setAttribute('data-streaming-state', 'DONE');
+    await vi.advanceTimersByTimeAsync(6500);
+    expect(env.emitted.filter(m => m.action === 'RESPONSE_DONE').map(m => m.payload)).toEqual(['Complete']);
+  });
+
+  it('waits for the live Meta fragment and ignores stale markers in omitted copies', async () => {
+    vi.useFakeTimers();
+    const env = createEnv({ inputKind: 'textarea' });
+    const handler = await installEngine(env);
+    dispatchAdapter(handler, {
+      provider: 'meta', responseSelectors: metaAdapter().responseSelectors,
+      timing: { doneDelayMs: 50, chunkDebounceMs: 0, backupPollMs: 100, statusIntervalMs: 10000 },
+    });
+    send(handler, 'question', 'meta');
+    await vi.advanceTimersByTimeAsync(PRE_SEND_DELAY_MS);
+    env.input.setVisibleText('');
+    const row = new ReplyElement(env.document, 'div');
+    row.setAttribute('data-message-item', '');
+    row.setAttribute('data-streaming-state', 'DONE');
+    const body = new ReplyElement(env.document, 'div', 'Answer');
+    body.setAttribute('data-testid', 'assistant-message');
+    body.setAttribute('data-streaming-state', 'DONE');
+    row.appendChild(body);
+    const live = new ReplyElement(env.document, 'div');
+    live.setAttribute('data-streaming-state', 'STREAMING');
+    row.appendChild(live);
+    for (const kind of ['empty', 'invisible', 'hidden', 'hidden-label', 'unrendered-label']) {
+      const status = new ReplyElement(env.document, 'div', kind === 'empty' ? '  ' : 'Thinking…');
+      status.setAttribute('data-testid', 'thinking-status');
+      status.setAttribute('data-streaming-state', 'STREAMING');
+      if (kind === 'invisible') Object.assign(status, { getClientRects: () => [] });
+      if (kind === 'hidden') status.setAttribute('class', 'hidden');
+      if (kind.endsWith('-label')) {
+        // The wrapper keeps its box, but the page no longer shows its label.
+        const label = new ReplyElement(env.document, 'span', 'Thinking…');
+        if (kind === 'hidden-label') label.setAttribute('hidden', '');
+        else Object.assign(label, { getClientRects: () => [] });
+        status.appendChild(label);
+      }
+      row.appendChild(status);
+    }
+    for (const [key, value] of [['hidden', ''], ['class', 'hidden'], ['aria-hidden', 'true'], ['data-testid', 'thinking-status']]) {
+      const preview = new ReplyElement(env.document, 'div');
+      preview.setAttribute(key, value);
+      const stale = new ReplyElement(env.document, 'span', 'Preview');
+      stale.setAttribute('data-streaming-state', 'STREAMING');
+      preview.appendChild(stale);
+      row.appendChild(preview);
+    }
+    env.document.body.appendChild(row);
+    await vi.advanceTimersByTimeAsync(1500);
+    expect(env.emitted.filter(m => m.action === 'RESPONSE_DONE')).toEqual([]);
+    live.setAttribute('data-streaming-state', 'DONE');
+    await vi.advanceTimersByTimeAsync(1500);
+    expect(env.emitted.filter(m => m.action === 'RESPONSE_DONE').map(m => m.payload)).toEqual(['Answer']);
+  });
+
+  it('keeps the Meta streaming owner while its text temporarily disappears', async () => {
+    vi.useFakeTimers();
+    const env = createEnv({ inputKind: 'textarea' });
+    const handler = await installEngine(env);
+    dispatchAdapter(handler, {
+      provider: 'meta', responseSelectors: metaAdapter().responseSelectors,
+      timing: { doneDelayMs: 5000, chunkDebounceMs: 0, backupPollMs: 100, statusIntervalMs: 10000 },
+    });
+    send(handler, 'question', 'meta');
+    await vi.advanceTimersByTimeAsync(PRE_SEND_DELAY_MS);
+    env.input.setVisibleText('');
+    const row = new ReplyElement(env.document, 'div');
+    row.setAttribute('data-message-item', '');
+    row.setAttribute('data-streaming-state', 'STREAMING');
+    const wrapper = new ReplyElement(env.document, 'div');
+    const body = new ReplyElement(env.document, 'div', 'Partial');
+    body.setAttribute('data-testid', 'assistant-message');
+    body.setAttribute('data-streaming-state', 'STREAMING');
+    wrapper.appendChild(body);
+    row.appendChild(wrapper);
+    env.document.body.appendChild(row);
+    await vi.advanceTimersByTimeAsync(200);
+    expect(env.emitted.filter(m => m.action === 'RESPONSE_CHUNK').map(m => m.payload)).toEqual(['Partial']);
+    wrapper.setAttribute('class', 'hidden');
+    await vi.advanceTimersByTimeAsync(6500);
+    expect(env.emitted.filter(m => m.action === 'RESPONSE_DONE')).toEqual([]);
+    wrapper.setAttribute('class', '');
+    body.setVisibleText('Complete');
+    body.setAttribute('data-streaming-state', 'DONE');
+    row.setAttribute('data-streaming-state', 'DONE');
+    await vi.advanceTimersByTimeAsync(6500);
+    expect(env.emitted.filter(m => m.action === 'RESPONSE_DONE').map(m => m.payload)).toEqual(['Complete']);
+  });
+
+  it.each(['body', 'thinking-status'])('bounds Meta completion confirmation when a live %s marker never clears', async (marker) => {
+    vi.useFakeTimers();
+    const env = createEnv({ inputKind: 'textarea' });
+    const handler = await installEngine(env);
+    dispatchAdapter(handler, {
+      provider: 'meta',
+      timing: { doneDelayMs: 5000, chunkDebounceMs: 0, backupPollMs: 3000, statusIntervalMs: 10000 },
+    });
+    send(handler, 'question', 'meta');
+    await vi.advanceTimersByTimeAsync(PRE_SEND_DELAY_MS);
+    env.input.setVisibleText('');
+    const row = new ReplyElement(env.document, 'div', 'Partial');
+    let active = row;
+    if (marker === 'thinking-status') {
+      row.appendChild(new ReplyElement(env.document, 'p', 'Partial'));
+      active = new ReplyElement(env.document, 'div', 'Thinking…');
+      active.setAttribute('data-testid', 'thinking-status');
+      row.appendChild(active);
+    }
+    active.setAttribute('data-streaming-state', 'STREAMING');
+    env.responses = [row];
+    FakeMutationObserver.notify();
+    await vi.advanceTimersByTimeAsync(599_999);
+    expect(env.emitted.filter(m => m.action === 'RESPONSE_DONE')).toEqual([]);
+    await vi.advanceTimersByTimeAsync(1001);
+    expect(errorDone(env)?.payload).toBe('[Error: meta response completion could not be confirmed]');
+  });
+
+  it('keeps Meta hidden previews out of code, tables, lists and link labels', async () => {
+    vi.useFakeTimers();
+    const env = createEnv({ inputKind: 'textarea' });
+    const handler = await installEngine(env);
+    dispatchAdapter(handler, {
+      provider: 'meta',
+      timing: { doneDelayMs: 50, chunkDebounceMs: 0, backupPollMs: 100, statusIntervalMs: 10000 },
+    });
+    send(handler, 'show the details', 'meta');
+    await vi.advanceTimersByTimeAsync(PRE_SEND_DELAY_MS);
+    expect(env.sendButton?.clickCount).toBe(1);
+    env.input.setVisibleText('');
+    const node = (tag: string, ...children: (string | ReplyElement)[]) => {
+      const element = new ReplyElement(env.document, tag);
+      for (const child of children) {
+        element.appendChild(typeof child === 'string' ? new ReplyElement(env.document, 'span', child) : child);
+      }
+      return element;
+    };
+    const hidden = (element: ReplyElement) => {
+      element.setAttribute('class', 'hidden');
+      return element;
+    };
+    const preview = () => hidden(node('span', 'folded'));
+    const code = node('code', '  first()\n', preview(), '    second()');
+    code.setAttribute('class', 'language-ts');
+    const pre = node('pre', hidden(node('div', node('code', 'obsolete'))), code);
+    const table = node('table',
+      hidden(node('thead', node('tr', node('th', 'old header')))),
+      node('tbody',
+        hidden(node('tr', node('td', 'old row'))),
+        node('tr', hidden(node('td', 'old cell')), node('td', 'Value', preview()))));
+    const list = node('ol', hidden(node('li', 'old item')), node('li', 'new item', hidden(node('ul', node('li', 'old')))));
+    const row = node('div', pre, node('pre', preview(), '  visible'), table, list,
+      node('p', node('code', preview(), 'inline')), node('p', node('a', 'label', preview())));
+    env.responses = [row];
+    await vi.advanceTimersByTimeAsync(300);
+    const expected = [
+      '```ts\n  first()\n    second()\n```', '```\n  visible\n```', '| Value |\n| --- |', '1. new item', '`inline`', 'label',
+    ].join('\n\n');
+    expect(env.emitted.filter(m => m.action.startsWith('RESPONSE_')).map(m => m.payload))
+      .toEqual([expected, expected]);
+  });
+
+  it.each(['thinking', 'loading', 'broken', 'invisible'])('ignores a %s Meta image until a finished asset appears', async (phase) => {
+    vi.useFakeTimers();
+    const env = createEnv({ inputKind: 'textarea' });
+    const handler = await installEngine(env);
+    dispatchAdapter(handler, {
+      provider: 'meta', responseSelectors: metaAdapter().responseSelectors,
+      timing: { doneDelayMs: 50, chunkDebounceMs: 0, backupPollMs: 100, statusIntervalMs: 10000 },
+    });
+    send(handler, 'draw a beach', 'meta');
+    await vi.advanceTimersByTimeAsync(PRE_SEND_DELAY_MS);
+    env.input.setVisibleText('');
+    const row = new ReplyElement(env.document, 'div');
+    row.setAttribute('data-message-item', '');
+    const status = new ReplyElement(env.document, 'div', phase === 'thinking' ? 'Thinking...' : '');
+    status.setAttribute('data-testid', 'thinking-status');
+    row.appendChild(status);
+    const body = new ReplyElement(env.document, 'div');
+    body.setAttribute('data-testid', 'assistant-message');
+    const placeholder = new FakeImageElement(env.document, 'Placeholder', {
+      complete: phase !== 'loading', naturalWidth: phase === 'broken' ? 0 : 100,
+    });
+    if (phase === 'invisible') Object.assign(placeholder, { getClientRects: () => [] });
+    body.appendChild(placeholder);
+    row.appendChild(body);
+    env.document.body.appendChild(row);
+    await vi.advanceTimersByTimeAsync(300);
+    expect(env.emitted.filter(m => m.action.startsWith('RESPONSE_'))).toEqual([]);
+    status.setVisibleText(' ');
+    if (phase === 'thinking') placeholder.remove();
+    body.appendChild(new FakeImageElement(env.document, 'Beach'));
+    await vi.advanceTimersByTimeAsync(300);
+    expect(env.emitted.filter(m => m.action.startsWith('RESPONSE_')).map(m => m.payload))
+      .toEqual(['[Image generated: Beach]', '[Image generated: Beach]']);
+  });
+
+  it('captures a finished Meta image next to a status whose label is hidden', async () => {
+    vi.useFakeTimers();
+    const env = createEnv({ inputKind: 'textarea' });
+    const handler = await installEngine(env);
+    dispatchAdapter(handler, {
+      provider: 'meta', responseSelectors: metaAdapter().responseSelectors,
+      timing: { doneDelayMs: 50, chunkDebounceMs: 0, backupPollMs: 100, statusIntervalMs: 10000 },
+    });
+    send(handler, 'draw a beach', 'meta');
+    await vi.advanceTimersByTimeAsync(PRE_SEND_DELAY_MS);
+    env.input.setVisibleText('');
+    const row = new ReplyElement(env.document, 'div');
+    row.setAttribute('data-message-item', '');
+    const status = new ReplyElement(env.document, 'div', 'Thinking…');
+    status.setAttribute('data-testid', 'thinking-status');
+    status.setAttribute('data-streaming-state', 'STREAMING');
+    const label = new ReplyElement(env.document, 'span', 'Thinking…');
+    label.setAttribute('hidden', '');
+    status.appendChild(label);
+    row.appendChild(status);
+    const body = new ReplyElement(env.document, 'div');
+    body.setAttribute('data-testid', 'assistant-message');
+    body.appendChild(new FakeImageElement(env.document, 'Beach'));
+    row.appendChild(body);
+    env.document.body.appendChild(row);
+    await vi.advanceTimersByTimeAsync(300);
+    // The image check and the completion check must agree on what a showing status is.
+    expect(env.emitted.filter(m => m.action.startsWith('RESPONSE_')).map(m => m.payload))
+      .toEqual(['[Image generated: Beach]', '[Image generated: Beach]']);
+  });
+
+  it.each(['button', 'div'])('captures a Meta image in a %s zoom control', async (tag) => {
+    vi.useFakeTimers();
+    const env = createEnv({ inputKind: 'textarea' });
+    const handler = await installEngine(env);
+    dispatchAdapter(handler, {
+      provider: 'meta',
+      timing: { doneDelayMs: 50, chunkDebounceMs: 0, backupPollMs: 100, statusIntervalMs: 10000 },
+    });
+    send(handler, 'draw a beach', 'meta');
+    await vi.advanceTimersByTimeAsync(PRE_SEND_DELAY_MS);
+    env.input.setVisibleText('');
+    const row = new ReplyElement(env.document, 'div');
+    const zoom = new ReplyElement(env.document, tag);
+    if (tag === 'div') zoom.setAttribute('role', 'button');
+    zoom.appendChild(new FakeImageElement(env.document, 'Beach'));
+    row.appendChild(zoom);
+    env.responses = [row];
+    await vi.advanceTimersByTimeAsync(300);
+    expect(env.emitted.filter(m => m.action === 'RESPONSE_DONE').map(m => m.payload)).toEqual(['[Image generated: Beach]']);
+  });
+
+  it('finds Meta image-only replies outside hidden previews and thinking controls', async () => {
+    vi.useFakeTimers();
+    const env = createEnv({ inputKind: 'textarea' });
+    const handler = await installEngine(env);
+    dispatchAdapter(handler, {
+      provider: 'meta',
+      timing: { doneDelayMs: 50, chunkDebounceMs: 0, backupPollMs: 100, statusIntervalMs: 10000 },
+    });
+    send(handler, 'draw a shoreline', 'meta');
+    await vi.advanceTimersByTimeAsync(PRE_SEND_DELAY_MS);
+    expect(env.sendButton?.clickCount).toBe(1);
+    env.input.setVisibleText('');
+    const row = new ReplyElement(env.document, 'div');
+    row.setAttribute('data-streaming-state', 'DONE');
+    const status = new ReplyElement(env.document, 'div');
+    status.setAttribute('data-testid', 'thinking-status');
+    status.appendChild(new FakeImageElement(env.document, 'Spinner'));
+    row.appendChild(status);
+    const hidden = new ReplyElement(env.document, 'div');
+    hidden.setAttribute('hidden', '');
+    hidden.appendChild(new FakeImageElement(env.document, 'Preview'));
+    row.appendChild(hidden);
+    const action = new ReplyElement(env.document, 'button');
+    action.setAttribute('class', 'turn-action-controls');
+    action.appendChild(new FakeImageElement(env.document, 'Action icon'));
+    row.appendChild(action);
+    env.responses = [row];
+    await vi.advanceTimersByTimeAsync(300);
+    expect(env.emitted.filter(m => m.action.startsWith('RESPONSE_'))).toEqual([]);
+    row.appendChild(new FakeImageElement(env.document, 'Beach'));
+    await vi.advanceTimersByTimeAsync(300);
+    expect(env.emitted.filter(m => m.action === 'RESPONSE_CHUNK').map(m => m.payload)).toEqual(['[Image generated: Beach]']);
+    expect(env.emitted.filter(m => m.action === 'RESPONSE_DONE').map(m => m.payload)).toEqual(['[Image generated: Beach]']);
+  });
+
+  it('waits for Meta streaming to end and captures visible answer fragments without thinking UI', async () => {
+    vi.useFakeTimers();
+    const env = createEnv({ inputKind: 'textarea' });
+    const handler = await installEngine(env);
+    dispatchAdapter(handler, {
+      provider: 'meta',
+      timing: { doneDelayMs: 50, chunkDebounceMs: 0, backupPollMs: 100, statusIntervalMs: 10000 },
+    });
+    send(handler, 'question', 'meta');
+    await vi.advanceTimersByTimeAsync(PRE_SEND_DELAY_MS);
+    env.input.setVisibleText('');
+    const row = new ReplyElement(env.document, 'div');
+    row.setAttribute('data-streaming-state', 'STREAMING');
+    const status = new ReplyElement(env.document, 'div', 'Thinking');
+    status.setAttribute('data-testid', 'thinking-status');
+    row.appendChild(status);
+    env.responses = [row];
+    await vi.advanceTimersByTimeAsync(200);
+    expect(env.emitted.filter(m => m.action.startsWith('RESPONSE_'))).toEqual([]);
+    for (const text of ['First', 'Second']) {
+      const body = new ReplyElement(env.document, 'div', text);
+      body.setAttribute('class', 'ur-markdown');
+      row.appendChild(body);
+    }
+    await vi.advanceTimersByTimeAsync(1500);
+    expect(env.emitted.filter(m => m.action === 'RESPONSE_DONE')).toEqual([]);
+    row.setAttribute('data-streaming-state', 'DONE');
+    await vi.advanceTimersByTimeAsync(1500);
+    expect(env.emitted.filter(m => m.action === 'RESPONSE_DONE').map(m => m.payload))
+      .toEqual(['First\n\nSecond']);
   });
 
   it('reports Meta AI logged in when a usable composer remains beside a visible login control', async () => {
@@ -946,7 +1360,7 @@ describe('injected engine input hardening', () => {
       pathname: '/sorry/index',
     });
 
-    dispatchAdapter(handler, { provider: 'gemini', loginDetectors: [], loggedOutDetectors: [] });
+    dispatchAdapter(handler, { provider: 'gemini', loginDetectors: ['.ql-editor'], loggedOutDetectors: [] });
 
     expect(env.emitted).toContainEqual({
       v: 1,
@@ -1944,6 +2358,151 @@ describe('injected engine input hardening', () => {
     expect(env.sendButton?.clickCount).toBe(1);
   });
 
+  it('invalidates a pending native draft when stop arrives before the composer lookup resolves', async () => {
+    vi.useFakeTimers();
+    const env = createEnv({ inputKind: 'textarea' });
+    const handler = await installEngine(env);
+    dispatchAdapter(handler);
+    fill(handler, 'cancelled native draft');
+    (window as unknown as { __MAC_ENGINE__: { stop(): void } }).__MAC_ENGINE__.stop();
+    await flushMicrotasks();
+    expect(env.input.textContent).not.toBe('cancelled native draft');
+
+    send(handler, 'replacement prompt');
+    await vi.advanceTimersByTimeAsync(PRE_SEND_DELAY_MS);
+    expect(env.input.textContent).toBe('replacement prompt');
+    expect(env.sendButton?.clickCount).toBe(1);
+    expect(errorDone(env)).toBeUndefined();
+  });
+
+  it('starts each response with a fresh chunk debounce window', async () => {
+    vi.useFakeTimers();
+    const env = createEnv({ inputKind: 'textarea' });
+    const handler = await installEngine(env);
+    dispatchAdapter(handler, {
+      timing: { doneDelayMs: 20, chunkDebounceMs: 500, backupPollMs: 10000, statusIntervalMs: 10000 },
+    });
+    for (const turn of ['first', 'second']) {
+      fill(handler, turn + ' question');
+      await flushMicrotasks();
+      env.responses.push(new FakeElement(env.document, 'div', turn + ' answer'));
+      FakeMutationObserver.notify();
+      await vi.advanceTimersByTimeAsync(40);
+    }
+    expect(env.emitted.filter(m => m.action === 'RESPONSE_CHUNK').map(m => m.payload))
+      .toEqual(['first answer', 'second answer']);
+  });
+
+  it('abandons a silent response without a Stop click and accepts a later send', async () => {
+    vi.useFakeTimers();
+    const env = createEnv({ inputKind: 'textarea' });
+    const handler = await installEngine(env);
+    dispatchAdapter(handler);
+    send(handler, 'silent');
+    await vi.advanceTimersByTimeAsync(PRE_SEND_DELAY_MS);
+    const stopButton = new FakeElement(env.document, 'button');
+    env.detectorElements.set(GROK_CHAT_STOP_BUTTON_SELECTOR, [stopButton]);
+    handler({ v: 1, action: 'CANCEL_WORKFLOW', provider: 'grok' });
+    expect(stopButton.clickCount).toBe(0);
+    env.detectorElements.delete(GROK_CHAT_STOP_BUTTON_SELECTOR);
+    send(handler, 'next');
+    await vi.advanceTimersByTimeAsync(PRE_SEND_DELAY_MS);
+    expect(env.input.textContent).toBe('next');
+    expect(env.sendButton?.clickCount).toBe(2);
+    expect(errorDone(env)).toBeUndefined();
+  });
+
+  it.each(['grok', 'claude', 'gemini', 'meta'] as const)('rejects a new %s send while a passively cancelled turn shows Stop', async (provider) => {
+    vi.useFakeTimers();
+    const env = createEnv({ inputKind: 'textarea' });
+    const handler = await installEngine(env);
+    dispatchAdapter(handler, { provider, thinkingDetectors: ['.thinking'], stopButtonSelectors: ['.stop'] });
+    send(handler, 'first', provider);
+    await vi.advanceTimersByTimeAsync(PRE_SEND_DELAY_MS);
+    env.input.setVisibleText('');
+    const stopButton = new FakeElement(env.document, 'button');
+    env.detectorElements.set('.stop', [stopButton]);
+    env.thinking = true;
+    handler({ v: 1, action: 'CANCEL_WORKFLOW', provider });
+    for (const prompt of ['next', 'retry']) {
+      const beforeSend = env.emitted.length;
+      send(handler, prompt, provider);
+      expect(env.emitted).toHaveLength(beforeSend + 1);
+      expect(env.emitted.at(-1)).toMatchObject({
+        action: 'RESPONSE_DONE', provider, payload: `[Error: ${provider} send rejected: provider is still generating]`,
+      });
+      await vi.advanceTimersByTimeAsync(PRE_SEND_DELAY_MS);
+      expect(env.input.textContent).toBe('');
+      expect(env.sendButton?.clickCount).toBe(1);
+    }
+    stopButton.hidden = true;
+    env.thinking = false;
+    handler({ v: 1, action: 'CHECK_STATUS', provider });
+    // Stale controls after an observed idle sample must not block sends.
+    stopButton.hidden = false;
+    env.thinking = true;
+    send(handler, 'after idle', provider);
+    await vi.advanceTimersByTimeAsync(PRE_SEND_DELAY_MS);
+    expect(env.input.textContent).toBe('after idle');
+    expect(env.sendButton?.clickCount).toBe(2);
+  });
+
+  it('allows the next Gemini send when a completed progress bar persists after timeout', async () => {
+    vi.useFakeTimers();
+    const env = createEnv({ inputKind: 'textarea' });
+    const handler = await installEngine(env);
+    dispatchAdapter(handler, {
+      provider: 'gemini',
+      thinkingDetectors: geminiAdapterSeed.thinkingDetectors,
+      stopButtonSelectors: geminiAdapterSeed.stopButtonSelectors,
+    });
+    send(handler, 'first', 'gemini');
+    await vi.advanceTimersByTimeAsync(PRE_SEND_DELAY_MS);
+    env.input.setVisibleText('');
+    const stopButton = new FakeElement(env.document, 'button');
+    stopButton.setAttribute('aria-label', 'Stop response');
+    const bar = new FakeElement(env.document, 'mat-progress-bar');
+    bar.setAttribute('role', 'progressbar');
+    bar.setAttribute('aria-valuenow', '100');
+    bar.setAttribute('aria-valuemax', '100');
+    handler({ v: 1, action: 'CANCEL_WORKFLOW', provider: 'gemini' });
+    stopButton.hidden = true;
+    handler({ v: 1, action: 'CHECK_STATUS', provider: 'gemini' });
+    expect(env.emitted.at(-1)).toMatchObject({ payload: { thinking: true } });
+
+    send(handler, 'next', 'gemini');
+    await vi.advanceTimersByTimeAsync(PRE_SEND_DELAY_MS);
+    expect(errorDone(env)).toBeUndefined();
+    expect(env.input.textContent).toBe('next');
+    expect(env.sendButton?.clickCount).toBe(2);
+  });
+
+  it('forgets passive cancellation on a successful Stop click only', async () => {
+    vi.useFakeTimers();
+    const env = createEnv({ inputKind: 'textarea' });
+    const handler = await installEngine(env);
+    dispatchAdapter(handler);
+    send(handler, 'first');
+    await vi.advanceTimersByTimeAsync(PRE_SEND_DELAY_MS);
+    env.input.setVisibleText('');
+    const stopButton = new FakeElement(env.document, 'button');
+    env.detectorElements.set(GROK_CHAT_STOP_BUTTON_SELECTOR, [stopButton]);
+    handler({ v: 1, action: 'CANCEL_WORKFLOW', provider: 'grok' });
+    const engine = (window as unknown as { __MAC_ENGINE__: { stop(): void } }).__MAC_ENGINE__;
+    stopButton.clickThrows = true;
+    engine.stop();
+    send(handler, 'still busy');
+    expect(errorDone(env)?.payload).toBe('[Error: grok send rejected: provider is still generating]');
+    await flushMicrotasks();
+    stopButton.clickThrows = false;
+    engine.stop();
+    expect(stopButton.clickCount).toBe(2);
+    send(handler, 'after stop');
+    await vi.advanceTimersByTimeAsync(PRE_SEND_DELAY_MS);
+    expect(env.input.textContent).toBe('after stop');
+    expect(env.sendButton?.clickCount).toBe(2);
+  });
+
   it('releases the page-side response lock when the host stops a timed-out provider', async () => {
     vi.useFakeTimers();
     const env = createEnv({ inputKind: 'textarea' });
@@ -2054,6 +2613,74 @@ describe('injected engine input hardening', () => {
       provider: 'grok',
       payload: 'complete answer',
     });
+  });
+
+  it.each(['label', 'media'])('ignores Grok v8 thinking %s during a long pause before the answer', async (kind) => {
+    vi.useFakeTimers();
+    const env = createEnv({ inputKind: 'textarea' });
+    env.input.setAttribute('aria-label', 'Ask Grok anything');
+    env.sendButton?.setAttribute('data-testid', 'chat-submit');
+    const handler = await installEngine(env);
+    dispatchAdapter(handler, bundledGrokAdapter());
+    send(handler, 'slow answer');
+    await vi.advanceTimersByTimeAsync(PRE_SEND_DELAY_MS);
+    expect(env.sendButton?.clickCount).toBe(1);
+    env.input.setVisibleText('');
+    const wrapper = new ReplyElement(env.document, 'div');
+    wrapper.setAttribute('data-testid', 'assistant-message');
+    const thinking = new ReplyElement(env.document, 'div', 'Thinking...');
+    thinking.setAttribute('class', 'thinking-container');
+    if (kind === 'media') thinking.appendChild(new FakeImageElement(env.document, 'Spinner'));
+    wrapper.appendChild(thinking);
+    const body = new ReplyElement(env.document, 'div');
+    body.setAttribute('class', 'response-content-markdown');
+    wrapper.appendChild(body);
+    env.document.body.appendChild(wrapper);
+    const { backupPollMs, doneDelayMs } = grokAdapterSeed.timing;
+    await vi.advanceTimersByTimeAsync(backupPollMs);
+    thinking.setVisibleText('Thought for 12s');
+    FakeMutationObserver.notify();
+    await vi.advanceTimersByTimeAsync(doneDelayMs + backupPollMs);
+    expect(env.emitted.filter(m => m.action.startsWith('RESPONSE_'))).toEqual([]);
+
+    body.setVisibleText('First');
+    const more = new ReplyElement(env.document, 'div', 'Second');
+    more.setAttribute('class', 'response-content-markdown');
+    wrapper.appendChild(more);
+    FakeMutationObserver.notify();
+    await vi.advanceTimersByTimeAsync(doneDelayMs - 1);
+    expect(env.emitted.filter(m => m.action === 'RESPONSE_DONE')).toEqual([]);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(env.emitted.filter(m => m.action.startsWith('RESPONSE_')).map(m => m.payload))
+      .toEqual(['First\n\nSecond', 'First\n\nSecond']);
+  });
+
+  it('does not start the Grok completion delay on thinking alone', async () => {
+    vi.useFakeTimers();
+    const env = createEnv({ inputKind: 'textarea' });
+    const handler = await installEngine(env);
+    dispatchAdapter(handler, {
+      thinkingDetectors: ['.thinking'],
+      timing: { doneDelayMs: 8000, chunkDebounceMs: 600, statusIntervalMs: 10000, backupPollMs: 3000 },
+    });
+    send(handler, 'slow answer');
+    await vi.advanceTimersByTimeAsync(PRE_SEND_DELAY_MS);
+    expect(env.sendButton?.clickCount).toBe(1);
+    env.input.setVisibleText('');
+    FakeMutationObserver.notify();
+    env.thinking = true;
+    FakeMutationObserver.notify();
+    env.thinking = false;
+    FakeMutationObserver.notify();
+    await vi.advanceTimersByTimeAsync(10000);
+    expect(env.emitted.filter(m => m.action.startsWith('RESPONSE_'))).toEqual([]);
+
+    env.responses = [new ReplyElement(env.document, 'div', 'Eventually')];
+    FakeMutationObserver.notify();
+    await vi.advanceTimersByTimeAsync(7999);
+    expect(env.emitted.filter(m => m.action === 'RESPONSE_DONE')).toEqual([]);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(env.emitted.filter(m => m.action === 'RESPONSE_DONE').map(m => m.payload)).toEqual(['Eventually']);
   });
 
   it('keeps Grok Heavy in flight while the live chat-stop-button remains visible', async () => {
@@ -2227,6 +2854,34 @@ describe('injected engine input hardening', () => {
     expect(env.emitted).toContainEqual({ v: 1, action: 'RESPONSE_DONE', provider: 'grok', payload: 'native answer' });
   });
 
+  it('keeps Grok history out of a native draft when a hot update narrows response selectors', async () => {
+    vi.useFakeTimers();
+    const env = createEnv({ inputKind: 'textarea' });
+    env.input.setAttribute('aria-label', 'Ask Grok anything');
+    const wrapper = new ReplyElement(env.document, 'div');
+    wrapper.setAttribute('data-testid', 'assistant-message');
+    for (const text of ['First', 'Second']) {
+      const body = new ReplyElement(env.document, 'div', text);
+      body.setAttribute('class', 'response-content-markdown');
+      wrapper.appendChild(body);
+    }
+    env.document.body.appendChild(wrapper);
+    const handler = await installEngine(env);
+    dispatchAdapter(handler, bundledGrokAdapter());
+    fill(handler, 'native draft');
+    await vi.advanceTimersByTimeAsync(PRE_SEND_DELAY_MS);
+    expect(env.input.textContent).toBe('native draft');
+    dispatchAdapter(handler, {
+      ...bundledGrokAdapter(),
+      adapterVersion: 9,
+      responseSelectors: ['.response-content-markdown'],
+    });
+    await vi.advanceTimersByTimeAsync(15_000);
+    expect(env.sendButton?.clickCount).toBe(0);
+    expect(keyEventCount(env.input)).toBe(0);
+    expect(env.emitted.filter(m => m.action.startsWith('RESPONSE_'))).toEqual([]);
+  });
+
   it('ignores a newly rendered user prompt until the provider answer starts', async () => {
     vi.useFakeTimers();
     const env = createEnv({ inputKind: 'textarea' });
@@ -2304,6 +2959,212 @@ describe('injected engine input hardening', () => {
     expect(env.emitted.some((message) => String(message.payload).includes('候選回答 A'))).toBe(false);
   });
 
+  it.each(['chain', 'siblings', 'empty body'] as const)(
+    'reads the deepest complete matched response for a %s layout',
+    async (layout) => {
+      vi.useFakeTimers();
+      const env = createEnv({ inputKind: 'textarea' });
+      const handler = await installEngine(env);
+      dispatchAdapter(handler, {
+        provider: 'claude',
+        timing: { doneDelayMs: 50, chunkDebounceMs: 0, statusIntervalMs: 10000, backupPollMs: 50 },
+      });
+      send(handler, 'explain', 'claude');
+      await vi.advanceTimersByTimeAsync(PRE_SEND_DELAY_MS);
+      expect(env.sendButton?.clickCount).toBe(1);
+      env.input.setVisibleText('');
+      const outer = new ReplyElement(env.document, 'article');
+      outer.appendChild(new ReplyElement(env.document, 'p', 'Tool status'));
+      const body = new ReplyElement(env.document, 'div');
+      outer.appendChild(body);
+      body.appendChild(new ReplyElement(env.document, 'p', 'Introduction'));
+      const first = new ReplyElement(env.document, 'div', layout === 'empty body' ? '' : 'First');
+      body.appendChild(first);
+      env.responses = [outer, body, first];
+      if (layout === 'siblings') {
+        const second = new ReplyElement(env.document, 'div');
+        const inner = new ReplyElement(env.document, 'p', 'Second');
+        second.appendChild(inner);
+        body.appendChild(second);
+        env.responses.push(second, inner);
+      }
+      body.appendChild(new ReplyElement(env.document, 'p', 'Conclusion'));
+      await vi.advanceTimersByTimeAsync(150);
+      const expected = layout === 'chain' ? 'First' : layout === 'siblings'
+        ? 'Introduction\n\nFirst\n\nSecond\n\nConclusion' : 'Introduction\n\nConclusion';
+      expect(env.emitted.filter(m => m.action.startsWith('RESPONSE_')).map(m => m.payload))
+        .toEqual([expected, expected]);
+    },
+  );
+
+  it('captures a new markdown body inside a pre-existing Gemini placeholder', async () => {
+    vi.useFakeTimers();
+    const env = createEnv({ inputKind: 'textarea' });
+    const wrapper = new ReplyElement(env.document, 'div');
+    wrapper.setAttribute('class', 'model-response-text');
+    env.document.body.appendChild(wrapper);
+    const handler = await installEngine(env);
+    dispatchAdapter(handler, {
+      provider: 'gemini',
+      responseSelectors: ['.model-response-text .markdown', '.model-response-text'],
+      timing: { doneDelayMs: 50, chunkDebounceMs: 0, statusIntervalMs: 10000, backupPollMs: 50 },
+    });
+    send(handler, 'new question', 'gemini');
+    await vi.advanceTimersByTimeAsync(PRE_SEND_DELAY_MS);
+    expect(env.sendButton?.clickCount).toBe(1);
+    env.input.setVisibleText('');
+    const body = new ReplyElement(env.document, 'div', 'New answer');
+    body.setAttribute('class', 'markdown');
+    wrapper.appendChild(body);
+    await vi.advanceTimersByTimeAsync(150);
+    expect(env.emitted.filter(m => m.action.startsWith('RESPONSE_')).map(m => m.payload))
+      .toEqual(['New answer', 'New answer']);
+  });
+
+  it('reads only the new body in a reused Grok wrapper without retrying a retained draft', async () => {
+    vi.useFakeTimers();
+    const env = createEnv({ inputKind: 'textarea' });
+    const wrapper = new ReplyElement(env.document, 'div');
+    wrapper.setAttribute('data-testid', 'assistant-message');
+    const appendBody = (text: string) => {
+      const body = new ReplyElement(env.document, 'div', text);
+      body.setAttribute('class', 'response-content-markdown');
+      wrapper.appendChild(body);
+    };
+    appendBody('Previous answer');
+    env.document.body.appendChild(wrapper);
+    const handler = await installEngine(env);
+    dispatchAdapter(handler, {
+      adapterVersion: 8,
+      responseSelectors: grokAdapterSeed.responseSelectors,
+      timing: grokAdapterSeed.timing,
+    });
+    send(handler, 'new question');
+    await vi.advanceTimersByTimeAsync(PRE_SEND_DELAY_MS);
+    expect(env.sendButton?.clickCount).toBe(1);
+    appendBody('New answer');
+    await vi.advanceTimersByTimeAsync(12_000);
+    expect(env.sendButton?.clickCount).toBe(1);
+    expect(keyEventCount(env.input)).toBe(0);
+    expect(env.emitted.filter(m => m.action.startsWith('RESPONSE_')).map(m => m.payload))
+      .toEqual(['New answer', 'New answer']);
+  });
+
+  it.each([true, false])('counts remounted history once per reply (nested before send = %s)', async (nested) => {
+    vi.useFakeTimers();
+    const env = createEnv({ inputKind: 'textarea' });
+    const answer = (withBody: boolean) => {
+      const outer = new ReplyElement(env.document, 'div', 'Same answer');
+      if (!withBody) return [outer];
+      const inner = new ReplyElement(env.document, 'div', 'Same answer');
+      outer.appendChild(inner);
+      return [outer, inner];
+    };
+    env.responses = answer(nested);
+    const handler = await installEngine(env);
+    dispatchAdapter(handler, {
+      provider: 'claude',
+      timing: { doneDelayMs: 50, chunkDebounceMs: 0, statusIntervalMs: 10000, backupPollMs: 50 },
+    });
+    send(handler, 'another question', 'claude');
+    await vi.advanceTimersByTimeAsync(PRE_SEND_DELAY_MS);
+    expect(env.sendButton?.clickCount).toBe(1);
+    env.input.setVisibleText('');
+    env.responses = answer(!nested);
+    await vi.advanceTimersByTimeAsync(150);
+    expect(env.emitted.filter(m => m.action.startsWith('RESPONSE_'))).toEqual([]);
+    env.responses.push(...answer(false));
+    await vi.advanceTimersByTimeAsync(150);
+    expect(env.emitted.filter(m => m.action === 'RESPONSE_DONE').map(m => m.payload)).toEqual(['Same answer']);
+  });
+
+  it.each(['outer', 'fork'] as const)('remembers the distinct %s text when Gemini history remounts', async (layout) => {
+    vi.useFakeTimers();
+    const env = createEnv({ inputKind: 'textarea' });
+    const answer = (beforeSend: boolean) => {
+      const outer = new ReplyElement(env.document, 'div');
+      outer.appendChild(new ReplyElement(env.document, 'p', 'Introduction'));
+      const body = new ReplyElement(env.document, 'div', 'Body');
+      outer.appendChild(body);
+      if (layout === 'outer') return beforeSend ? [outer, body] : [outer];
+      const second = new ReplyElement(env.document, 'div', 'Body');
+      outer.appendChild(second);
+      return beforeSend ? [outer, body, second] : [outer, body];
+    };
+    env.responses = answer(true);
+    const handler = await installEngine(env);
+    dispatchAdapter(handler, {
+      provider: 'gemini',
+      timing: { doneDelayMs: 50, chunkDebounceMs: 0, statusIntervalMs: 10000, backupPollMs: 50 },
+    });
+    send(handler, 'another question', 'gemini');
+    await vi.advanceTimersByTimeAsync(PRE_SEND_DELAY_MS);
+    expect(env.sendButton?.clickCount).toBe(1);
+    env.input.setVisibleText('');
+    // Same visible prose, but the last body no longer matches the adapter.
+    env.responses = answer(false);
+    await vi.advanceTimersByTimeAsync(150);
+    expect(env.emitted.filter(m => m.action.startsWith('RESPONSE_'))).toEqual([]);
+    env.responses.push(...answer(false));
+    await vi.advanceTimersByTimeAsync(150);
+    const expected = layout === 'outer' ? 'Introduction\n\nBody' : 'Body';
+    expect(env.emitted.filter(m => m.action.startsWith('RESPONSE_'))).toEqual([
+      { v: 1, action: 'RESPONSE_CHUNK', provider: 'gemini', payload: expected },
+      { v: 1, action: 'RESPONSE_DONE', provider: 'gemini', payload: expected },
+    ]);
+  });
+
+  it('includes unchanged history when a fresh reply repeats a fragment of an earlier answer', async () => {
+    vi.useFakeTimers();
+    const env = createEnv({ inputKind: 'textarea' });
+    const outer = new ReplyElement(env.document, 'div');
+    const first = new ReplyElement(env.document, 'div', 'First');
+    const second = new ReplyElement(env.document, 'div', 'Second');
+    outer.appendChild(first);
+    outer.appendChild(second);
+    env.responses = [outer, first, second];
+    const handler = await installEngine(env);
+    dispatchAdapter(handler, {
+      timing: { doneDelayMs: 50, chunkDebounceMs: 0, statusIntervalMs: 10000, backupPollMs: 50 },
+    });
+    fill(handler, 'repeat the first part');
+    await vi.advanceTimersByTimeAsync(100);
+    expect(env.emitted.filter(m => m.action.startsWith('RESPONSE_'))).toEqual([]);
+    env.input.setVisibleText('');
+    env.responses.push(new ReplyElement(env.document, 'div', 'First'));
+    await vi.advanceTimersByTimeAsync(150);
+    expect(env.emitted.filter(m => m.action === 'RESPONSE_DONE').map(m => m.payload)).toEqual(['First']);
+  });
+
+  it('accepts an identical new answer only when it exceeds the remounted history count', async () => {
+    vi.useFakeTimers();
+    const env = createEnv({ inputKind: 'textarea' });
+    const answer = () => new FakeElement(env.document, 'div', 'same answer');
+    env.responses = [answer(), answer()];
+    const handler = await installEngine(env);
+    dispatchAdapter(handler, {
+      timing: { doneDelayMs: 10, chunkDebounceMs: 0, statusIntervalMs: 10000, backupPollMs: 10 },
+    });
+    const submissions: string[] = [];
+    if (env.sendButton) env.sendButton.onClick = () => {
+      submissions.push(env.input.textContent);
+      env.input.setVisibleText('');
+    };
+    send(handler, 'new question');
+    await vi.advanceTimersByTimeAsync(PRE_SEND_DELAY_MS);
+    expect(env.emitted.filter(message => message.action.startsWith('RESPONSE_'))).toEqual([]);
+    expect(submissions).toEqual(['new question']);
+    env.responses = [answer(), answer()];
+    await vi.advanceTimersByTimeAsync(40);
+    expect(env.emitted.filter(message => message.action.startsWith('RESPONSE_'))).toEqual([]);
+    env.responses.push(answer());
+    await vi.advanceTimersByTimeAsync(30);
+    expect(env.emitted.filter(message => message.action === 'RESPONSE_DONE')).toEqual([
+      { v: 1, action: 'RESPONSE_DONE', provider: 'grok', payload: 'same answer' },
+    ]);
+    expect(env.sendButton?.clickCount).toBe(1);
+  });
+
   it('does not emit a previous answer when its DOM element remounts for a new turn', async () => {
     vi.useFakeTimers();
     const env = createEnv({ inputKind: 'textarea' });
@@ -2318,8 +3179,15 @@ describe('injected engine input hardening', () => {
       },
     });
 
+    const submissions: string[] = [];
+    if (env.sendButton) env.sendButton.onClick = () => {
+      submissions.push(env.input.textContent);
+      env.input.setVisibleText('');
+    };
     send(handler, 'next question');
-    await flushMicrotasks();
+    await vi.advanceTimersByTimeAsync(PRE_SEND_DELAY_MS);
+    expect(env.emitted.filter(message => message.action.startsWith('RESPONSE_'))).toEqual([]);
+    expect(submissions).toEqual(['next question']);
     env.responses = [new FakeElement(env.document, 'div', 'previous Grok answer')];
     await vi.advanceTimersByTimeAsync(50);
 
@@ -2339,6 +3207,7 @@ describe('injected engine input hardening', () => {
       payload: 'current Grok answer',
     });
     expect(env.emitted.some((message) => message.payload === 'previous Grok answer')).toBe(false);
+    expect(env.sendButton?.clickCount).toBe(1);
   });
 
   it('finishes an image-only response when the provider emits no markdown text', async () => {
@@ -2440,6 +3309,101 @@ describe('injected engine input hardening', () => {
       provider: 'grok',
       payload: '[Image generated: snowy runner]',
     });
+  });
+
+  it.each(['fresh', 'update'])('filters invalid CSS without losing valid fallbacks during %s installation', async (mode) => {
+    vi.useFakeTimers();
+    const env = createEnv({ inputKind: 'textarea' });
+    const handler = await installEngine(env);
+    if (mode === 'update') dispatchAdapter(handler, { adapterVersion: 8 });
+    const bad = 'button:invalid-pseudo-name';
+    expect(() => dispatchAdapter(handler, {
+      adapterVersion: 9,
+      inputSelectors: [bad, '#editor'],
+      sendButtonSelectors: [bad, 'button.send'],
+      responseSelectors: ['.response', bad],
+      loginDetectors: [bad, '#editor'],
+      loggedOutDetectors: [{ selector: bad }, { selector: '#editor', textIncludes: 'Sign in' }],
+      thinkingDetectors: [bad, { selector: bad }, { selector: '.thinking', textIncludes: 'Busy' }],
+      stopButtonSelectors: ['.stop', bad],
+      timing: { doneDelayMs: 50, chunkDebounceMs: 0, statusIntervalMs: 10000, backupPollMs: 50 },
+    })).not.toThrow();
+    expect((window as unknown as { __MAC_ENGINE__: { adapterVersion: number } }).__MAC_ENGINE__.adapterVersion).toBe(9);
+    handler({ v: 1, action: 'CHECK_STATUS' });
+    expect(env.emitted.at(-1)?.payload).toMatchObject({ dom: 'ready', login: 'logged_in', thinking: false });
+    env.detectorElements.set('.thinking', [new FakeElement(env.document, 'div', 'Busy')]);
+    handler({ v: 1, action: 'CHECK_STATUS' });
+    expect(env.emitted.at(-1)?.payload).toMatchObject({ thinking: true });
+    env.detectorElements.delete('.thinking');
+    send(handler, 'use remaining selectors');
+    await vi.advanceTimersByTimeAsync(PRE_SEND_DELAY_MS);
+    expect(env.sendButton?.clickCount).toBe(1);
+    env.input.setVisibleText('');
+    env.responses = [new ReplyElement(env.document, 'p', 'Still working')];
+    await vi.advanceTimersByTimeAsync(150);
+    expect(env.emitted.filter(m => m.action === 'RESPONSE_DONE').map(m => m.payload)).toEqual(['Still working']);
+  });
+
+  it('boots Claude with a cached unsupported Stop fallback and keeps the working one', async () => {
+    vi.useFakeTimers();
+    const env = createEnv({ inputKind: 'textarea' });
+    const handler = await installEngine(env);
+    const button = new FakeElement(env.document, 'button');
+    env.detectorElements.set('.stop', [button]);
+    dispatchAdapter(handler, {
+      provider: 'claude', adapterVersion: 7, stopButtonSelectors: ['button:invalid-pseudo-name', '.stop'],
+    });
+    handler({ v: 1, action: 'CHECK_STATUS' });
+    expect(env.emitted.at(-1)?.payload).toMatchObject({ dom: 'ready', login: 'logged_in' });
+    (window as unknown as { __MAC_ENGINE__: { stop(): void } }).__MAC_ENGINE__.stop();
+    expect(button.clickCount).toBe(1);
+  });
+
+  it('keeps the Enter fallback when no send selector parses', async () => {
+    vi.useFakeTimers();
+    const env = createEnv({ inputKind: 'textarea' });
+    const handler = await installEngine(env);
+    dispatchAdapter(handler, { adapterVersion: 9, sendButtonSelectors: ['button:invalid-pseudo-name'] });
+    send(handler, 'send via enter');
+    await vi.advanceTimersByTimeAsync(PRE_SEND_DELAY_MS + SEND_BUTTON_SELECTOR_TIMEOUT_MS);
+    expect(keyEventCount(env.input)).toBeGreaterThan(0);
+    expect(env.sendButton?.clickCount).toBe(0);
+  });
+
+  it.each(['inputSelectors', 'responseSelectors', 'loginDetectors'])('retains the working adapter if all CSS fails in %s', async (field) => {
+    vi.useFakeTimers();
+    const env = createEnv({ inputKind: 'textarea' });
+    const handler = await installEngine(env);
+    dispatchAdapter(handler, {
+      adapterVersion: 8,
+      timing: { doneDelayMs: 50, chunkDebounceMs: 0, statusIntervalMs: 10000, backupPollMs: 50 },
+    });
+    expect(() => dispatchAdapter(handler, { adapterVersion: 9, [field]: ['button:invalid-pseudo-name'] })).not.toThrow();
+    expect((window as unknown as { __MAC_ENGINE__: { adapterVersion: number } }).__MAC_ENGINE__.adapterVersion).toBe(8);
+    send(handler, 'use last good selectors');
+    await vi.advanceTimersByTimeAsync(PRE_SEND_DELAY_MS);
+    expect(env.sendButton?.clickCount).toBe(1);
+    env.input.setVisibleText('');
+    env.responses = [new ReplyElement(env.document, 'p', 'Still working')];
+    await vi.advanceTimersByTimeAsync(150);
+    expect(env.emitted.filter(m => m.action === 'RESPONSE_DONE').map(m => m.payload)).toEqual(['Still working']);
+  });
+
+  it('recovers from a malformed initial adapter without holding a send operation', async () => {
+    vi.useFakeTimers();
+    const env = createEnv({ inputKind: 'textarea' });
+    const handler = await installEngine(env);
+    expect(() => handler({ v: 1, action: 'ADAPTER_UPDATE', payload: null })).not.toThrow();
+    dispatchAdapter(handler, { adapterVersion: 9, responseSelectors: ['button:invalid-pseudo-name'] });
+    expect((window as unknown as { __MAC_ENGINE__: { adapterVersion: number } }).__MAC_ENGINE__.adapterVersion).toBe(0);
+    send(handler, 'cannot send yet');
+    await flushMicrotasks();
+    expect(errorDone(env)?.payload).toBe('[Error: adapter not installed]');
+    dispatchAdapter(handler, { adapterVersion: 8 });
+    send(handler, 'recovered');
+    await vi.advanceTimersByTimeAsync(PRE_SEND_DELAY_MS);
+    expect(env.input.textContent).toBe('recovered');
+    expect(env.sendButton?.clickCount).toBe(1);
   });
 
   it('FILL_DRAFT with no adapter emits adapter-not-installed DONE', async () => {
@@ -3679,7 +4643,9 @@ describe('injected engine input hardening', () => {
     expectGrokLogin(env, 'logged_in');
   });
 
-  it.each(['cds', 'legacy'] as const)('captures only the Claude %s reply after streaming ends', async (layout) => {
+  // Adapter v6 carries the transcript selector itself. It leaves out the bare reply-text body,
+  // which the v1.9.8 engine would truncate, so this engine adds that selector on its own.
+  it.each(['cds', 'legacy', 'transcript', 'reply'] as const)('captures only the Claude %s reply after streaming ends', async (layout) => {
     vi.useFakeTimers();
     const env = createEnv({ inputKind: 'contenteditable' });
     mountProseMirrorComposer(env);
@@ -3718,6 +4684,93 @@ describe('injected engine input hardening', () => {
     expect(payloads.every(message => ['Partial answer', 'Complete answer'].includes(String(message.payload)))).toBe(true);
   });
 
+  it.each([5, 6])('keeps unmarked siblings beside one Claude v%s reply-text fragment', async (version) => {
+    vi.useFakeTimers();
+    const env = createEnv({ inputKind: 'contenteditable' });
+    mountProseMirrorComposer(env);
+    env.sendButton?.setAttribute('aria-label', 'Send message');
+    const handler = await installEngine(env);
+    const adapter = { ...claudeAdapterSeed, provider: 'claude', inputStrategy: 'prosemirror-paste', sendStrategy: 'click' } as const;
+    dispatchAdapter(handler, adapter);
+    if (version === 5) {
+      dispatchAdapter(handler, {
+        ...adapter, adapterVersion: 5, hostRevision: 1,
+        responseSelectors: adapter.responseSelectors.filter(selector => !selector.includes('data-transcript-engine-root')),
+      } as Partial<TestAdapter>);
+    }
+    expect((window as unknown as { __MAC_ENGINE__: { adapterVersion: number } }).__MAC_ENGINE__.adapterVersion).toBe(version);
+    send(handler, 'show an example', 'claude');
+    await vi.advanceTimersByTimeAsync(PRE_SEND_DELAY_MS);
+    expect(env.sendButton?.clickCount).toBe(1);
+    env.input.replaceChildren();
+    const turn = new ReplyElement(env.document, 'div');
+    turn.setAttribute('data-testid', 'assistant-message');
+    turn.appendChild(new ReplyElement(env.document, 'span', 'Outside the answer'));
+    const root = new ReplyElement(env.document, 'div');
+    root.setAttribute('data-transcript-engine-root', '');
+    const fragment = new ReplyElement(env.document, 'p', 'Opening');
+    fragment.setAttribute('data-perf-reply-text', '');
+    root.appendChild(fragment);
+    root.appendChild(new ReplyElement(env.document, 'pre', 'return 42;'));
+    root.appendChild(new ReplyElement(env.document, 'p', 'Closing'));
+    turn.appendChild(root);
+    env.document.body.appendChild(turn);
+    await vi.advanceTimersByTimeAsync(10_000);
+    const expected = 'Opening\n\n```\nreturn 42;\n```\n\nClosing';
+    expect(env.emitted.filter(m => m.action.startsWith('RESPONSE_'))).toEqual([
+      { v: 1, action: 'RESPONSE_CHUNK', provider: 'claude', payload: expected },
+      { v: 1, action: 'RESPONSE_DONE', provider: 'claude', payload: expected },
+    ]);
+  });
+
+  it('keeps wrapper labels out of a single legacy Claude body inside a transcript', async () => {
+    vi.useFakeTimers();
+    const env = createEnv({ inputKind: 'contenteditable' });
+    mountProseMirrorComposer(env);
+    env.sendButton?.setAttribute('aria-label', 'Send message');
+    const handler = await installEngine(env);
+    dispatchAdapter(handler, { ...claudeAdapterSeed, provider: 'claude', inputStrategy: 'prosemirror-paste', sendStrategy: 'click' });
+    send(handler, 'another question', 'claude');
+    await vi.advanceTimersByTimeAsync(PRE_SEND_DELAY_MS);
+    env.input.replaceChildren();
+    const { text } = appendClaudeReply(env, 'transcript', '');
+    text.appendChild(new ReplyElement(env.document, 'span', 'Wrapper only'));
+    const legacy = new ReplyElement(env.document, 'div', 'Legacy answer');
+    legacy.setAttribute('class', 'font-claude-response');
+    text.appendChild(legacy);
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(env.emitted.filter(m => m.action.startsWith('RESPONSE_')).map(m => m.payload))
+      .toEqual(['Legacy answer', 'Legacy answer']);
+  });
+
+  it('reads the last of separate Claude transcript roots around a tool block as in v1.9.8', async () => {
+    vi.useFakeTimers();
+    const env = createEnv({ inputKind: 'contenteditable' });
+    mountProseMirrorComposer(env);
+    env.sendButton?.setAttribute('aria-label', 'Send message');
+    const handler = await installEngine(env);
+    dispatchAdapter(handler, { ...claudeAdapterSeed, provider: 'claude', inputStrategy: 'prosemirror-paste', sendStrategy: 'click' });
+    send(handler, 'look this up', 'claude');
+    await vi.advanceTimersByTimeAsync(PRE_SEND_DELAY_MS);
+    expect(env.sendButton?.clickCount).toBe(1);
+    env.input.replaceChildren();
+    const turn = new ReplyElement(env.document, 'div');
+    turn.setAttribute('data-testid', 'assistant-message');
+    const first = new ReplyElement(env.document, 'div', 'Before search');
+    first.setAttribute('data-transcript-engine-root', '');
+    turn.appendChild(first);
+    turn.appendChild(new ReplyElement(env.document, 'div', 'Searched the web'));
+    const last = new ReplyElement(env.document, 'div', 'After search');
+    last.setAttribute('data-transcript-engine-root', '');
+    turn.appendChild(last);
+    env.document.body.appendChild(turn);
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(env.emitted.filter(m => m.action.startsWith('RESPONSE_'))).toEqual([
+      { v: 1, action: 'RESPONSE_CHUNK', provider: 'claude', payload: 'After search' },
+      { v: 1, action: 'RESPONSE_DONE', provider: 'claude', payload: 'After search' },
+    ]);
+  });
+
   it('does not treat Claude user prose or tool status as an assistant reply', async () => {
     vi.useFakeTimers();
     const env = createEnv({ inputKind: 'contenteditable' });
@@ -3728,8 +4781,10 @@ describe('injected engine input hardening', () => {
       env.input.setVisibleText('');
       const user = new FakeElement(env.document, 'div');
       user.setAttribute('data-cds', 'UserMessage');
+      user.setAttribute('data-testid', 'user-message');
       const prose = new FakeElement(env.document, 'div', 'User content');
       prose.setAttribute('data-perf-reply-text', '');
+      prose.setAttribute('data-transcript-engine-root', '');
       user.appendChild(prose);
       env.document.body.appendChild(user);
       const turn = new FakeElement(env.document, 'div');
@@ -3748,6 +4803,219 @@ describe('injected engine input hardening', () => {
 
     expect(env.sendButton?.clickCount).toBe(1);
     expect(env.emitted.filter(message => ['RESPONSE_CHUNK', 'RESPONSE_DONE'].includes(message.action))).toEqual([]);
+  });
+
+  it('lets a newer Grok adapter retire the old textarea and stop control', async () => {
+    vi.useFakeTimers();
+    const env = createEnv({ inputKind: 'textarea' });
+    const legacy = new FakeTextAreaElement(env.document, 'textarea');
+    legacy.setAttribute('aria-label', 'Ask Grok anything');
+    const oldStop = new FakeElement(env.document, 'button');
+    oldStop.setAttribute('data-testid', 'chat-stop-button');
+    const replacement = new FakeElement(env.document, 'button');
+    replacement.setAttribute('class', 'new-stop');
+    const handler = await installEngine(env);
+    dispatchAdapter(handler, bundledGrokAdapter());
+    dispatchAdapter(handler, {
+      adapterVersion: grokAdapterSeed.adapterVersion + 1,
+      stopButtonSelectors: ['.new-stop'], thinkingDetectors: ['.new-thinking'],
+    });
+    send(handler, 'new editor only');
+    await vi.advanceTimersByTimeAsync(PRE_SEND_DELAY_MS);
+    expect(env.input.textContent).toBe('new editor only');
+    expect(legacy.textContent).toBe('');
+    expect(env.sendButton?.clickCount).toBe(1);
+    expect(env.emitted.at(-1)).toMatchObject({ payload: { thinking: false } });
+    (window as unknown as { __MAC_ENGINE__: { stop(): void } }).__MAC_ENGINE__.stop();
+    expect(oldStop.clickCount).toBe(0);
+    expect(replacement.clickCount).toBe(1);
+  });
+
+  it('does not click a retired ChatGPT submit control after a hot update', async () => {
+    vi.useFakeTimers();
+    const env = createEnv({ inputKind: 'textarea', sendButton: null });
+    const legacy = new FakeElement(env.document, 'button');
+    legacy.setAttribute('data-testid', 'composer-submit-button');
+    const handler = await installEngine(env);
+    dispatchAdapter(handler, bundledChatGptAdapter());
+    dispatchAdapter(handler, {
+      provider: 'chatgpt', adapterVersion: chatgptAdapterSeed.adapterVersion + 1,
+      sendButtonSelectors: ['button.replacement'],
+    });
+    send(handler, 'wait for replacement', 'chatgpt');
+    await vi.advanceTimersByTimeAsync(PRE_SEND_DELAY_MS);
+    expect(legacy.clickCount).toBe(0);
+    const replacement = new FakeElement(env.document, 'button');
+    replacement.setAttribute('class', 'replacement');
+    await vi.advanceTimersByTimeAsync(SELECTOR_RETRY_INTERVAL_MS);
+    expect(replacement.clickCount).toBe(1);
+  });
+
+  it('honors the replacement ChatGPT stop selector when checking activity', async () => {
+    vi.useFakeTimers();
+    const env = createEnv({ inputKind: 'textarea' });
+    const legacy = new FakeElement(env.document, 'button');
+    legacy.setAttribute('data-testid', 'composer-stop-button');
+    const handler = await installEngine(env);
+    dispatchAdapter(handler, {
+      provider: 'chatgpt', adapterVersion: 10, stopButtonSelectors: ['.replacement-stop'],
+    });
+    send(handler, 'unblocked', 'chatgpt');
+    await vi.advanceTimersByTimeAsync(PRE_SEND_DELAY_MS);
+    expect(env.sendButton?.clickCount).toBe(1);
+  });
+
+  it('uses only replacement selectors for hot adapter diagnostics', async () => {
+    const env = createEnv({ inputKind: 'textarea' });
+    await installEngine(env);
+    const report = (window as unknown as {
+      __MAC_REPORT__: { collect(adapter: unknown, version: string): import('../../injected/reportDigest').ReportDigest };
+    }).__MAC_REPORT__;
+    for (const [provider, adapterVersion] of [['grok', 9], ['chatgpt', 10], ['meta', 4], ['claude', 7]] as const) {
+      const digest = report.collect({
+        provider, adapterVersion, inputSelectors: ['.new-input'], loginDetectors: ['.new-login'],
+        sendButtonSelectors: ['.new-send'], responseSelectors: ['.new-response'],
+      }, 'test');
+      expect(digest.fields.flatMap(field => [...field.matched, ...field.missed]).sort())
+        .toEqual(['.new-input', '.new-login', '.new-response', '.new-send']);
+    }
+  });
+
+  it('reports the same Grok textarea and ChatGPT send controls used by the engine', async () => {
+    const env = createEnv({ inputKind: 'textarea' });
+    env.input.setAttribute('aria-label', 'Ask Grok anything');
+    env.document.body.appendChild(env.input);
+    env.sendButton?.setAttribute('data-testid', 'composer-submit-button');
+    if (env.sendButton) env.document.body.appendChild(env.sendButton);
+    await installEngine(env);
+    const report = (window as unknown as {
+      __MAC_REPORT__: { collect(adapter: unknown, version: string): import('../../injected/reportDigest').ReportDigest };
+    }).__MAC_REPORT__;
+    const grok = report.collect(grokAdapterSeed, 'test');
+    expect(grok.fields.find(f => f.field === 'inputSelectors')?.state).toBe('available');
+    const chat = report.collect(chatgptAdapterSeed, 'test');
+    expect(chat.fields.find(f => f.field === 'sendButtonSelectors')?.matched).toContain(CHATGPT_COMPOSER_SUBMIT_SELECTOR);
+  });
+
+  it.each(['inline', 'live region', 'button', 'role button'])('keeps ChatGPT reply content in a %s layout', async (kind) => {
+    vi.useFakeTimers();
+    const env = createEnv({ inputKind: 'textarea' });
+    const handler = await installEngine(env);
+    dispatchAdapter(handler, bundledChatGptAdapter({
+      inputSelectors: ['#editor'], sendButtonSelectors: ['button.send'], inputStrategy: 'default',
+    }));
+    send(handler, CHAT_WORK_PROMPT, 'chatgpt');
+    await vi.advanceTimersByTimeAsync(PRE_SEND_DELAY_MS);
+    env.input.setVisibleText('');
+    env.userMessages = [new FakeElement(env.document, 'div', CHAT_WORK_PROMPT)];
+    const turn = new ReplyElement(env.document, 'article');
+    turn.setAttribute('data-testid', 'conversation-turn-5');
+    if (kind === 'live region') turn.setAttribute('role', 'status');
+    const wrapper = new ReplyElement(env.document, 'div');
+    wrapper.setAttribute('data-testid', 'assistant-message');
+    turn.appendChild(wrapper);
+    const status = new ReplyElement(env.document, 'div', 'Thought for 10s');
+    status.setAttribute('role', 'status');
+    wrapper.appendChild(status);
+    const image = kind === 'button' || kind === 'role button';
+    if (image) {
+      for (const [key, value] of [['role', 'status'], ['aria-hidden', 'true'], ['class', 'turn-action-controls']]) {
+        const icon = new ReplyElement(env.document, 'button');
+        icon.setAttribute(key, value);
+        icon.appendChild(new FakeImageElement(env.document, 'Icon'));
+        wrapper.appendChild(icon);
+      }
+      const zoom = new ReplyElement(env.document, kind === 'button' ? 'button' : 'div');
+      if (kind === 'role button') zoom.setAttribute('role', 'button');
+      zoom.appendChild(new FakeImageElement(env.document, 'Sunrise'));
+      wrapper.appendChild(zoom);
+    } else {
+      const place = new ReplyElement(env.document, 'span', 'Kyoto ');
+      place.setAttribute('role', 'button');
+      const link = new ReplyElement(env.document, 'a', 'Source');
+      link.setAttribute('role', 'button');
+      link.setAttribute('href', 'https://example.org/');
+      wrapper.appendChild(place);
+      wrapper.appendChild(link);
+      const copy = new ReplyElement(env.document, 'button', 'Copy');
+      copy.setAttribute('data-testid', CHATGPT_COPY_BUTTON_TEST_ID);
+      turn.appendChild(copy);
+    }
+    env.document.body.appendChild(turn);
+    await vi.advanceTimersByTimeAsync(2000);
+    expectChatWorkCaptured(env, image ? '[Image generated: Sunrise]' : 'Kyoto [Source](https://example.org/)');
+  });
+
+  it.each(['text', 'image'])('omits ChatGPT status and controls from a nested %s reply', async (kind) => {
+    vi.useFakeTimers();
+    const env = createEnv({ inputKind: 'textarea' });
+    const handler = await installEngine(env);
+    dispatchAdapter(handler, bundledChatGptAdapter({
+      inputSelectors: ['#editor'], sendButtonSelectors: ['button.send'], inputStrategy: 'default',
+    }));
+    send(handler, CHAT_WORK_PROMPT, 'chatgpt');
+    await vi.advanceTimersByTimeAsync(PRE_SEND_DELAY_MS);
+    expect(env.sendButton?.clickCount).toBe(1);
+    env.input.setVisibleText('');
+    env.userMessages = [new FakeElement(env.document, 'div', CHAT_WORK_PROMPT)];
+    const turn = new ReplyElement(env.document, 'article');
+    turn.setAttribute('data-testid', 'conversation-turn-5');
+    const wrapper = new ReplyElement(env.document, 'div');
+    wrapper.setAttribute('data-testid', 'assistant-message');
+    turn.appendChild(wrapper);
+    const status = new ReplyElement(env.document, 'div', 'Thought for 10s');
+    status.setAttribute('data-markdown-text-tone', 'tertiary');
+    wrapper.appendChild(status);
+    const control = new ReplyElement(env.document, 'div');
+    control.setAttribute('role', 'button');
+    control.appendChild(new FakeImageElement(env.document, 'Copy icon'));
+    control.appendChild(new ReplyElement(env.document, 'span', 'Copy'));
+    wrapper.appendChild(control);
+    if (kind === 'image') {
+      wrapper.appendChild(new FakeImageElement(env.document, 'Sunrise'));
+    } else {
+      wrapper.appendChild(new ReplyElement(env.document, 'p', 'Answer about Copy'));
+      const copy = new ReplyElement(env.document, 'button', 'Copy');
+      copy.setAttribute('data-testid', CHATGPT_COPY_BUTTON_TEST_ID);
+      turn.appendChild(copy);
+    }
+    env.document.body.appendChild(turn);
+    await vi.advanceTimersByTimeAsync(2000);
+    expectChatWorkCaptured(env, kind === 'image' ? '[Image generated: Sunrise]' : 'Answer about Copy');
+  });
+
+  it('recognizes the ChatGPT assistant test ID without capturing adjacent status text', async () => {
+    vi.useFakeTimers();
+    const env = createEnv({ inputKind: 'contenteditable' });
+    mountProseMirrorComposer(env);
+    if (env.sendButton) env.sendButton.onClick = () => {
+      env.input.replaceChildren();
+      env.input.setVisibleText('');
+      const { answer } = appendChatWorkExchange(env, {
+        turnKey: 'current', prompt: CHAT_WORK_PROMPT, answer: CHAT_WORK_ANSWER,
+        status: CHAT_WORK_STATUS, actionLabel: 'Copy',
+      });
+      answer?.setAttribute('data-markdown-text-style', 'plain');
+      answer?.setAttribute('data-testid', 'assistant-message');
+    };
+    const handler = await installEngine(env);
+    dispatchAdapter(handler, bundledChatGptAdapter());
+    send(handler, CHAT_WORK_PROMPT, 'chatgpt');
+    await vi.advanceTimersByTimeAsync(CHAT_WORK_SETTLE_MS);
+    expect(env.sendButton?.clickCount).toBe(1);
+    expectChatWorkCaptured(env, CHAT_WORK_ANSWER);
+  });
+
+  it('stops a ChatGPT turn through the current composer stop button', async () => {
+    vi.useFakeTimers();
+    const env = createEnv({ inputKind: 'textarea' });
+    const control = new FakeElement(env.document, 'button');
+    control.setAttribute('data-testid', 'composer-stop-button');
+    env.document.body.appendChild(control);
+    const handler = await installEngine(env);
+    dispatchAdapter(handler, bundledChatGptAdapter());
+    (window as unknown as { __MAC_ENGINE__: { stop(): void } }).__MAC_ENGINE__.stop();
+    expect(control.clickCount).toBe(1);
   });
 
   it('confirms a ChatGPT Chat/Work send from the user-message bubble without a second click', async () => {
@@ -3948,6 +5216,50 @@ describe('injected engine input hardening', () => {
     expect(env.emitted.filter((message) => message.action === 'RESPONSE_DONE')).toHaveLength(0);
     expect(env.emitted.some((message) => message.payload === CHAT_WORK_PROGRESS)).toBe(false);
     expect(chatWorkPayloads(env).some((payload) => chatWorkPayloadIsForeign(payload))).toBe(false);
+  });
+
+  it.each(['after', 'inside'])('waits for an action %s the last body in a matching ChatGPT wrapper', async (position) => {
+    vi.useFakeTimers();
+    const env = createEnv({ inputKind: 'textarea' });
+    const handler = await installEngine(env);
+    dispatchAdapter(handler, bundledChatGptAdapter({
+      inputSelectors: ['#editor'], sendButtonSelectors: ['button.send'], inputStrategy: 'default',
+    }));
+    send(handler, CHAT_WORK_PROMPT, 'chatgpt');
+    await vi.advanceTimersByTimeAsync(PRE_SEND_DELAY_MS);
+    env.input.setVisibleText('');
+    const { turn } = appendChatWorkExchange(env, { turnKey: 'current', prompt: CHAT_WORK_PROMPT });
+    const wrapper = new ReplyElement(env.document, 'div');
+    wrapper.setAttribute('data-testid', 'assistant-message');
+    turn.appendChild(wrapper);
+    const appendBody = (text: string) => {
+      const body = new ReplyElement(env.document, 'div');
+      body.setAttribute('data-markdown-text-style', 'assistant-message');
+      if (text) body.appendChild(new ReplyElement(env.document, 'p', text));
+      wrapper.appendChild(body);
+      return body;
+    };
+    const appendAction = (parent: ReplyElement) => {
+      const row = new ReplyElement(env.document, 'div');
+      row.setAttribute('class', 'turn-action-controls');
+      row.appendChild(new ReplyElement(env.document, 'button', 'Copy'));
+      parent.appendChild(row);
+    };
+    appendBody(CHAT_WORK_PROGRESS);
+    appendAction(wrapper);
+    const answer = appendBody('Partial answer');
+    await vi.advanceTimersByTimeAsync(CHAT_WORK_SETTLE_MS);
+    expect(env.sendButton?.clickCount).toBe(1);
+    expect(chatWorkPayloads(env)).toEqual([expect.stringContaining('Partial answer')]);
+    expect(env.emitted.filter(m => m.action === 'RESPONSE_DONE')).toHaveLength(0);
+
+    answer.appendChild(new ReplyElement(env.document, 'p', 'Continuation'));
+    appendAction(position === 'inside' ? answer : wrapper);
+    appendBody(''); // An empty trailing placeholder must not disqualify the final control.
+    await vi.advanceTimersByTimeAsync(CHAT_WORK_SETTLE_MS);
+    expect(env.emitted.filter(m => m.action === 'RESPONSE_DONE').map(m => m.payload))
+      .toEqual([expect.stringContaining('Partial answer\n\nContinuation')]);
+    expect(chatWorkPayloads(env).some(text => text.includes('Copy'))).toBe(false);
   });
 
   it('does not let a historical ChatGPT Chat/Work action row complete the new exchange', async () => {
@@ -4190,15 +5502,17 @@ const CHAT_WORK_SETTLE_MS =
 // Structural fixture only: new CDS reply body, surrounding status, and action controls.
 // Provenance: infinitr0us/chat-md-exporter, tests/fixtures/claude-2026-10-sample.html
 // at 3ee09d9d39600adf8c592637e91cdbd9ae32769d (synthetic; not a live login test).
-function appendClaudeReply(env: FakeDomEnv, layout: 'cds' | 'legacy', answer: string) {
+function appendClaudeReply(env: FakeDomEnv, layout: 'cds' | 'legacy' | 'transcript' | 'reply', answer: string) {
   const turn = new FakeElement(env.document, 'div');
   turn.setAttribute('data-is-streaming', 'false');
+  if (layout === 'transcript' || layout === 'reply') turn.setAttribute('data-testid', 'assistant-message');
   if (layout === 'cds') turn.setAttribute('data-cds', 'AssistantMessage');
   const status = new FakeElement(env.document, 'div', 'Searched the web');
   status.setAttribute('data-cds', 'TurnStatus');
   turn.appendChild(status);
   const text = new FakeElement(env.document, 'div', answer);
-  if (layout === 'cds') text.setAttribute('data-perf-reply-text', '');
+  if (layout === 'transcript') text.setAttribute('data-transcript-engine-root', '');
+  else if (layout === 'cds' || layout === 'reply') text.setAttribute('data-perf-reply-text', '');
   else text.setAttribute('class', 'font-claude-response');
   turn.appendChild(text);
   const actions = new FakeElement(env.document, 'div', 'Copy Retry');
@@ -4460,7 +5774,8 @@ async function installEngine(env: FakeDomEnv): Promise<(message: BridgeMessage) 
 function dispatchAdapter(handler: (message: BridgeMessage) => void, overrides: Partial<TestAdapter> = {}) {
   const adapter: TestAdapter = {
     provider: 'grok',
-    adapterVersion: 1,
+    // v1.8.7 shipped v7 of Grok and ChatGPT, the first live-control fixtures.
+    adapterVersion: !overrides.provider || overrides.provider === 'grok' || overrides.provider === 'chatgpt' ? 7 : 1,
     inputSelectors: ['#editor'],
     sendButtonSelectors: ['button.send'],
     responseSelectors: ['.response'],
@@ -4511,7 +5826,7 @@ function engineActivitySnapshot(env: FakeDomEnv): string {
 
 // The pre-strategy title turn moves challenge and release work by one microtask.
 // Wait until observable engine state stays quiet long enough for the trailing
-// releaseFillOperation / releaseSendOperation bookkeeping, which changes no message.
+// releaseSendOperation bookkeeping, which changes no message.
 async function drainUntilSettled(env: FakeDomEnv) {
   let snapshot = engineActivitySnapshot(env);
   let stablePasses = 0;
@@ -4621,6 +5936,7 @@ function splitSelectorList(selector: string, separator: ',' | ' '): string[] {
     }
     current += character;
   }
+  if (bracket || paren || quote) throw new DOMException('Unclosed selector', 'SyntaxError');
   if (current.trim()) parts.push(current.trim());
   return parts;
 }
@@ -4709,6 +6025,7 @@ function parseCompound(source: string): ParsedCompound {
 }
 
 function parseSelector(selector: string): ParsedSelector {
+  if (selector.includes(':invalid-pseudo-name')) throw new DOMException('Unknown pseudo-class', 'SyntaxError');
   const cached = parsedSelectorCache.get(selector);
   if (cached) return cached;
   const commaParts = splitSelectorList(selector, ',');
@@ -5034,6 +6351,19 @@ class FakeImageElement extends FakeElement {
     super(fakeDocument, 'img');
     this.complete = state.complete ?? true;
     this.naturalWidth = state.naturalWidth ?? 100;
+  }
+}
+
+// Expose the DOM traversal used by the serializer, including text nodes.
+class ReplyElement extends FakeElement {
+  readonly nodeType = 1;
+
+  get childNodes() {
+    return this.children.length ? this.children : [{ nodeType: 3, textContent: this.textContent }];
+  }
+
+  matches(selector: string) {
+    return this.matchesSelector(selector);
   }
 }
 

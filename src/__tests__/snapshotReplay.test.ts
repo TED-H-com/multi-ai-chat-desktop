@@ -3,19 +3,21 @@ import type { AIProvider, BridgeMessage, ProviderState } from '../../shared/type
 import {
   DEFAULT_CODING_ROLES,
   DEFAULT_DEBATE_ROLES,
-  DEFAULT_FREE_TARGET_PROVIDERS,
   DEFAULT_ROUNDTABLE_ROLES,
   PROMPTS,
 } from '../../shared/constants';
 import { onBridgeMessage, publishBridgeMessage, resetBusForTests } from '../bridge/bus';
 import { resetBridgePullForTests } from '../bridge/pull';
 import { host } from '../host';
+import { runWorkflow } from '../workflow';
 import { resetCancelState } from '../workflow/cancel';
 import { executeGraph, workflowGraphs } from '../workflow/graph';
 import { resetWorkflowRuntimeForTests } from '../workflow/runtime';
 import { createResponseLanguagePolicy, prependResponseLanguagePolicy } from '../workflow/responseLanguage';
-import { flushSessionCheckpointForTests, resetSessionCheckpointForTests } from '../workflow/sessionCheckpoint';
-import { getLastSnapshot, resetSnapshotRecorderForTests } from '../workflow/snapshot/recorder';
+import { sha256Hex, flushSessionCheckpointForTests, resetSessionCheckpointForTests } from '../workflow/sessionCheckpoint';
+import { getCurrentSnapshot, getLastSnapshot, resetSnapshotRecorderForTests } from '../workflow/snapshot/recorder';
+import { createConversationSession } from '../ui/conversationSessions';
+import { matchesReplayConversation, snapshotQuestionMessage } from '../workflow/snapshot/conversation';
 import {
   parseStoredSnapshot,
   planReplay,
@@ -336,6 +338,7 @@ describe('snapshot replay', () => {
       graphId: 'free',
       graphVersion: 2,
       redactionTier: 'hashes',
+      userQuestion: hashRef(await sha256Hex('caller hashes question')),
       roleMap: {},
       steps: [
         step('fanout:0', { provider: 'chatgpt', input: hashRef(HASH), output: hashRef(HASH) }),
@@ -343,6 +346,10 @@ describe('snapshot replay', () => {
       ],
     });
 
+    await expect(replaySnapshot({ snapshot, question: 'another question' })).resolves.toMatchObject({
+      blocked: 'wrong-conversation',
+    });
+    expect(host.provider.send).not.toHaveBeenCalled();
     await expect(replaySnapshot({ snapshot, question: 'caller hashes question' }, {})).resolves.toMatchObject({ ok: true });
 
     expect(executeGraph).toHaveBeenCalledWith(
@@ -352,47 +359,46 @@ describe('snapshot replay', () => {
     );
   });
 
-  it('falls back to the four shipped free targets when a free snapshot has no derived targets', async () => {
-    vi.mocked(host.connections.get).mockResolvedValue(providers.map((provider) => state(provider)));
+  it.each([providers, ['chatgpt', 'claude', 'gemini', 'meta'] as AIProvider[]].map((activeProviders) => ({ activeProviders })))(
+    'refuses Free replay without recorded recipients on $activeProviders',
+    async ({ activeProviders }) => {
+      vi.mocked(host.connections.get).mockResolvedValue(activeProviders.map((provider) => state(provider)));
+      const snapshot = buildSnapshot({
+        graphId: 'free',
+        graphVersion: 2,
+        roleMap: {},
+        userQuestion: inlineRef('private question'),
+        steps: [],
+      });
+
+      expect(planReplay(snapshot).blocked).toBe('missing-recipients');
+      await expect(replaySnapshot({ snapshot }, { activeProviders })).resolves.toMatchObject({
+        ok: false, blocked: 'missing-recipients',
+      });
+      expect(executeGraph).not.toHaveBeenCalled();
+      expect(host.provider.send).not.toHaveBeenCalled();
+    },
+  );
+
+  it('blocks a Free replay when its only recorded recipient is unavailable', async () => {
+    vi.mocked(host.connections.get).mockResolvedValue([state('chatgpt'), state('claude', false)]);
     const snapshot = buildSnapshot({
-      graphId: 'free',
-      graphVersion: 2,
-      roleMap: {},
-      userQuestion: inlineRef('legacy free replay'),
-      steps: [],
+      graphId: 'free', graphVersion: 2, roleMap: {}, steps: [step('fanout:0', { provider: 'claude' })],
     });
-
-    await expect(replaySnapshot({ snapshot }, {})).resolves.toMatchObject({ ok: true });
-
-    expect(planReplay(snapshot).targets).toBeUndefined();
-    expect(executeGraph).toHaveBeenCalledWith(
-      workflowGraphs.free,
-      { text: 'legacy free replay', roles: {}, targets: [...DEFAULT_FREE_TARGET_PROVIDERS] },
-      { onSnapshotComplete: undefined },
-    );
+    await expect(replaySnapshot({ snapshot })).resolves.toMatchObject({
+      ok: false, blocked: 'preflight', preflight: { unavailable: ['claude'] },
+    });
+    expect(executeGraph).not.toHaveBeenCalled();
+    expect(getLastSnapshot()).toBeUndefined();
   });
 
-  it('uses the current four-provider lineup when Meta AI is active during replay', async () => {
-    const activeProviders: AIProvider[] = ['chatgpt', 'claude', 'gemini', 'meta'];
-    vi.mocked(host.connections.get).mockResolvedValue([
-      ...activeProviders.map((provider) => state(provider)),
-      state('grok', false),
-    ]);
-    const snapshot = buildSnapshot({
-      graphId: 'free',
-      graphVersion: 2,
-      roleMap: {},
-      userQuestion: inlineRef('meta replay'),
-      steps: [],
+  it('does not create an empty run when a selected Free provider becomes unavailable', async () => {
+    vi.mocked(host.connections.get).mockResolvedValue([state('chatgpt'), state('claude', false)]);
+    await expect(runWorkflow({ text: 'private', mode: 'free', targets: ['claude'] })).resolves.toMatchObject({
+      ok: false, preflight: { unavailable: ['claude'] },
     });
-
-    await expect(replaySnapshot({ snapshot }, { activeProviders })).resolves.toMatchObject({ ok: true });
-
-    expect(executeGraph).toHaveBeenCalledWith(
-      workflowGraphs.free,
-      { text: 'meta replay', roles: {}, targets: activeProviders },
-      { onSnapshotComplete: undefined },
-    );
+    expect(executeGraph).not.toHaveBeenCalled();
+    expect(getLastSnapshot()).toBeUndefined();
   });
 
   it('drops a historical free target that is now the standby provider', async () => {
@@ -632,6 +638,284 @@ describe('snapshot replay', () => {
     );
     expect(host.provider.send).toHaveBeenCalledTimes(1);
     expect(host.provider.send).toHaveBeenCalledWith('chatgpt', 'free replay sendability');
+  });
+
+  it('refuses replay while a normal Free run owns the recorder and waiter', async () => {
+    let sent!: () => void;
+    const ready = new Promise<void>((resolve) => { sent = resolve; });
+    vi.mocked(host.provider.send).mockImplementationOnce(async () => sent());
+    const run = runWorkflow({ text: 'in progress', mode: 'free', targets: ['chatgpt'] });
+    await ready;
+    const current = getCurrentSnapshot();
+    const result = await replaySnapshot({ snapshot: buildSnapshot() });
+    publishBridgeMessage(done('chatgpt', 'original reply'));
+    await run;
+
+    expect(result).toEqual({ ok: false, blocked: 'busy' });
+    expect(host.provider.send).toHaveBeenCalledTimes(1);
+    expect(host.provider.stop).not.toHaveBeenCalled();
+    expect(getLastSnapshot()).toBe(current);
+    expect(current?.steps[0].outputRef.text).toBe('original reply');
+  });
+
+  it('pairs UI ownership with execution only, before releasing the gate', async () => {
+    const onReplayWillRun = vi.fn();
+    const onReplaySettled = vi.fn();
+    const options = { onReplayWillRun, onReplaySettled };
+    await replaySnapshot({ snapshotId: 'gone' }, options);
+    expect(onReplayWillRun).not.toHaveBeenCalled();
+    expect(onReplaySettled).not.toHaveBeenCalled();
+
+    await replaySnapshot({ snapshot: buildSnapshot() }, options);
+    expect(onReplayWillRun).toHaveBeenCalledTimes(1);
+    expect(onReplayWillRun).toHaveBeenCalledBefore(vi.mocked(host.provider.send));
+    expect(onReplaySettled).toHaveBeenCalledTimes(1);
+    expect(onReplaySettled).toHaveBeenCalledAfter(vi.mocked(host.provider.send));
+  });
+
+  it('reserves the gate during snapshot loading and releases it on refusal', async () => {
+    let loaded!: (value: null) => void;
+    vi.mocked(host.snapshot.load).mockReturnValueOnce(new Promise((resolve) => { loaded = resolve; }));
+    const first = replaySnapshot({ snapshotId: 'pending' });
+    const second = await replaySnapshot({ snapshot: buildSnapshot() });
+    loaded(null);
+    await expect(first).resolves.toMatchObject({ blocked: 'not-found' });
+    expect(second).toEqual({ ok: false, blocked: 'busy' });
+    await expect(replaySnapshot({ snapshot: buildSnapshot() })).resolves.toMatchObject({ ok: true });
+  });
+
+  it('rechecks recovered snapshots and any retyped question immediately before replay', async () => {
+    const snapshot = buildSnapshot();
+    const checkpoint = {
+      graphId: snapshot.graphId, graphVersion: snapshot.graphVersion, mode: 'debate' as const,
+      questionHash: await sha256Hex('B'), stepIndex: 1, startedAt: snapshot.createdAt, updatedAt: snapshot.completedAt!,
+    };
+    vi.mocked(host.snapshot.load).mockResolvedValueOnce(JSON.stringify(snapshot)).mockResolvedValue(JSON.stringify({
+      ...snapshot, redactionTier: 'hashes', userQuestion: hashRef(checkpoint.questionHash),
+    }));
+    const input = { snapshotId: snapshot.snapshotId, checkpoint };
+    await expect(replaySnapshot(input)).resolves.toMatchObject({ blocked: 'checkpoint-mismatch' });
+    await expect(replaySnapshot({ ...input, question: 'A' })).resolves.toMatchObject({ blocked: 'checkpoint-mismatch' });
+    expect(host.provider.send).not.toHaveBeenCalled();
+    await expect(replaySnapshot({ ...input, question: 'B' })).resolves.toMatchObject({ ok: true });
+  });
+
+  it('rechecks metadata-only recovery against the digest, the local link and the active conversation', async () => {
+    const snapshot = buildSnapshot({ redactionTier: 'metadata-only', snapshotId: 'snapshot-linked-recovery' });
+    const checkpoint = {
+      graphId: snapshot.graphId, graphVersion: snapshot.graphVersion, mode: 'debate' as const,
+      questionHash: await sha256Hex('B'), stepIndex: 1, startedAt: snapshot.createdAt, updatedAt: snapshot.completedAt!,
+    };
+    const input = { snapshotId: snapshot.snapshotId, checkpoint };
+    vi.mocked(host.snapshot.load).mockResolvedValue(JSON.stringify(snapshot));
+    const messages = [{ id: 'user-' + snapshot.snapshotId, role: 'user' as const, content: 'B' }];
+    const session = createConversationSession({ id: 'original', messages });
+    const getItem = vi.fn().mockReturnValue(JSON.stringify([session]));
+    vi.stubGlobal('window', { localStorage: { getItem } });
+    const prepareReplay = vi.fn().mockResolvedValueOnce('wrong-conversation').mockResolvedValue(undefined);
+    try {
+      await expect(replaySnapshot(input, { prepareReplay })).resolves.toMatchObject({ blocked: 'question-required' });
+      await expect(replaySnapshot({ ...input, question: 'A' }, { prepareReplay })).resolves.toMatchObject({ blocked: 'checkpoint-mismatch' });
+      getItem.mockReturnValueOnce('[]');
+      await expect(replaySnapshot({ ...input, question: 'B' }, { prepareReplay })).resolves.toMatchObject({ blocked: 'checkpoint-mismatch' });
+      expect(prepareReplay).not.toHaveBeenCalled();
+      await expect(replaySnapshot({ ...input, question: 'B' }, { prepareReplay })).resolves.toMatchObject({ blocked: 'wrong-conversation' });
+      expect(host.provider.send).not.toHaveBeenCalled();
+      await expect(replaySnapshot({ ...input, question: 'B' }, { prepareReplay })).resolves.toMatchObject({ ok: true });
+      expect(host.provider.send).toHaveBeenCalled();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it.each([1, 2])('requires a unique v1.9.8 metadata-only turn (candidate count %i)', async (count) => {
+    const user = { id: 'user-old', role: 'user' as const, content: 'private question' };
+    const reply = { id: 'ai', role: 'ai' as const, provider: 'claude', content: 'answer' };
+    const messages = [user, reply];
+    const session = { ...createConversationSession({ id: 'a', messages, now: 1 }), updatedAt: Date.parse('2026-07-07') };
+    const sessions = [session, { ...session, id: 'b' }].slice(0, count);
+    const omitted = omittedRef('metadata-only');
+    const snapshot = buildSnapshot({
+      graphId: 'free', graphVersion: 2, roleMap: {}, redactionTier: 'metadata-only',
+      steps: [step('fanout:0', { provider: 'claude', input: omitted, output: omitted })],
+    });
+    expect(await matchesReplayConversation(snapshot, user.content, 'a', messages, sessions)).toBe(count === 1);
+    expect(await matchesReplayConversation(snapshot, user.content, 'a', [user, { ...reply, provider: 'grok' }], sessions)).toBe(false);
+    expect(await matchesReplayConversation(snapshot, user.content, 'a', [user], sessions)).toBe(false);
+    expect(await matchesReplayConversation({ ...snapshot, steps: [] }, user.content, 'a', [user], sessions)).toBe(false);
+  });
+
+  it('needs a reply from every recorded and addressed provider when a v1.9.8 run stored no question', async () => {
+    const user = { id: 'user-old', role: 'user' as const, content: 'private question' };
+    const reply = { id: 'ai', role: 'ai' as const, provider: 'claude', content: 'answer' };
+    const failure = { ...reply, id: 'ai-2', provider: 'grok', content: '[Error: adapter not installed]' };
+    const session = { ...createConversationSession({ id: 'a', now: 1 }), updatedAt: Date.parse('2026-07-07') };
+    const omitted = omittedRef('metadata-only');
+    const snapshot = buildSnapshot({
+      graphId: 'free', graphVersion: 2, roleMap: {}, redactionTier: 'metadata-only',
+      steps: [
+        step('fanout:0', { provider: 'claude', input: omitted, output: omitted }),
+        { ...step('fanout:1', { provider: 'grok', input: omitted, output: omitted }), status: 'error' },
+      ],
+    });
+    const matches = (replies: typeof reply[], participants?: string[], recorded = snapshot) =>
+      matchesReplayConversation(recorded, user.content, 'a', [user, ...replies], [session], participants);
+    // The rejected Grok send left no bubble, so nothing ties Grok to this turn.
+    expect(await matches([reply])).toBe(false);
+    expect(await matches([reply, failure])).toBe(true);
+    expect(await matches([reply, failure], ['claude', 'grok'])).toBe(true);
+    expect(await matches([reply, failure], ['claude', 'gemini'])).toBe(false);
+    // A recorded question still explains a rejected send without a bubble.
+    expect(await matches([reply], ['claude', 'grok'], { ...snapshot, userQuestion: inlineRef(user.content) })).toBe(true);
+  });
+
+  it('never lets a failure stand in for a completed v1.9.8 reply whose text was not stored', async () => {
+    const user = { id: 'user-old', role: 'user' as const, content: 'private question' };
+    const reply = { id: 'ai', role: 'ai' as const, provider: 'claude', content: 'answer' };
+    const rejection = { ...reply, id: 'rejected', content: '[Error: claude send was not accepted; draft is still in composer]' };
+    const session = { ...createConversationSession({ id: 'a', now: 1 }), updatedAt: Date.parse('2026-07-07') };
+    const omitted = omittedRef('metadata-only');
+    const snapshot = buildSnapshot({
+      graphId: 'free', graphVersion: 2, roleMap: {}, redactionTier: 'metadata-only',
+      steps: [step('fanout:0', { provider: 'claude', input: omitted, output: omitted })],
+    });
+    const matches = (...replies: typeof reply[]) =>
+      matchesReplayConversation(snapshot, user.content, 'a', [user, ...replies], [session]);
+    expect(await matches(rejection, reply)).toBe(true);
+    expect(await matches(rejection)).toBe(false);
+    expect(await matches({ ...reply, content: '[Error: offline]' })).toBe(false);
+    expect(await matches({ ...reply, content: 'Error: ENOENT' })).toBe(false);
+    expect(await matches(rejection, { ...reply, content: '[Error: offline]' })).toBe(false);
+  });
+
+  it('never substitutes legacy text for a missing link', async () => {
+    const messages = [
+      { id: 'user-old', role: 'user' as const, content: 'private question' },
+      { id: 'ai', role: 'ai' as const, provider: 'claude', content: 'answer' },
+    ];
+    const session = { ...createConversationSession({ id: 'a', messages, now: 1 }), updatedAt: Date.parse('2026-07-07') };
+    const linked = buildSnapshot({
+      snapshotId: 'snapshot-linked-original', userQuestion: inlineRef('private question'),
+      graphId: 'free', graphVersion: 2, roleMap: {},
+      steps: [step('fanout:0', { provider: 'claude', output: inlineRef('answer') })],
+    });
+    expect(await matchesReplayConversation(linked, 'private question', 'a', messages, [session])).toBe(false);
+    const question = snapshotQuestionMessage(linked);
+    expect(await matchesReplayConversation(linked, 'private question', 'a', [question], [session])).toBe(true);
+    expect(await matchesReplayConversation(linked, 'private question', 'a', [question, question], [session])).toBe(false);
+  });
+
+  it('matches a unique v1.9.8 turn after a later mode change, including hashed replies', async () => {
+    const snapshot = buildSnapshot({
+      graphId: 'free', graphVersion: 2, roleMap: {}, redactionTier: 'hashes',
+      userQuestion: hashRef(await sha256Hex('original')),
+      steps: [step('fanout:0', { provider: 'claude', output: hashRef(await sha256Hex('answer')) })],
+    });
+    const messages = [
+      { id: 'user-old', role: 'user' as const, content: 'original' },
+      { id: 'ai', role: 'ai' as const, provider: 'claude', content: 'answer', final: true },
+      { id: 'user-next', role: 'user' as const, content: 'later debate' },
+    ];
+    const session = { ...createConversationSession({ id: 'a', mode: 'debate', messages, now: 1 }), updatedAt: Date.parse('2026-07-07') };
+    expect(await matchesReplayConversation(snapshot, 'original', 'a', messages, [session])).toBe(true);
+    expect(await matchesReplayConversation(snapshot, 'original', 'a', messages, [session, { ...session, id: 'b' }])).toBe(false);
+    messages[1].content = 'different';
+    expect(await matchesReplayConversation(snapshot, 'original', 'a', messages, [session])).toBe(false);
+  });
+
+  it('verifies successful legacy replies separately from matching errors, rejecting unexplained replies', async () => {
+    const failure = '[Error: adapter not installed]';
+    const snapshot = buildSnapshot({
+      graphId: 'free', graphVersion: 2, roleMap: {}, userQuestion: inlineRef('original'),
+      steps: [
+        step('fanout:0', { provider: 'claude', output: inlineRef('answer') }),
+        { ...step('fanout:1', { provider: 'grok', output: inlineRef(failure) }), status: 'error' },
+      ],
+    });
+    const user = { id: 'user-old', role: 'user' as const, content: 'original' };
+    const answer = { id: 'ai', role: 'ai' as const, provider: 'claude', content: 'answer', final: true };
+    const error = { ...answer, id: 'ai-2', provider: 'grok', content: failure };
+    const session = { ...createConversationSession({ id: 'a', now: 1 }), updatedAt: Date.parse('2026-07-07') };
+    const matches = (...replies: typeof answer[]) => matchesReplayConversation(snapshot, 'original', 'a', [user, ...replies], [session]);
+    expect(await matches(error, answer)).toBe(true);
+    expect(await matches(answer)).toBe(true);
+    expect(await matches(error)).toBe(false);
+    expect(await matches({ ...answer, content: 'different' }, error)).toBe(false);
+    expect(await matches(answer, { ...error, content: '[Error: different]' })).toBe(false);
+    expect(await matches(answer, { ...error, provider: 'gemini' })).toBe(false);
+    expect(await matches(answer, error, answer)).toBe(false);
+  });
+
+  it('matches a v1.9.8 Debate after a retryable rejection followed by the recorded answer', async () => {
+    const user = { id: 'user-old', role: 'user' as const, content: 'original' };
+    const answers = Object.entries(DEFAULT_DEBATE_ROLES).map(([id, provider]) => ({
+      id, role: 'ai' as const, provider, content: `${id} answer`, final: true,
+    }));
+    const snapshot = buildSnapshot({
+      userQuestion: inlineRef(user.content),
+      steps: answers.map(({ id, provider, content }) => step(id, { provider, output: inlineRef(content) })),
+    });
+    const [pro, ...others] = answers;
+    const rejection = {
+      ...pro, id: 'rejected', content: `[Error: ${pro.provider} send was not accepted; draft is still in composer]`,
+    };
+    const session = { ...createConversationSession({ id: 'a', mode: 'debate', now: 1 }), updatedAt: Date.parse('2026-07-07') };
+    const matches = (...replies: typeof answers) =>
+      matchesReplayConversation(snapshot, user.content, 'a', [user, ...replies, ...others], [session]);
+    expect(await matches(rejection, pro)).toBe(true);
+    expect(await matches(rejection)).toBe(false);
+    expect(await matches(pro, rejection)).toBe(false);
+    expect(await matches(rejection, { ...pro, content: 'unrecorded answer' })).toBe(false);
+    expect(await matches({ ...rejection, content: '[Error: offline]' }, pro)).toBe(false);
+    expect(await matches({ ...rejection, provider: 'claude' }, pro)).toBe(false);
+    expect(await matches({ ...rejection, content: 'extra reply' }, pro)).toBe(false);
+  });
+
+  it('accepts legacy first-step and later serial failures with a verifiable question and system error', async () => {
+    const error = { ...step('failed', { provider: 'grok', output: inlineRef('[Error: stopped]') }), status: 'error' as const };
+    const snapshot = buildSnapshot({ userQuestion: inlineRef('original'), steps: [error] });
+    const user = { id: 'user-old', role: 'user' as const, content: 'original' };
+    const system = { id: 'system', role: 'ai' as const, provider: 'system', content: 'Error: stopped', final: true };
+    const session = { ...createConversationSession({ id: 'a', mode: 'debate', now: 1 }), updatedAt: Date.parse('2026-07-07') };
+    expect(await matchesReplayConversation(snapshot, 'original', 'a', [user, system], [session])).toBe(true);
+    expect(await matchesReplayConversation({ ...snapshot, steps: [] }, 'original', 'a', [user, system], [session])).toBe(true);
+    expect(await matchesReplayConversation(snapshot, 'other', 'a', [{ ...user, content: 'other' }, system], [session])).toBe(false);
+    snapshot.steps.unshift(step('pro', { provider: 'claude', output: inlineRef('answer') }));
+    const answer = { ...system, id: 'ai', provider: 'claude', content: 'answer' };
+    expect(await matchesReplayConversation(snapshot, 'original', 'a', [user, answer, system], [session])).toBe(true);
+    expect(await matchesReplayConversation(snapshot, 'original', 'a', [user, system], [session])).toBe(false);
+  });
+
+  it('prepares only recorded, available replay participants before adding the question and sending', async () => {
+    const snapshot = buildSnapshot({ graphId: 'free', graphVersion: 2, roleMap: {}, steps: [
+      step('fanout:0', { provider: 'claude' }), step('fanout:1', { provider: 'gemini' }),
+    ] });
+    vi.mocked(host.connections.get).mockResolvedValue([state('chatgpt'), state('claude'), state('gemini', false)]);
+    const prepareReplay = vi.fn(async () => undefined);
+    const onSnapshotStart = vi.fn();
+    await replaySnapshot({ snapshot }, { prepareReplay, onSnapshotStart });
+    expect(prepareReplay).toHaveBeenCalledWith(snapshot, 'clean replay question', ['claude']);
+    expect(prepareReplay).toHaveBeenCalledBefore(onSnapshotStart);
+    expect(onSnapshotStart).toHaveBeenCalledWith(getLastSnapshot());
+    expect(getLastSnapshot()?.snapshotId).toMatch(/^snapshot-linked-/);
+    expect(onSnapshotStart).toHaveBeenCalledBefore(vi.mocked(host.provider.send));
+    expect(host.provider.send).toHaveBeenCalledExactlyOnceWith('claude', 'clean replay question');
+  });
+
+  it.each(['wrong-conversation', 'reset-failed'] as const)('does not run or append a question after %s', async (reason) => {
+    const snapshot = buildSnapshot();
+    const prepareReplay = vi.fn(async () => reason);
+    const onSnapshotStart = vi.fn();
+    await expect(replaySnapshot({ snapshot }, { prepareReplay, onSnapshotStart })).resolves.toMatchObject({ blocked: reason });
+    expect(prepareReplay).toHaveBeenCalledWith(snapshot, 'clean replay question', expect.arrayContaining(Object.values(snapshot.roleMap)));
+    expect(onSnapshotStart).not.toHaveBeenCalled();
+    expect(host.provider.send).not.toHaveBeenCalled();
+  });
+
+  it('refuses missing serial recipients instead of sending to graph defaults', async () => {
+    const snapshot = buildSnapshot({ roleMap: { pro: 'claude' } });
+    await expect(replaySnapshot({ snapshot })).resolves.toMatchObject({ blocked: 'missing-recipients' });
+    expect(host.provider.send).not.toHaveBeenCalled();
   });
 
   it('honors CANCEL_WORKFLOW during replay before any prior workflow run', async () => {

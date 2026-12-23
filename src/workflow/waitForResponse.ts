@@ -1,12 +1,14 @@
 import type { AIProvider, BridgeMessage } from '../../shared/types';
 import { AI_PROVIDERS } from '../../shared/constants';
 import { onBridgeMessage } from '../bridge/bus';
-import { AWAITING_ABSOLUTE_MAX_MS, AWAITING_MAX_MS, onProviderBootRotation, setProviderAwaiting } from '../bridge/pull';
+import { AWAITING_ABSOLUTE_MAX_MS, AWAITING_MAX_MS, expireProviderResponse, onProviderBootRotation, setProviderAwaiting } from '../bridge/pull';
 import { ProviderPageReloadedError } from './providerResponse';
 import { clearActiveTurn } from './state';
 
 export const STEP_TIMEOUT_MS = AWAITING_MAX_MS;
 export const STEP_ABSOLUTE_TIMEOUT_MS = AWAITING_ABSOLUTE_MAX_MS;
+
+export class ResponseTimeoutError extends Error {}
 
 interface Waiter {
   provider: AIProvider;
@@ -58,7 +60,7 @@ function payloadText(payload: unknown): string {
   return JSON.stringify(payload ?? '');
 }
 
-export function waitForResponse(provider: AIProvider, turn: number): Promise<string> {
+export function waitForResponse(provider: AIProvider, turn: number, dispatch?: () => Promise<void>): Promise<string> {
   ensureWorkflowBusSubscription();
   rejectExistingProviderWaiters(provider, new Error('superseded by a newer send'));
   return new Promise((resolve, reject) => {
@@ -75,6 +77,16 @@ export function waitForResponse(provider: AIProvider, turn: number): Promise<str
     };
     armTimeout(waiter);
     waiters.set(key(provider, turn), waiter);
+    if (dispatch) {
+      // Never gate response settlement on IPC. A retry may reuse the same turn
+      // number, so a late dispatch failure must target this exact waiter.
+      const failed = (error: unknown) => settle(waiter, 'reject', error instanceof Error ? error : new Error(String(error)));
+      try {
+        void dispatch().catch(failed);
+      } catch (error) {
+        failed(error);
+      }
+    }
   });
 }
 
@@ -94,7 +106,8 @@ function armTimeout(waiter: Waiter): void {
   if (remaining <= 0) {
     const providerName = AI_PROVIDERS[waiter.provider]?.name ?? waiter.provider;
     const timeoutSeconds = absoluteRemaining <= 0 ? STEP_ABSOLUTE_TIMEOUT_MS / 1000 : STEP_TIMEOUT_MS / 1000;
-    settle(waiter, 'reject', new Error(`${providerName} response timed out after ${timeoutSeconds}s`));
+    expireProviderResponse(waiter.provider);
+    settle(waiter, 'reject', new ResponseTimeoutError(`${providerName} response timed out after ${timeoutSeconds}s`));
     return;
   }
   waiter.timer = globalThis.setTimeout(() => armTimeout(waiter), remaining);

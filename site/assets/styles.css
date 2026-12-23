@@ -83,6 +83,10 @@ textarea {
   outline-offset: 3px;
 }
 
+.closing-cta :focus-visible {
+  outline-color: #ffffff;
+}
+
 .shell {
   width: min(calc(100% - 40px), var(--shell));
   margin-inline: auto;
@@ -369,6 +373,8 @@ textarea {
 
 .ensemble-image {
   width: 100%;
+  height: auto;
+  aspect-ratio: 1 / 1;
   border: 1px solid rgba(255, 255, 255, 0.25);
   border-radius: 23px;
   box-shadow: 0 18px 38px rgba(5, 2, 15, 0.35);
@@ -634,6 +640,21 @@ code {
   margin: 0;
   color: var(--ink-soft);
   font-size: 0.88rem;
+}
+
+.install-note details {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.install-note summary {
+  cursor: pointer;
+  font-weight: 750;
+}
+
+.install-note details > :not(summary) {
+  display: block;
+  margin-top: 0.75rem;
 }
 
 .release-grid {
@@ -1096,7 +1117,7 @@ code {
 }
 
 .closing-inner .eyebrow-light {
-  color: #e2dafa;
+  color: #ebe5fc;
 }
 
 .closing-inner .button {
@@ -1159,7 +1180,7 @@ code {
 
 .footer-bottom p {
   margin: 0;
-  color: #777280;
+  color: #928da0;
   font-size: 0.67rem;
 }
 
@@ -1348,7 +1369,9 @@ code {
   }
 
   .hero h1 {
-    font-size: clamp(2.75rem, 14.7vw, 4.2rem);
+    font-size: clamp(2.1rem, 11vw, 3.5rem);
+    overflow-wrap: break-word;
+    hyphens: auto;
   }
 
   .hero-lede {
@@ -1413,8 +1436,12 @@ code {
   }
 
   .section-heading h2,
-  .project-layout h2 {
-    font-size: clamp(2.25rem, 12vw, 3.4rem);
+  .project-layout h2,
+  .privacy-intro h2,
+  .closing-inner h2 {
+    font-size: clamp(1.75rem, 9.5vw, 2.8rem);
+    overflow-wrap: break-word;
+    hyphens: auto;
   }
 
   .platform-grid,
@@ -1466,10 +1493,6 @@ code {
 
   .workflow-card {
     min-height: 245px;
-  }
-
-  .privacy-intro h2 {
-    font-size: clamp(2.4rem, 12vw, 3.5rem);
   }
 
   .privacy-badge {

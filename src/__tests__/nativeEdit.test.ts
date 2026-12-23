@@ -70,6 +70,17 @@ describe('fillAndAwaitNativeSend', () => {
     expect(host.provider.evalWithCallback).toHaveBeenCalledTimes(pullCalls);
   });
 
+  it('settles a native DONE without waiting for stalled fill IPC', async () => {
+    vi.mocked(host.provider.fill).mockReturnValueOnce(new Promise<void>(() => {}));
+    const complete = vi.fn();
+    const result = fillAndAwaitNativeSend('chatgpt', 'native draft').then(complete);
+    publishBridgeMessage(done());
+    await vi.advanceTimersByTimeAsync(0);
+    expect(complete).toHaveBeenCalledWith({ response: 'native final', turn: 1 });
+    await result;
+    expect(getInFlightProviders()).toEqual([]);
+  });
+
   it('rejects the waiter, clears in-flight and awaiting state, and rethrows fill failures', async () => {
     const error = new Error('fill failed');
     vi.mocked(host.provider.fill).mockRejectedValueOnce(error);

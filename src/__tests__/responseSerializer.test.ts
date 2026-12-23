@@ -45,6 +45,16 @@ describe('serializeResponseText', () => {
     );
   });
 
+  it('drops aria-hidden prose but keeps it in inline code and link labels', () => {
+    const span = (value: string) => element('span', [text(value)], { 'aria-hidden': 'true' });
+    const root = element('p', [
+      span('decoration'), text('See '), element('code', [span('x')]), text(' in '),
+      element('a', [span('Docs')], { href: 'https://example.org/' }),
+    ]);
+
+    expect(serialize(root)).toBe('See `x` in [Docs](https://example.org/)');
+  });
+
   it('keeps ordered, unordered, and nested list structure', () => {
     const root = element('ul', [
       element('li', [text('one')]),
@@ -66,6 +76,37 @@ describe('serializeResponseText', () => {
     expect(serialized.split('\n')).toHaveLength(3);
   });
 
+  it('keeps aria-hidden cells under their headers and reads math inside aria-hidden wrappers', () => {
+    const formula = element('math', [element('annotation', [text('x^2')], { encoding: 'application/x-tex' })]);
+    const root = element('table', [
+      element('tr', [element('th', [text('Name')]), element('th', [text('Value')])]),
+      element('tr', [element('td', [text('A')], { 'aria-hidden': 'true' }), element('td', [text('B')])]),
+      element('tr', [
+        element('th', [text('C')], { 'aria-hidden': 'true' }),
+        element('td', [element('span', [formula], { 'aria-hidden': 'true' })]),
+      ]),
+    ]);
+
+    expect(serialize(root)).toBe('| Name | Value |\n| --- | --- |\n| A | B |\n| C | $x^2$ |');
+  });
+
+  it('skips hidden table rows, cells and inline previews without losing math', () => {
+    const root = element('table', [
+      element('tr', [element('td', [text('old row')])], { hidden: '' }),
+      element('tr', [
+        element('td', [text('old cell')], { hidden: '' }),
+        element('td', [
+          text('42'), element('span', [text('41')], { hidden: 'hidden' }),
+          element('span', [text('40')], { hidden: '' }),
+        ]),
+        element('td', [element('span', [
+          element('span', [text('x²')], { 'aria-hidden': 'true' }),
+        ], { class: 'katex', 'aria-hidden': 'true' })]),
+      ]),
+    ]);
+    expect(serializeResponseText(root as unknown as Element, '.hidden')).toBe('| 42 | x² |\n| --- | --- |');
+  });
+
   it('converts tables whose rows are direct children of <table>', () => {
     const root = element('table', [
       element('tr', [element('th', [text('Name')]), element('th', [text('Value')])]),
@@ -81,6 +122,31 @@ describe('serializeResponseText', () => {
     ]);
 
     expect(serialize(root)).toBe('```ts\n    firstLine()\n  secondLine()\n```');
+  });
+
+  it('keeps a code block whose only text is in aria-hidden highlighter spans', () => {
+    const code = Object.assign(element('code', [
+      element('span', [text('if (ok)')], { 'aria-hidden': 'true' }),
+      element('span', [text('  return 42')], { 'aria-hidden': 'true' }),
+    ]), { innerText: 'if (ok)\n  return 42' });
+
+    expect(serialize(element('pre', [code]))).toBe('```\nif (ok)\n  return 42\n```');
+  });
+
+  it.each([undefined, '[role="status"]'])('keeps hidden copies out of literal text with omissions %s', (selector) => {
+    const preview = element('span', [text('old')], { hidden: '' });
+    const duplicate = element('span', [text('duplicate')], { hidden: 'hidden' });
+    const code = element('code', [text('  return '), preview, text('42'), duplicate]);
+    const root = element('div', [
+      element('p', [element('code', [preview, text('inline'), duplicate])]),
+      element('pre', [element('code', [text('wrong')], { hidden: '' }), code]),
+      element('pre', [Object.assign(element('code', [text('visible'), duplicate]), { innerText: 'visible\nduplicate' })]),
+      element('p', [element('a', [text('Source'), duplicate, preview], { href: 'https://example.org/' })]),
+      element('p', [text('hidden prose')], { hidden: '' }),
+    ]);
+    expect(serializeResponseText(root as unknown as Element, selector)).toBe([
+      '`inline`', '```\n  return 42\n```', '```\nvisible\n```', '[Source](https://example.org/)',
+    ].join('\n\n'));
   });
 
   it('fences bare <pre> blocks that have no inner <code>', () => {

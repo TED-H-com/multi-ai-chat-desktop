@@ -1,4 +1,5 @@
 import { host, type StoredSnapshotInfo } from '../host';
+import { matchesCheckpoint, parseStoredSnapshot } from '../workflow/snapshot/replay';
 import { parseSessionCheckpoint, type SessionCheckpoint } from '../workflow/sessionCheckpoint';
 
 export interface StartupSessionCheckpointNotice {
@@ -15,7 +16,7 @@ export async function loadStartupSessionCheckpointNotice(): Promise<StartupSessi
 
   return {
     checkpoint,
-    replaySnapshot: await matchingSnapshot(checkpoint.graphId),
+    replaySnapshot: await matchingSnapshot(checkpoint),
   };
 }
 
@@ -27,10 +28,21 @@ export async function clearStartupSessionCheckpointNotice(): Promise<void> {
   }
 }
 
-async function matchingSnapshot(graphId: string): Promise<StoredSnapshotInfo | undefined> {
+async function matchingSnapshot(checkpoint: SessionCheckpoint): Promise<StoredSnapshotInfo | undefined> {
   try {
     const snapshots = await host.snapshot.list();
-    return snapshots.find((snapshot) => snapshot.graphId === graphId);
+    let match: StoredSnapshotInfo | undefined;
+    for (const info of snapshots) {
+      if (info.graphId !== checkpoint.graphId) continue;
+      if (info.createdAt && Date.parse(info.createdAt) < Date.parse(checkpoint.startedAt)) continue;
+      const json = await host.snapshot.load(info.id);
+      if (!json) continue;
+      const snapshot = parseStoredSnapshot(json);
+      if (snapshot.snapshotId !== info.id || !(await matchesCheckpoint(snapshot, checkpoint))) continue;
+      if (match) return undefined;
+      match = info;
+    }
+    return match;
   } catch {
     return undefined;
   }

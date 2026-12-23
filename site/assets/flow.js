@@ -650,10 +650,6 @@
     return Number(value);
   }
 
-  function reducedMotion() {
-    return typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
-  }
-
   function driverOf(fig) {
     var svg = fig.querySelector(":scope > .fd-svg");
     var status = fig.querySelector(":scope > .fd-status");
@@ -685,7 +681,15 @@
     if (caption) fig.insertBefore(status, caption);
     else fig.appendChild(status);
     fig.classList.add("is-drawn");
-    if (model.ticks.length < 2 || reducedMotion()) fig.classList.add("is-static");
+    var motionQuery = typeof matchMedia === "function" ? matchMedia("(prefers-reduced-motion: reduce)") : null;
+    function syncReducedMotion() {
+      fig.classList.toggle("is-static", model.ticks.length < 2 || Boolean(motionQuery && motionQuery.matches));
+    }
+    syncReducedMotion();
+    if (motionQuery) {
+      if (typeof motionQuery.addEventListener === "function") motionQuery.addEventListener("change", syncReducedMotion);
+      else if (typeof motionQuery.addListener === "function") motionQuery.addListener(syncReducedMotion);
+    }
 
     var index = 0;
     function paint(next) {

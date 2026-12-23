@@ -8,6 +8,8 @@ import { resetCancelState } from '../workflow/cancel';
 import { resetWorkflowRuntimeForTests, runWorkflow } from '../workflow';
 import { debateGraph, executeGraph } from '../workflow/graph';
 import { flushSessionCheckpointForTests, resetSessionCheckpointForTests } from '../workflow/sessionCheckpoint';
+import { createResponseLanguagePolicy } from '../workflow/responseLanguage';
+import { parseStoredSnapshot, planReplay } from '../workflow/snapshot/replay';
 import { resetAdapterVersionsForTests } from '../workflow/snapshot/adapterVersions';
 import { resetWorkflowStateForTests, SKIP_RESPONSE } from '../workflow/state';
 import { chooseStepTimeoutAction, resetStepTimeoutForTests } from '../workflow/stepTimeout';
@@ -206,7 +208,8 @@ describe('workflow execution snapshots', () => {
       publishBridgeMessage(done(provider, `${provider}-answer`));
     });
 
-    await expect(runWorkflow({ text: 'first question', mode: 'free', targets: ['chatgpt'] })).resolves.toEqual({ ok: true });
+    const onSnapshotRecorded = vi.fn();
+    await expect(runWorkflow({ text: 'first question', mode: 'free', targets: ['chatgpt'], onSnapshotRecorded })).resolves.toEqual({ ok: true });
     const firstSnapshotId = getLastSnapshot()?.snapshotId;
 
     await expect(runWorkflow({ text: 'second question', mode: 'free', targets: ['chatgpt'] })).resolves.toEqual({ ok: true });
@@ -215,6 +218,7 @@ describe('workflow execution snapshots', () => {
     expect(firstSnapshotId).toMatch(SNAPSHOT_ID_PATTERN);
     expect(secondSnapshotId).toMatch(SNAPSHOT_ID_PATTERN);
     expect(secondSnapshotId).not.toBe(firstSnapshotId);
+    expect(onSnapshotRecorded.mock.calls).toEqual([[firstSnapshotId]]);
   });
 
   it('captures free-mode fanout child steps', async () => {
@@ -344,6 +348,67 @@ describe('workflow execution snapshots', () => {
     expect(getCurrentSnapshot()).toBeUndefined();
   });
 
+  it('uses the identity reserved for the submitted question before asynchronous preflight', async () => {
+    const snapshotId = 'snapshot-' + crypto.randomUUID();
+    const params = { text: 'first', mode: 'free' as const, targets: ['claude' as const], snapshotId };
+    vi.mocked(host.provider.send).mockImplementation(async (provider) => {
+      publishBridgeMessage(done(provider, 'ok'));
+    });
+    await runWorkflow(params);
+    expect(getLastSnapshot()?.snapshotId).toBe(snapshotId);
+    vi.mocked(host.connections.get).mockResolvedValueOnce([]);
+    await runWorkflow({ ...params, snapshotId: 'snapshot-' + crypto.randomUUID(), text: 'second' });
+    expect(getLastSnapshot()?.snapshotId).toBe(snapshotId);
+    expect(host.provider.send).toHaveBeenCalledTimes(1);
+  });
+
+  it('delivers restored history once per successful Free provider, including mixed retries', async () => {
+    const context = 'Claude: earlier history';
+    const pendingContextProviders = new Set<AIProvider>(['chatgpt', 'claude', 'gemini']);
+    const send = (targets: AIProvider[]) => runWorkflow({
+      text: 'continue', mode: 'free', targets, context, pendingContextProviders,
+    });
+    vi.mocked(host.provider.send).mockImplementation(async (provider) => {
+      publishBridgeMessage(done(provider, 'ok'));
+    });
+    await send(['chatgpt']);
+    vi.mocked(host.provider.send).mockRejectedValueOnce(new Error('dispatch failed'));
+    await send(['claude']);
+    vi.mocked(host.provider.send).mockImplementationOnce(async (provider) => {
+      publishBridgeMessage(done(provider, '[Error: unavailable]'));
+    });
+    await send(['gemini']);
+    await send(['chatgpt', 'claude', 'gemini']);
+    await send(['claude']);
+
+    expect(vi.mocked(host.provider.send).mock.calls.map(([provider, prompt]) => [provider, prompt.includes(context)])).toEqual([
+      ['chatgpt', true], ['claude', true], ['gemini', true],
+      ['chatgpt', false], ['claude', true], ['gemini', true], ['claude', false],
+    ]);
+    expect(pendingContextProviders.size).toBe(0);
+    expect(getLastSnapshot()?.userQuestion.text).toBe('continue');
+  });
+
+  it('does not consume context at serial preflight or repeat it for multiple roles on one provider', async () => {
+    const pendingContextProviders = new Set<AIProvider>(['chatgpt', 'claude']);
+    const context = 'previous topic';
+    const params = {
+      mode: 'debate' as const, text: 'continue', roles: { ...DEFAULT_DEBATE_ROLES, judge: 'claude' as const },
+      context, pendingContextProviders,
+    };
+    vi.mocked(host.connections.get).mockResolvedValueOnce([state('chatgpt')]);
+    expect((await runWorkflow(params)).ok).toBe(false);
+    expect(pendingContextProviders.size).toBe(2);
+    vi.mocked(host.provider.send).mockImplementation(async (provider) => {
+      publishBridgeMessage(done(provider, 'ok'));
+    });
+    await runWorkflow(params);
+    expect(vi.mocked(host.provider.send).mock.calls.map(([, prompt]) => prompt.includes(context))).toEqual([
+      true, true, false, false,
+    ]);
+    expect(pendingContextProviders.size).toBe(0);
+  });
+
   it('does not persist completed snapshots when persistence is disabled', async () => {
     vi.mocked(host.provider.send).mockImplementation(async (provider) => {
       publishBridgeMessage(done(provider, `${provider}-answer`));
@@ -361,6 +426,48 @@ describe('workflow execution snapshots', () => {
 
     expect(host.snapshot.save).not.toHaveBeenCalled();
   });
+
+  it('saves all 48 Brainstorm turns once without leaking prompts or replies by default', async () => {
+    vi.mocked(host.provider.send).mockImplementation(async (provider) => {
+      publishBridgeMessage(done(provider, 'private reply'));
+    });
+    await runWorkflow({
+      text: 'private question', mode: 'free', presetId: 'brainstorm', snapshotPersistence: true,
+    });
+
+    expect(host.provider.send).toHaveBeenCalledTimes(48);
+    expect(host.snapshot.save).toHaveBeenCalledTimes(1);
+    const [id, json] = vi.mocked(host.snapshot.save).mock.calls[0];
+    const saved = JSON.parse(json) as ExecutionSnapshot;
+    expect(saved).toMatchObject({
+      snapshotId: id, graphId: 'brainstorm', redactionTier: 'metadata-only', completedAt: expect.any(String),
+    });
+    expect(saved.steps).toHaveLength(48);
+    expect(json).not.toMatch(/private question|private reply/);
+    expect(getLastSnapshot()?.userQuestion).toMatchObject({ kind: 'inline', text: 'private question' });
+  });
+
+  it.each(['free', 'debate', 'coding', 'consult', 'roundtable', 'brainstorm'] as const)(
+    'does not persist provider replies inside prompt-text inputs for %s',
+    async (presetId) => {
+      vi.mocked(host.provider.send).mockImplementation(async (provider) => {
+        publishBridgeMessage(done(provider, `private reply from ${provider}\nwith more details`));
+      });
+      const responseLanguagePolicy = createResponseLanguagePolicy('ja', 'de');
+      await runWorkflow({
+        text: 'private question', context: 'Claude:\nrestored reply', mode: presetId === 'brainstorm' ? 'free' : presetId,
+        presetId, responseLanguagePolicy, snapshotPersistence: true, snapshotRedactionTier: 'prompt-text',
+      });
+      const [, json] = vi.mocked(host.snapshot.save).mock.calls[0];
+      expect(json.includes('private reply')).toBe(false);
+      expect(json.includes('restored reply')).toBe(false);
+      const saved = parseStoredSnapshot(json);
+      expect(planReplay(saved)).toMatchObject({ question: 'private question', responseLanguagePolicy });
+      expect(saved.steps.every((step) => step.outputRef.kind === 'hash')).toBe(true);
+      expect(getLastSnapshot()?.steps[0].inputRef.text).toContain('restored reply');
+      if (presetId !== 'free') expect(getLastSnapshot()?.steps.slice(-1)[0]?.inputRef.text).toContain('private reply');
+    },
+  );
 
   it('persists redacted completed snapshots when explicitly enabled', async () => {
     vi.mocked(host.provider.send).mockImplementation(async (provider) => {
@@ -403,6 +510,19 @@ describe('workflow execution snapshots', () => {
     expect(persisted.steps[0].outputRef.byteLength).toBeUndefined();
     expect(snapshotJson).not.toContain('private question');
     expect(snapshotJson).not.toContain('chatgpt-answer');
+  });
+
+  it('notifies the caller when a snapshot exceeds the host limit without failing the run', async () => {
+    vi.mocked(host.provider.send).mockImplementation(async (provider) => {
+      publishBridgeMessage(done(provider, `${provider}-answer`));
+    });
+    vi.mocked(host.snapshot.save).mockRejectedValueOnce('snapshot-too-large');
+    const onSnapshotSaveFailed = vi.fn();
+    await expect(runWorkflow({
+      text: 'private question', mode: 'free', targets: ['chatgpt'],
+      snapshotPersistence: true, onSnapshotSaveFailed,
+    })).resolves.toEqual({ ok: true });
+    expect(onSnapshotSaveFailed).toHaveBeenCalledWith('too-large');
   });
 
   it('keeps the workflow successful and records an event when snapshot save fails', async () => {

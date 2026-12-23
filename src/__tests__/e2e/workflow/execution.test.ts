@@ -52,7 +52,8 @@ vi.mock('../../../host', () => ({
     }
   }
 }));
-vi.mock('../../../i18n/resolve', () => ({
+vi.mock('../../../i18n/resolve', async (importOriginal) => ({
+  ...await importOriginal<typeof import('../../../i18n/resolve')>(),
   resolveUserLocale: vi.fn().mockReturnValue('en'),
 }));
 
@@ -61,29 +62,25 @@ describe('Workflow execution e2e', () => {
     vi.clearAllMocks();
   });
 
-  it('runs brainstorm workflow successfully', async () => {
-    const res = await runWorkflow({
+  it.each(['brainstorm', 'free', 'debate'] as const)('dispatches the %s graph', async (id) => {
+    const { executeGraph, preflightGraph, workflowGraphs } = await import('../../../workflow/graph');
+    const result = await runWorkflow({
       text: 'hello',
-      mode: 'free',
-      presetId: 'brainstorm',
+      mode: id === 'debate' ? 'debate' : 'free',
+      presetId: id === 'brainstorm' ? id : undefined,
     });
-    expect(res).toEqual({ ok: true });
+    expect(result).toEqual({ ok: true });
+    expect(preflightGraph).toHaveBeenCalledTimes(id === 'free' ? 0 : 1);
+    expect(vi.mocked(executeGraph).mock.calls[0][0]).toBe(workflowGraphs[id]);
   });
 
-  it('runs free workflow successfully', async () => {
-    const res = await runWorkflow({
-      text: 'hello',
-      mode: 'free',
-    });
-    expect(res).toEqual({ ok: true });
-  });
-
-  it('runs serial workflow successfully', async () => {
-    const res = await runWorkflow({
-      text: 'hello',
-      mode: 'free',
-    });
-    expect(res).toEqual({ ok: true });
+  it('reports non-Error failures and clears the workflow status', async () => {
+    const { emitSystemError, sendWorkflowStatus } = await import('../../../workflow/events');
+    const { executeGraph } = await import('../../../workflow/graph');
+    vi.mocked(executeGraph).mockRejectedValueOnce('bridge offline');
+    await runWorkflow({ text: 'hello', mode: 'free' });
+    expect(emitSystemError).toHaveBeenCalledWith('bridge offline');
+    expect(sendWorkflowStatus).toHaveBeenCalledWith('');
   });
 
   it('recovers from errors during runPreparedWorkflow using try/catch', async () => {

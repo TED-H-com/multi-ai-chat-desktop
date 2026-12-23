@@ -4,6 +4,7 @@ import type { AIProvider, ProviderState } from '../../shared/types';
 import { host } from '../host';
 import { t } from '../i18n/t';
 import { SettingsModal } from '../ui/SettingsModal';
+import * as updateCheck from '../ui/updateCheck';
 import { defaultSettings, type AppSettings } from '../ui/settingsModel';
 import { createSettingsPersistence } from '../ui/settingsPersistence';
 
@@ -16,6 +17,7 @@ vi.mock('../i18n/context', () => ({
 }));
 
 afterEach(() => {
+  vi.useRealTimers();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
@@ -67,6 +69,50 @@ function harness(initial: AppSettings) {
   };
   return { render, onSaved, onClose };
 }
+
+it('does not start fetch when aborted between version and release lookup', async () => {
+  vi.useFakeTimers();
+  vi.stubGlobal('window', { setTimeout, clearTimeout });
+  const fetchMock = vi.fn();
+  vi.stubGlobal('fetch', fetchMock);
+  // The helper also checks for aborts, so observe calls to it as well as network requests.
+  const lookup = vi.spyOn(updateCheck, 'fetchLatestRelease');
+  let resolveVersion!: (version: string) => void;
+  const version = vi.spyOn(host.app, 'version').mockReturnValue(new Promise((resolve) => { resolveVersion = resolve; }));
+  const ui = harness(defaultSettings());
+  const tree = ui.render();
+  const click = (label: string) => control(tree, (element) =>
+    element.type === 'button' && element.props.children === label)!.props.onClick!();
+
+  click(t('settings.checkForUpdates', 'en'));
+  expect(version).toHaveBeenCalledOnce();
+  await click(t('settings.close', 'en'));
+  expect(ui.onClose).toHaveBeenCalledOnce();
+  expect(vi.getTimerCount()).toBe(0);
+  resolveVersion('1.9.8');
+  await vi.advanceTimersByTimeAsync(0);
+  expect(lookup).not.toHaveBeenCalled();
+  expect(fetchMock).not.toHaveBeenCalled();
+});
+
+it('aborts a stalled update check and makes the Settings action available again', async () => {
+  vi.useFakeTimers();
+  vi.stubGlobal('window', { setTimeout, clearTimeout });
+  vi.spyOn(host.app, 'version').mockResolvedValue('1.9.8');
+  const fetchMock = vi.fn((_url: string, init: RequestInit) => new Promise((_resolve, reject) => {
+    init.signal?.addEventListener('abort', () => reject(new Error('aborted')), { once: true });
+  }));
+  vi.stubGlobal('fetch', fetchMock);
+  const ui = harness(defaultSettings());
+  const checkButton = () => control(ui.render(), element =>
+    element.type === 'button' && element.props.children === t('settings.checkForUpdates', 'en'));
+  checkButton()!.props.onClick!();
+  await vi.advanceTimersByTimeAsync(15_000);
+  expect(fetchMock.mock.calls[0][1].signal?.aborted).toBe(true);
+  expect(checkButton()).toBeDefined();
+  expect(control(ui.render(), element => element.props.children === t('settings.releasesUnavailable', 'en'))).toBeDefined();
+  expect(vi.getTimerCount()).toBe(0);
+});
 
 describe('SettingsModal standby save ordering', () => {
   it('coalesces Save clicks and keeps the modal open while a standby save is in flight', async () => {

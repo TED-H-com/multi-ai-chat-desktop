@@ -80,18 +80,23 @@ describe('M4c share export helpers', () => {
   it('only attaches the latest snapshot to its own conversation question', () => {
     const snapshot = buildSnapshot();
 
-    expect(matchingSnapshotForConversation([{ role: 'user', content: 'question' }], snapshot)).toBe(snapshot);
-    expect(matchingSnapshotForConversation([{ role: 'user', content: 'another topic' }], snapshot)).toBeUndefined();
-    expect(
-      matchingSnapshotForConversation(
-        [
-          { role: 'user', content: 'question' },
-          { role: 'ai', provider: 'chatgpt', content: 'answer' },
-          { role: 'user', content: 'follow-up' },
-        ],
-        snapshot,
-      ),
-    ).toBeUndefined();
+    const question = { id: 'latest', role: 'user' as const, content: 'question' };
+    const origin = { snapshotId: snapshot.snapshotId, sessionId: 'current', messageId: question.id };
+    const match = (messages: ExportMessage[]) => matchingSnapshotForConversation(messages, snapshot, 'current', origin);
+    expect(match([question])).toBe(snapshot);
+    expect(match([{ ...question, content: 'another topic' }])).toBeUndefined();
+    expect(match([question, { role: 'ai', provider: 'chatgpt', content: 'answer' },
+      { role: 'user', id: 'another', content: 'follow-up' }])).toBeUndefined();
+  });
+
+  it('rejects identical questions from other sessions, repeated turns and unrelated snapshots', () => {
+    const snapshot = buildSnapshot();
+    const messages = [{ id: 'turn-2', role: 'user' as const, content: 'question' }];
+    const origin = { sessionId: 'new', messageId: 'turn-2', snapshotId: snapshot.snapshotId };
+    expect(matchingSnapshotForConversation(messages, snapshot, 'old', origin)).toBeUndefined();
+    expect(matchingSnapshotForConversation(messages, snapshot, 'new', { ...origin, messageId: 'turn-1' })).toBeUndefined();
+    expect(matchingSnapshotForConversation(messages, snapshot, 'new', { ...origin, snapshotId: 'other' })).toBeUndefined();
+    expect(matchingSnapshotForConversation(messages, snapshot, 'new', undefined)).toBeUndefined();
   });
 
   it('builds deterministic markdown filenames from ISO timestamps', () => {

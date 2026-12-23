@@ -3,7 +3,7 @@ import type { AIProvider, BridgeMessage, ChatMode, WorkflowPresetId } from '../.
 import type { Locale } from '../i18n/resolve';
 import { t } from '../i18n/t';
 
-export type ProcessTraceStepStatus = 'pending' | 'active' | 'done';
+export type ProcessTraceStepStatus = 'pending' | 'active' | 'done' | 'error' | 'skipped';
 
 export interface ProcessTraceStep {
   id: string;
@@ -28,6 +28,7 @@ export function createProcessTrace(
   targets: AIProvider[] = [],
   locale: Locale = 'en',
   presetId?: WorkflowPresetId,
+  skippedTargets: AIProvider[] = [],
 ): ProcessTraceState {
   if (mode !== 'free' || presetId === 'brainstorm') return { mode, currentStatus: '', steps: [] };
 
@@ -43,6 +44,7 @@ export function createProcessTrace(
         status: targets.length > 0 ? 'active' : 'done',
       },
       ...targets.map((provider) => responseStep(provider, 'pending', locale)),
+      ...skippedTargets.map((provider) => responseStep(provider, 'skipped', locale)),
     ],
   };
 }
@@ -59,10 +61,20 @@ export function reduceProcessTraceEvent(trace: ProcessTraceState, message: Bridg
   }
 
   if (isTraceResponse(message) && isKnownProvider(message.provider)) {
-    return applyProviderResponse(trace, message.provider, message.action === 'RESPONSE_DONE', responsePayloadText(message.payload), locale);
+    const status = message.action === 'RESPONSE_CHUNK' ? 'active' : responseInterruption(message) ?? 'done';
+    return applyProviderResponse(trace, message.provider, status, responsePayloadText(message.payload), locale);
   }
 
   return trace;
+}
+
+export function responseInterruption(message: BridgeMessage): 'error' | 'skipped' | undefined {
+  if (message.action !== 'RESPONSE_DONE') return;
+  const outcome = message.transport === 'local' ? (message.payload as { status?: unknown })?.status : undefined;
+  if (outcome === 'error' || outcome === 'skipped') return outcome;
+  const text = responsePayloadText(message.payload).trim();
+  if (/^\[Error:\s*[\s\S]*?\]$/.test(text)) return 'error';
+  if (message.provider === ('system' as AIProvider) && text.startsWith('Error:')) return 'error';
 }
 
 export function settleProcessTrace(trace: ProcessTraceState): ProcessTraceState {
@@ -70,18 +82,18 @@ export function settleProcessTrace(trace: ProcessTraceState): ProcessTraceState 
     ...trace,
     currentStatus: '',
     steps: refreshFreeAggregate(
-      trace.steps.map((step) => (step.status === 'done' ? step : { ...step, status: 'done' })),
+      trace.steps.map((step) => {
+        if (step.status === 'pending') return { ...step, status: 'skipped', detail: undefined };
+        if (step.status === 'active') return { ...step, status: 'error' };
+        return step;
+      }),
     ),
   };
 }
 
 function applyWorkflowStatus(trace: ProcessTraceState, status: string): ProcessTraceState {
   if (!status) return settleProcessTrace(trace);
-  const steps =
-    trace.currentStatus && trace.currentStatus !== status
-      ? trace.steps.map((step) => (step.kind === 'role' && step.status === 'active' ? { ...step, status: 'done' as const } : step))
-      : trace.steps;
-  return { ...trace, currentStatus: status, steps };
+  return { ...trace, currentStatus: status };
 }
 
 function addRoleStep(
@@ -110,15 +122,16 @@ function addRoleStep(
 function applyProviderResponse(
   trace: ProcessTraceState,
   provider: AIProvider,
-  final: boolean,
+  nextStatus: ProcessTraceStepStatus,
   content: string,
   locale: Locale,
 ): ProcessTraceState {
-  const nextStatus: ProcessTraceStepStatus = final ? 'done' : 'active';
   let matchIndex = -1;
   for (let index = trace.steps.length - 1; index >= 0; index -= 1) {
     const step = trace.steps[index];
-    if (step.provider === provider && (step.kind === 'role' || step.kind === 'response') && step.status !== 'done') {
+    // A retry reuses the current role without another assignment.
+    if (step.provider === provider && (step.kind === 'role' || step.kind === 'response') &&
+        (step.status === 'active' || step.status === 'pending' || step.status === 'error' || nextStatus === 'skipped')) {
       matchIndex = index;
       break;
     }
@@ -141,7 +154,10 @@ function applyProviderResponse(
 function refreshFreeAggregate(steps: ProcessTraceStep[]): ProcessTraceStep[] {
   const responseRows = steps.filter((step) => step.kind === 'response');
   if (responseRows.length === 0) return steps;
-  const aggregateStatus: ProcessTraceStepStatus = responseRows.every((step) => step.status === 'done') ? 'done' : 'active';
+  const aggregateStatus: ProcessTraceStepStatus = responseRows.some((step) => step.status === 'pending' || step.status === 'active')
+    ? 'active'
+    : responseRows.some((step) => step.status === 'error') ? 'error'
+    : responseRows.some((step) => step.status === 'skipped') ? 'skipped' : 'done';
   return steps.map((step) => (step.kind === 'fanout' ? { ...step, status: aggregateStatus } : step));
 }
 
@@ -151,7 +167,7 @@ function responseStep(provider: AIProvider, status: ProcessTraceStepStatus, loca
     kind: 'response',
     provider,
     label: `${AI_PROVIDERS[provider].name} ${t('processTrace.response', locale)}`,
-    detail: content ? oneLinePreview(content) : t('processTrace.waitingForResponse', locale),
+    detail: content ? oneLinePreview(content) : status === 'skipped' ? undefined : t('processTrace.waitingForResponse', locale),
     content: content || undefined,
     status,
   };

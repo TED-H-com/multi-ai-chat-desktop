@@ -1,8 +1,9 @@
 import { AI_PROVIDERS, CHAT_MODES } from '../../../shared/constants';
 import type { AIProvider, ChatMode } from '../../../shared/types';
+import { publishBridgeMessage } from '../../bridge/bus';
 import type { Locale } from '../../i18n/resolve';
 import { formatI18n, t } from '../../i18n/t';
-import { abortWorkflow, checkAborted, getInFlightProviders } from '../cancel';
+import { abortWorkflow, checkAborted, getInFlightProviders, onWorkflowAbort } from '../cancel';
 import { awaitCheckpoint } from '../checkpoint';
 import { sendRoleAssignment, sendWorkflowStatus } from '../events';
 import { fillAndAwaitNativeSend } from '../nativeEdit';
@@ -12,6 +13,7 @@ import { prependResponseLanguagePolicy, type ResponseLanguagePolicy } from '../r
 import { runStep } from '../stepRunner';
 import { clearActiveTurn, SKIP_RESPONSE } from '../state';
 import { cancelPendingStepTimeoutAction } from '../stepTimeout';
+import { ResponseTimeoutError } from '../waitForResponse';
 import { tearDownWaiters } from '../teardown';
 import { questionWithConversationContext } from '../../ui/conversationContinuity';
 import { getSnapshotAdapterVersions } from '../snapshot/adapterVersions';
@@ -47,6 +49,7 @@ interface ExecutionContext {
   graph: WorkflowGraph;
   question: string;
   conversationContext?: string;
+  pendingContextProviders?: Set<AIProvider>;
   roles: Map<string, AIProvider>;
   targets: AIProvider[];
   outputs: Map<NodeId, StepOutput>;
@@ -80,20 +83,25 @@ interface NodeRunResult {
 type RenderedPromptArg = string | number | HistoryItem[] | undefined;
 
 export interface ExecuteGraphOptions {
+  isCurrent?: () => boolean;
   appVersion?: string;
+  snapshotId?: string;
+  onSnapshotStart?: (snapshot: ExecutionSnapshot) => void;
   onSnapshotComplete?: (snapshot: ExecutionSnapshot) => void | Promise<void>;
 }
 
 export async function executeGraph(graph: WorkflowGraph, params: ExecuteGraphParams, options: ExecuteGraphOptions = {}): Promise<void> {
   assertValidGraph(graph);
   const context = createExecutionContext(graph, params);
-  beginSessionCheckpoint({
+  const createdAt = beginSessionCheckpoint({
     graphId: graph.id,
     graphVersion: graph.version ?? 1,
     mode: checkpointMode(graph),
     question: context.question,
   });
-  beginSnapshot({
+  const startedSnapshot = beginSnapshot({
+    createdAt,
+    snapshotId: options.snapshotId,
     graph,
     question: context.question,
     roleMap: snapshotRoleMap(context),
@@ -101,8 +109,13 @@ export async function executeGraph(graph: WorkflowGraph, params: ExecuteGraphPar
     appVersion: options.appVersion,
   });
   const abortAware = graph.preflight.kind !== 'free';
+  // Free swallows individual rejections, including waiter teardown after Stop.
+  // Keep the cancellation scoped to the batch, before snapshot persistence.
+  let cancellation: Error | undefined;
+  const stopListening = abortAware ? undefined : onWorkflowAbort((reason) => { cancellation = reason; });
   let completedCleanly = false;
   try {
+    options.onSnapshotStart?.(startedSnapshot);
     addReady(context, graph.start);
     addParallelSiblings(context, graph.start);
 
@@ -112,7 +125,7 @@ export async function executeGraph(graph: WorkflowGraph, params: ExecuteGraphPar
       // Abort point matches the old imperative handlers: checked before each step that
       // actually runs, never after the final step (placing it after the empty-batch break
       // guard avoids a post-terminal-step check that the old handlers did not have).
-      if (abortAware) checkAborted();
+      checkAborted();
 
       const status = renderBatchStatus(batch, context);
       if (status !== undefined) sendWorkflowStatus(status);
@@ -125,10 +138,12 @@ export async function executeGraph(graph: WorkflowGraph, params: ExecuteGraphPar
       evaluateEdges(context);
     }
 
-    if (graph.onComplete?.status !== undefined) sendWorkflowStatus(graph.onComplete.status);
-    else sendWorkflowStatus('');
+    // All steps settled, so keep clearing the checkpoint even on Free Stop.
     completedCleanly = true;
+    if (cancellation) throw cancellation;
+    if (options.isCurrent?.() !== false) sendWorkflowStatus(graph.onComplete?.status ?? '');
   } finally {
+    stopListening?.();
     const snapshot = completeSnapshot();
     if (snapshot) {
       try {
@@ -161,6 +176,7 @@ function createExecutionContext(graph: WorkflowGraph, params: ExecuteGraphParams
     graph,
     question: params.text,
     conversationContext: params.context,
+    pendingContextProviders: params.pendingContextProviders,
     roles: resolveGraphRoles(graph, params.roles),
     targets: params.targets ?? [],
     outputs: new Map(),
@@ -236,21 +252,31 @@ function prepareStepNode(
       nodeId,
       run: async () => {
         const startedAt = snapshotTimestamp();
+        checkAborted();
         let sendError: unknown;
         const result = await sendAndWait(provider, prompt).catch((error: unknown) => {
           sendError = error;
           return undefined;
         });
-        const output = result?.response ?? (sendError ? snapshotErrorText(sendError) : '');
+        if (result) confirmContextDelivery(context, provider, prompt, result.response);
+        const output = result?.response ?? snapshotErrorText(sendError);
         recordStep({
           nodeId,
           provider,
           input: prompt,
           output,
-          status: sendError ? 'error' : snapshotStepStatus(output),
+          status: result ? snapshotStepStatus(output) : 'error',
           startedAt,
           completedAt: snapshotTimestamp(),
         });
+        if (!result) {
+          // Stop already finalized this turn and may have released the sidebar.
+          checkAborted();
+          publishBridgeMessage({
+            v: 1, action: 'RESPONSE_DONE', provider, transport: 'local',
+            payload: { status: 'error', text: t(sendError instanceof ResponseTimeoutError ? 'stepTimeout.title' : 'input.sendFailed', context.locale) },
+          });
+        }
         return { nodeId, output: { text: result?.response ?? '', provider, turn: result?.turn } };
       },
     };
@@ -276,6 +302,7 @@ function prepareStepNode(
           checkAborted();
           if (decision.action === 'skip') {
             clearActiveTurn(provider, turn);
+            publishSkippedStep(provider, context.locale);
             recordStep({
               nodeId,
               provider,
@@ -317,6 +344,8 @@ function prepareStepNode(
             : await runStep(provider, input, turn, { recoverProviderErrors: context.graph.id === 'brainstorm' });
         const responseError = providerResponseError(provider, result.response);
         if (responseError) throw responseError;
+        if (result.turn === -1) publishSkippedStep(provider, context.locale);
+        confirmContextDelivery(context, provider, input, result.response);
         recordStep({
           nodeId,
           provider,
@@ -346,6 +375,13 @@ function prepareStepNode(
       }
     },
   };
+}
+
+function publishSkippedStep(provider: AIProvider, locale: Locale): void {
+  publishBridgeMessage({
+    v: 1, action: 'RESPONSE_DONE', provider, transport: 'local',
+    payload: { status: 'skipped', text: t('processTrace.skipped', locale) },
+  });
 }
 
 function prepareFanoutNode(nodeId: NodeId, node: FanoutNode, context: ExecutionContext): PreparedNode {
@@ -469,7 +505,7 @@ function renderBatchStatus(batch: NodeId[], context: ExecutionContext): string |
 }
 
 function renderPromptSpec(prompt: PromptSpec, context: ExecutionContext, nodeId: NodeId, provider?: AIProvider): string {
-  const args = prompt.args.map((promptArg) => renderPromptArg(promptArg, context));
+  const args = prompt.args.map((promptArg) => renderPromptArg(promptArg, context, provider));
   const rendered = renderRegisteredPrompt(prompt, args, {
     graph: context.graph,
     nodeId,
@@ -492,8 +528,17 @@ function renderTextTemplate(template: TextTemplate, context: ExecutionContext, n
   });
 }
 
-function renderPromptArg(promptArg: PromptArg, context: ExecutionContext): RenderedPromptArg {
-  if (promptArg.kind === 'input') return questionWithConversationContext(context.question, context.conversationContext);
+function confirmContextDelivery(context: ExecutionContext, provider: AIProvider, input: string, output: string): void {
+  if (!context.pendingContextProviders?.has(provider) || !context.conversationContext) return;
+  if (!output.trim() || snapshotStepStatus(output.trim()) !== 'done') return;
+  if (input.includes(context.conversationContext)) context.pendingContextProviders.delete(provider);
+}
+
+function renderPromptArg(promptArg: PromptArg, context: ExecutionContext, provider?: AIProvider): RenderedPromptArg {
+  if (promptArg.kind === 'input') {
+    if (provider && context.pendingContextProviders && !context.pendingContextProviders.has(provider)) return context.question;
+    return questionWithConversationContext(context.question, context.conversationContext);
+  }
   if (promptArg.kind === 'output') return context.outputs.get(promptArg.node)?.text ?? '';
   if (promptArg.kind === 'aggregate') return context.aggregates.get(promptArg.name) ?? '';
   if (promptArg.kind === 'providerName') return AI_PROVIDERS[resolveProviderRef(promptArg.provider, context)].name;

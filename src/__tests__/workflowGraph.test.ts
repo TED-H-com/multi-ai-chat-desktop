@@ -327,6 +327,25 @@ describe('workflow graph foundation', () => {
     expect(error?.message).toMatch(/not registered/);
   });
 
+  it('reports a missing connection once alongside a consult role collision', async () => {
+    vi.mocked(host.connections.get).mockResolvedValue([state('chatgpt'), state('gemini')]);
+    await expect(preflightGraph(consultGraph, {
+      first: 'chatgpt', second: 'chatgpt', reviewer: 'claude', summary: 'claude',
+    })).resolves.toEqual({ ok: false, unavailable: ['claude'], aliased: ['chatgpt'] });
+  });
+
+  it('rejects a required role with no binding instead of silently skipping its step', async () => {
+    await expect(preflightGraph({
+      ...consultGraph,
+      preflight: { kind: 'serial', requiredRoles: ['missing'] },
+    })).rejects.toThrow('No provider configured for graph role "missing" in graph "consult"');
+  });
+
+  it('bypasses role and connection resolution for free graphs', async () => {
+    await expect(preflightGraph(freeGraph)).resolves.toEqual({ ok: true, unavailable: [], aliased: [] });
+    expect(host.connections.get).not.toHaveBeenCalled();
+  });
+
   it('preflights serial graphs with the existing sendable predicate', async () => {
     vi.mocked(host.connections.get).mockResolvedValue([state('chatgpt'), state('claude', false), state('gemini'), state('grok')]);
     await expect(preflightGraph(debateGraph, DEFAULT_DEBATE_ROLES)).resolves.toMatchObject({

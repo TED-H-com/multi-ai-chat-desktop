@@ -4,6 +4,7 @@ import type { ExecutionSnapshot } from '../workflow/snapshot/types';
 
 /** Structural subset of App.tsx's Bubble that export needs. */
 export interface ExportMessage {
+  id?: string;
   role: 'user' | 'ai';
   provider?: string;
   modeRole?: string;
@@ -20,14 +21,25 @@ export interface ExportProvenance {
   };
 }
 
+export interface SnapshotOrigin {
+  snapshotId: string;
+  sessionId: string;
+  messageId: string;
+}
+
 export function matchingSnapshotForConversation(
   messages: readonly ExportMessage[],
   snapshot: ExecutionSnapshot | undefined,
+  sessionId: string,
+  origin: SnapshotOrigin | undefined,
 ): ExecutionSnapshot | undefined {
   if (!snapshot || snapshot.userQuestion.kind !== 'inline') return undefined;
+  if (!origin || origin.sessionId !== sessionId || origin.snapshotId !== snapshot.snapshotId) return undefined;
   for (let index = messages.length - 1; index >= 0; index -= 1) {
     const message = messages[index];
-    if (message.role === 'user') return message.content === snapshot.userQuestion.text ? snapshot : undefined;
+    if (message.role === 'user') {
+      return message.id === origin.messageId && message.content === snapshot.userQuestion.text ? snapshot : undefined;
+    }
   }
   return undefined;
 }

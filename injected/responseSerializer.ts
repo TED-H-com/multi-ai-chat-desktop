@@ -24,6 +24,8 @@ const TABLE_SECTION_TAGS = new Set(['TBODY', 'TFOOT', 'THEAD']);
 
 interface SerializationContext {
   protectedBlocks: string[];
+  omitSelector?: string;
+  omitElement?: (element: Element) => boolean;
 }
 
 // The finish-time DOM read is authoritative even when the provider revised or shortened its
@@ -32,8 +34,8 @@ export function finalResponseText(cached: string, fresh: string | null): string 
   return fresh ?? cached;
 }
 
-export function serializeResponseText(root: Element): string {
-  const context: SerializationContext = { protectedBlocks: [] };
+export function serializeResponseText(root: Element, omitSelector?: string, omitElement?: (element: Element) => boolean): string {
+  const context: SerializationContext = { protectedBlocks: [], omitSelector, omitElement };
   const serialized = normalizeDocument(serializeNode(root, context));
   // A replacer function, not a replacement string: $&, $', $` and $$ inside a code block are
   // expanded by String.replace substitution rules and would rewrite the block with other content.
@@ -43,21 +45,45 @@ export function serializeResponseText(root: Element): string {
   );
 }
 
+function omitted(element: Element, context: SerializationContext): boolean {
+  const tag = tagName(element);
+  if (OMITTED_TAGS.has(tag) || attribute(element, 'hidden') !== undefined) return true;
+  if (context.omitSelector && element.matches?.(context.omitSelector)) return true;
+  return context.omitElement?.(element) ?? false;
+}
+
+// Specialized formats need literal text, including indentation. Reading textContent
+// wholesale would reintroduce descendants skipped by the normal serializer.
+function literalText(element: Element, context: SerializationContext): string {
+  if (!element.childNodes) return element.textContent ?? '';
+  let text = '';
+  for (const child of element.childNodes) {
+    if (child.nodeType === TEXT_NODE) text += child.textContent ?? '';
+    if (child.nodeType === ELEMENT_NODE && !omitted(child as Element, context)) {
+      text += literalText(child as Element, context);
+    }
+  }
+  return text;
+}
+
 function serializeNode(node: Node, context: SerializationContext): string {
   if (node.nodeType === TEXT_NODE) return normalizeText(node.textContent ?? '');
   const element = node as Element;
   if (node.nodeType !== ELEMENT_NODE && node.nodeType !== undefined) return '';
   if (typeof element.tagName !== 'string') return '';
   const tag = tagName(element);
-  if (OMITTED_TAGS.has(tag)) return '';
-  if (isMathRoot(element, tag)) return mathText(element, tag);
+  if (omitted(element, context)) return '';
+  if (isMathRoot(element, tag)) return mathText(element, tag, context);
+  // Visible code and table cells can use aria-hidden, so only filter it in prose.
   if (attribute(element, 'aria-hidden') === 'true') return '';
   if (!element.childNodes) return normalizeText(element.textContent ?? '');
 
   if (tag === 'BR') return '\n';
   if (tag === 'HR') return block('---');
   if (tag === 'PRE') return block(protectCodeBlock(element, context));
-  if (tag === 'TABLE') return block(tableToMarkdown(element));
+  if (tag === 'TABLE') return block(tableToMarkdown(element, context));
+  if (tag === 'CODE') return inlineCode(literalText(element, context));
+  if (tag === 'A') return serializeLink(element, context);
   if (tag === 'UL' || tag === 'OL') return block(serializeList(element, tag === 'OL', context, 0));
   if (tag === 'BLOCKQUOTE') return block(serializeBlockquote(element, context));
   if (/^H[1-6]$/.test(tag)) {
@@ -69,8 +95,6 @@ function serializeNode(node: Node, context: SerializationContext): string {
   if (tag === 'STRONG' || tag === 'B') return wrapInline(content, '**');
   if (tag === 'EM' || tag === 'I') return wrapInline(content, '*');
   if (tag === 'DEL' || tag === 'S' || tag === 'STRIKE') return wrapInline(content, '~~');
-  if (tag === 'CODE') return inlineCode(element.textContent ?? content);
-  if (tag === 'A') return serializeLink(element, content);
   if (tag === 'IMG' || tag === 'CANVAS' || tag === 'VIDEO') return '';
   if (tag === 'LI') return block(content);
   return BLOCK_TAGS.has(tag) ? block(content) : content;
@@ -86,8 +110,8 @@ function isMathRoot(element: Element, tag: string): boolean {
   return classes.includes('katex') || classes.includes('katex-display');
 }
 
-function mathText(element: Element, tag: string): string {
-  const tex = texAnnotation(element)?.trim();
+function mathText(element: Element, tag: string, context: SerializationContext): string {
+  const tex = texAnnotation(element, context)?.trim();
   if (tex) {
     const display =
       classList(element).includes('katex-display') ||
@@ -97,15 +121,15 @@ function mathText(element: Element, tag: string): string {
   }
   // notes: without a TeX source we keep the rendered characters, which doubles a formula that
   //        ships MathML and glyphs side by side. Narrow to the MathML subtree if that turns up.
-  return normalizeText(element.textContent ?? '').trim();
+  return normalizeText(literalText(element, context)).trim();
 }
 
-function texAnnotation(element: Element): string | null {
+function texAnnotation(element: Element, context: SerializationContext): string | null {
   if (tagName(element) === 'ANNOTATION' && attribute(element, 'encoding') === 'application/x-tex') {
-    return element.textContent ?? '';
+    return literalText(element, context);
   }
-  for (const child of directChildElements(element)) {
-    const found = texAnnotation(child);
+  for (const child of directChildElements(element, context)) {
+    const found = texAnnotation(child, context);
     if (found !== null) return found;
   }
   return null;
@@ -131,7 +155,7 @@ function serializeBlockquote(element: Element, context: SerializationContext): s
 }
 
 function serializeList(element: Element, ordered: boolean, context: SerializationContext, depth: number): string {
-  const items = directChildElements(element).filter((child) => tagName(child) === 'LI');
+  const items = directChildElements(element, context).filter((child) => tagName(child) === 'LI');
   return items
     .map((item, index) => serializeListItem(item, ordered ? `${index + 1}.` : '-', context, depth))
     .filter(Boolean)
@@ -144,6 +168,7 @@ function serializeListItem(item: Element, marker: string, context: Serialization
   for (const child of Array.from(item.childNodes ?? [])) {
     if (child.nodeType === ELEMENT_NODE) {
       const childElement = child as Element;
+      if (omitted(childElement, context)) continue;
       const childTag = tagName(childElement);
       if (childTag === 'UL' || childTag === 'OL') {
         const nestedList = serializeList(childElement, childTag === 'OL', context, depth + 1);
@@ -164,9 +189,11 @@ function serializeListItem(item: Element, marker: string, context: Serialization
   return output.join('\n');
 }
 
-function tableToMarkdown(table: Element): string {
-  const rows = tableRows(table)
-    .map((row) => directChildElements(row).filter((cell) => ['TH', 'TD'].includes(tagName(cell))).map(tableCellText))
+function tableToMarkdown(table: Element, context: SerializationContext): string {
+  const rows = tableRows(table, context)
+    .map((row) => directChildElements(row, context)
+      .filter((cell) => ['TH', 'TD'].includes(tagName(cell)))
+      .map(cell => tableCellText(cell, context)))
     .filter((row) => row.length > 0);
   if (rows.length === 0) return '';
 
@@ -177,10 +204,10 @@ function tableToMarkdown(table: Element): string {
   return [line(header), line(Array.from({ length: width }, () => '---')), ...body.map(line)].join('\n');
 }
 
-function tableRows(table: Element): Element[] {
+function tableRows(table: Element, context: SerializationContext): Element[] {
   const rows: Element[] = [];
   const visit = (container: Element) => {
-    for (const child of directChildElements(container)) {
+    for (const child of directChildElements(container, context)) {
       const tag = tagName(child);
       if (tag === 'TR') rows.push(child);
       else if (TABLE_SECTION_TAGS.has(tag)) visit(child);
@@ -190,12 +217,12 @@ function tableRows(table: Element): Element[] {
   return rows;
 }
 
-function tableCellText(cell: Element): string {
-  const text = serializeTableCellChildren(cell).replace(/\s+/g, ' ').trim();
+function tableCellText(cell: Element, context: SerializationContext): string {
+  const text = serializeTableCellChildren(cell, context).replace(/\s+/g, ' ').trim();
   return text.replace(/\\/g, '\\\\').replace(/\|/g, '\\|');
 }
 
-function serializeTableCellChildren(element: Element): string {
+function serializeTableCellChildren(element: Element, context: SerializationContext): string {
   let output = '';
   for (const child of Array.from(element.childNodes ?? [])) {
     if (child.nodeType === TEXT_NODE) {
@@ -205,16 +232,18 @@ function serializeTableCellChildren(element: Element): string {
     const childElement = child as Element;
     if (child.nodeType !== ELEMENT_NODE || typeof childElement.tagName !== 'string') continue;
     const tag = tagName(childElement);
-    if (OMITTED_TAGS.has(tag)) continue;
+    if (omitted(childElement, context)) continue;
     if (tag === 'BR') output += ' ';
-    else output += ` ${serializeTableCellChildren(childElement)} `;
+    else if (isMathRoot(childElement, tag)) output += ` ${mathText(childElement, tag, context)} `;
+    else output += ` ${serializeTableCellChildren(childElement, context)} `;
   }
   return output;
 }
 
 function protectCodeBlock(element: Element, context: SerializationContext): string {
-  const codeElement = firstDescendantByTag(element, 'CODE');
-  const code = preformattedText(codeElement ?? element).replace(/\r\n?/g, '\n');
+  const codeElement = firstDescendantByTag(element, 'CODE', context);
+  const code = preformattedText(codeElement ?? element, context).replace(/\r\n?/g, '\n');
+  if (!code && (context.omitSelector || element.textContent)) return '';
   const language = codeLanguage(codeElement ?? element);
   const longestFence = Math.max(0, ...Array.from(code.matchAll(/`+/g), (match) => match[0].length));
   const fence = '`'.repeat(Math.max(3, longestFence + 1));
@@ -227,10 +256,12 @@ function protectCodeBlock(element: Element, context: SerializationContext): stri
 // so textContent runs the whole block together while each line keeps its indentation. innerText
 // follows the rendered layout and restores those line breaks. It is absent outside a rendered
 // document, and a single-line block needs no repair, so textContent stays the fallback.
-function preformattedText(element: Element): string {
-  const raw = element.textContent ?? '';
+function preformattedText(element: Element, context: SerializationContext): string {
+  const raw = literalText(element, context);
   const rendered = (element as { innerText?: unknown }).innerText;
   if (typeof rendered !== 'string' || !rendered.includes('\n')) return raw;
+  // If we dropped a preview, use rendered line breaks only when the text still agrees.
+  if (raw !== element.textContent && rendered.replace(/\n/g, '') !== raw) return raw;
   return raw.trim().includes('\n') ? raw : rendered;
 }
 
@@ -243,8 +274,8 @@ function inlineCode(value: string): string {
   return `${fence}${needsPadding ? ' ' : ''}${code}${needsPadding ? ' ' : ''}${fence}`;
 }
 
-function serializeLink(element: Element, content: string): string {
-  const label = normalizeText(element.textContent ?? content).trim();
+function serializeLink(element: Element, context: SerializationContext): string {
+  const label = normalizeText(literalText(element, context)).trim();
   const href = safeHttpUrl(attribute(element, 'href'));
   if (!label) return href ?? '';
   if (!href || label === href) return label;
@@ -270,18 +301,19 @@ function codeLanguage(element: Element): string {
   return /^[\w+-]+$/.test(candidate) ? candidate : '';
 }
 
-function firstDescendantByTag(element: Element, wantedTag: string): Element | undefined {
-  for (const child of directChildElements(element)) {
+function firstDescendantByTag(element: Element, wantedTag: string, context: SerializationContext): Element | undefined {
+  for (const child of directChildElements(element, context)) {
     if (tagName(child) === wantedTag) return child;
-    const descendant = firstDescendantByTag(child, wantedTag);
+    const descendant = firstDescendantByTag(child, wantedTag, context);
     if (descendant) return descendant;
   }
   return undefined;
 }
 
-function directChildElements(element: Element): Element[] {
+function directChildElements(element: Element, context: SerializationContext): Element[] {
   return Array.from(element.childNodes ?? []).filter(
-    (child): child is Element => child.nodeType === ELEMENT_NODE && typeof (child as Element).tagName === 'string',
+    (child): child is Element => child.nodeType === ELEMENT_NODE && typeof (child as Element).tagName === 'string'
+      && !omitted(child as Element, context),
   );
 }
 

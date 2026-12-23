@@ -4,7 +4,8 @@ import { publishBridgeMessage, resetBusForTests } from '../bridge/bus';
 import { resetBridgePullForTests } from '../bridge/pull';
 import { host } from '../host';
 import { resetCancelState } from '../workflow/cancel';
-import { resetSnapshotRecorderForTests } from '../workflow/snapshot/recorder';
+import { getLastSnapshot, resetSnapshotRecorderForTests } from '../workflow/snapshot/recorder';
+import { matchesCheckpoint } from '../workflow/snapshot/replay';
 import { resetWorkflowStateForTests } from '../workflow/state';
 import { resetStepTimeoutForTests } from '../workflow/stepTimeout';
 import { resetWaitForResponseForTests } from '../workflow/waitForResponse';
@@ -123,6 +124,33 @@ describe('session checkpoint controller', () => {
     const saves = vi.mocked(host.sessionCheckpoint.save).mock.calls.map(([json]) => json);
     expect(savedCheckpoints().at(-1)?.questionHash).toBe(ABC_SHA256);
     expect(saves.join('\n')).not.toContain('abc');
+  });
+
+  it('keeps a fast first-step failure recoverable when the hash finishes after the snapshot', async () => {
+    const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode('abc'));
+    let finish!: () => void;
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(100);
+    vi.spyOn(crypto.subtle, 'digest').mockImplementationOnce(() => {
+      vi.setSystemTime(101);
+      return new Promise<ArrayBuffer>((resolve) => { finish = () => resolve(digest); });
+    });
+    vi.mocked(host.provider.send).mockImplementationOnce(async (provider) => {
+      publishBridgeMessage(done(provider, '[Error: adapter not installed]'));
+    });
+    try {
+      await runWorkflow({ text: 'abc', mode: 'debate' });
+      const snapshot = getLastSnapshot()!;
+      vi.setSystemTime(102);
+      finish();
+      await flushSessionCheckpointForTests();
+      expect(snapshot.steps[0].status).toBe('error');
+      const checkpoint = savedCheckpoints().at(-1)!;
+      expect(checkpoint).toMatchObject({ questionHash: ABC_SHA256, stepIndex: 0, updatedAt: checkpoint.startedAt });
+      expect(await matchesCheckpoint(snapshot, checkpoint)).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('patches step index and pending checkpoint node id', async () => {
