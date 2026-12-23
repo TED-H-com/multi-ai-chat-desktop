@@ -175,6 +175,21 @@ impl Overrides {
         (source, std::mem::take(&mut self.entries))
     }
 
+    fn begin_refresh(
+        &mut self,
+        source: &Arc<AdapterSource>,
+    ) -> Option<tokio::sync::watch::Receiver<()>> {
+        if !self.is_current(source) {
+            return None;
+        }
+        let sender = self
+            .refresh
+            .get_or_insert_with(|| tokio::sync::watch::channel(()).0);
+        // A live receiver owns the whole sweep. Coalesce timer ticks until
+        // that sweep ends, including its downgrade-authorized downloads.
+        (sender.receiver_count() == 0).then(|| sender.subscribe())
+    }
+
     fn is_current(&self, source: &Arc<AdapterSource>) -> bool {
         // A -> B -> A must also invalidate an outstanding fetch from the first A.
         self.source
@@ -980,7 +995,10 @@ fn apply_download(
 }
 
 // Caller holds the lifecycle lock, including across the successful settings replacement.
-fn select_source(app: &tauri::AppHandle, source: AdapterSource) -> Arc<AdapterSource> {
+fn select_source(
+    app: &tauri::AppHandle,
+    source: AdapterSource,
+) -> Option<(Arc<AdapterSource>, tokio::sync::watch::Receiver<()>)> {
     let (selected, removed) = overrides().write().unwrap().select(source);
     for (provider, old) in removed {
         // Revoke the old source even if the next download fails or has the same version.
@@ -991,7 +1009,10 @@ fn select_source(app: &tauri::AppHandle, source: AdapterSource) -> Arc<AdapterSo
             emit_notice(app, &provider, "downgraded", Some(version));
         }
     }
-    selected
+    // Reserve before releasing the lifecycle lock so a timer cannot preempt
+    // an explicit switch while its task is waiting to be scheduled.
+    let cancelled = overrides().write().unwrap().begin_refresh(&selected)?;
+    Some((selected, cancelled))
 }
 
 fn discard_other_source(path: &std::path::Path, source: &AdapterSource) {
@@ -1005,18 +1026,20 @@ fn discard_other_source(path: &std::path::Path, source: &AdapterSource) {
 }
 
 pub(crate) fn change_source(app: tauri::AppHandle, source: AdapterSource, allow_downgrade: bool) {
-    let selected = select_source(&app, source);
+    let Some((selected, cancelled)) = select_source(&app, source) else {
+        return;
+    };
     // Include providers that have not hydrated yet, even if we are offline.
     for provider in all_provider_states() {
         if let Ok(path) = cache_path(&app, &provider) {
             discard_other_source(&path, &selected);
         }
     }
-    tauri::async_runtime::spawn(refresh_source(app, selected, allow_downgrade));
+    tauri::async_runtime::spawn(refresh_source(app, selected, allow_downgrade, cancelled));
 }
 
 pub async fn refresh_all_adapters(app: tauri::AppHandle, allow_downgrade: bool) {
-    let source = {
+    let Some((source, cancelled)) = ({
         let Ok(_guard) = settings::lock_provider_lifecycle() else {
             return;
         };
@@ -1026,21 +1049,18 @@ pub async fn refresh_all_adapters(app: tauri::AppHandle, allow_downgrade: bool) 
             return;
         };
         select_source(&app, AdapterSource::from_settings(&settings))
+    }) else {
+        return;
     };
-    refresh_source(app, source, allow_downgrade).await;
+    refresh_source(app, source, allow_downgrade, cancelled).await;
 }
 
-async fn refresh_source(app: tauri::AppHandle, source: Arc<AdapterSource>, allow_downgrade: bool) {
-    let mut cancelled = {
-        let mut state = overrides().write().unwrap();
-        if !state.is_current(&source) {
-            return;
-        }
-        state
-            .refresh
-            .get_or_insert_with(|| tokio::sync::watch::channel(()).0)
-            .subscribe()
-    };
+async fn refresh_source(
+    app: tauri::AppHandle,
+    source: Arc<AdapterSource>,
+    allow_downgrade: bool,
+    mut cancelled: tokio::sync::watch::Receiver<()>,
+) {
     let sweep = refresh_providers(
         |provider| {
             let Ok(_guard) = settings::lock_provider_lifecycle() else {
@@ -1642,6 +1662,25 @@ mod tests {
         let text = serde_json::to_string(&adapter).unwrap();
         let source = AdapterSource::from_settings(&serde_json::json!({}));
         assert!(cached_adapter("claude", &source, &text).is_none());
+    }
+
+    #[test]
+    fn periodic_sweep_cannot_race_an_explicit_source_refresh() {
+        let mut state = Overrides::default();
+        let mirror = AdapterSource::from_settings(
+            &serde_json::json!({"adapterBaseUrl":"https://mirror.test"}),
+        );
+        let (changed, _) = state.select(mirror.clone());
+        let settings_sweep = state.begin_refresh(&changed).unwrap();
+        let (timer, _) = state.select(mirror);
+        assert!(state.begin_refresh(&timer).is_none());
+        drop(settings_sweep);
+        let periodic = state.begin_refresh(&timer).unwrap();
+
+        let (other, _) = state.select(AdapterSource::from_settings(&serde_json::json!({})));
+        assert!(periodic.has_changed().is_err());
+        assert!(state.begin_refresh(&timer).is_none());
+        assert!(state.begin_refresh(&other).is_some());
     }
 
     #[tokio::test]
