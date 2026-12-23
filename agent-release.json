@@ -14,8 +14,8 @@
   },
   "trust": {
     "invocation": "explicit-only",
-    "source": "the checked-out repository and its locked dependencies",
-    "warning": "Source launch executes repository JavaScript dependency lifecycle scripts and Rust build code. Review the repository before invoking an Agent Skill."
+    "source": "the checked-out repository and its JavaScript and Rust dependencies",
+    "warning": "Source launch can run JavaScript dependency lifecycle scripts and Rust build code. Review the checkout and its dependencies first. The launcher does not check an existing installation against the lockfile."
   },
   "entrypoints": {
     "doctor": {
@@ -31,7 +31,7 @@
     "launch": {
       "argv": ["node", "scripts/agent/launch.mjs"],
       "flags": ["--json", "--dry-run", "--wait", "--timeout-ms"],
-      "sideEffect": "installs locked project dependencies when absent, builds generated code, and starts tauri dev"
+      "sideEffect": "For a new run, the launcher runs pnpm install --frozen-lockfile only if node_modules/.modules.yaml is missing. It then builds the injected scripts and starts tauri dev. If recording the launch fails, it tries to terminate the new child."
     },
     "status": {
       "argv": ["node", "scripts/agent/status.mjs"],
@@ -41,7 +41,7 @@
     "stop": {
       "argv": ["node", "scripts/agent/stop.mjs"],
       "flags": ["--json", "--clear-invalid-state"],
-      "sideEffect": "stops only the identity-verified repository launcher process tree and removes its same-run state; an explicit recovery flag can remove corrupt state without terminating an unknown process"
+      "sideEffect": "Stop rechecks the live launcher's identity before stopping its process tree. It matches the PID and start time before removing the state file. For an exited launcher, or for invalid_state with --clear-invalid-state, it removes the state file without stopping any process."
     }
   },
   "requirements": {
@@ -82,7 +82,7 @@
     "repositoryLocal": [
       {
         "path": "node_modules",
-        "when": "locked project dependencies are absent",
+        "when": "a new launch needs to install dependencies because node_modules/.modules.yaml is missing",
         "removal": "manual; safe only when no project process is using it",
         "evidence": ["node_modules/.modules.yaml"]
       },
@@ -100,7 +100,7 @@
       },
       {
         "path": ".agent-runtime",
-        "when": "audit, launch, status logging, or receipts are used",
+        "when": "launch runs without --dry-run, or audit runs with --write (status only reads these files)",
         "removal": "manual after the repository launcher is stopped",
         "evidence": [
           ".agent-runtime/launch.lock",
@@ -117,8 +117,8 @@
       "Cargo may populate the user's registry, git, and compiler caches"
     ],
     "applicationData": [
-      "the running Tauri app may create its normal local settings and control-webview data",
-      "provider profiles are created only when the user opens providers and remain local"
+      "The app can save settings, recovery checkpoints and cached adapters. If Durable snapshots is on, the app also saves workflow snapshots. The control pane stores conversation history in localStorage. Dependency installation and the running app can use the network.",
+      "Provider WebViews can create or reuse local data when opened manually or restored automatically at startup."
     ],
     "hostConfigurationByScripts": "none; scripts do not install toolchains, modify PATH, elevate privileges, or weaken security settings",
     "automaticRollback": "none; shared toolchains, caches, and provider profiles must never be removed automatically"
@@ -137,8 +137,8 @@
   "exitCodes": {
     "0": "requested operation succeeded",
     "1": "prerequisite, runtime, or operational failure",
-    "2": "invalid command usage or contract data",
-    "3": "readiness wait timed out"
+    "2": "handled command-line usage error",
+    "3": "readiness wait timed out and the launcher was left running for inspection"
   },
   "skills": {
     "version": "2.0.0",

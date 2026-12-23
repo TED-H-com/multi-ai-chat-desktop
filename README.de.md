@@ -2,183 +2,191 @@
 
 [English](./README.md) · [繁體中文](./README.zh-TW.md) · [日本語](./README.ja.md) · **Deutsch**
 
-Eine Frage genügt: Vier angemeldete KI-Websitzungen antworten, prüfen, widersprechen und verfeinern das Ergebnis gemeinsam. **ChatGPT, Claude, Gemini und Grok bleiben die Standardauswahl; Meta AI ist eine experimentelle fünfte Standby-Option in den Einstellungen.** Multi-AI Chat Desktop ist ein Workflow-Hub auf Basis von Tauri 2, nicht bloß vier nebeneinander angeordnete Chats.
+Stelle deine Frage einmal, und vier KI-Dienste – jeweils mit deinem eigenen Konto angemeldet – antworten, prüfen, hinterfragen und verfeinern die Ergebnisse der anderen. **ChatGPT, Claude, Gemini und Grok bilden die Standardauswahl; Meta AI ist eine experimentelle fünfte Option, die du in den „Einstellungen“ einwechseln kannst.** Multi-AI Chat Desktop ist eine Workflow-App auf Basis von Tauri 2, nicht einfach vier nebeneinander gelegte Chatfenster.
 
-[**Offizielle Website öffnen →**](https://ted-h-com.github.io/multi-ai-chat-desktop/?lang=de) · [v1.9.9 herunterladen](https://github.com/TED-H-com/multi-ai-chat-desktop/releases/tag/v1.9.9) · [Alle Releases](https://github.com/TED-H-com/multi-ai-chat-desktop/releases) · MIT · keine API-Schlüssel · keine Analyse
+[**Offizielle Website besuchen →**](https://ted-h-com.github.io/multi-ai-chat-desktop/?lang=de) · [v1.9.9 herunterladen](https://github.com/TED-H-com/multi-ai-chat-desktop/releases/tag/v1.9.9) · [Alle Versionen](https://github.com/TED-H-com/multi-ai-chat-desktop/releases) · MIT · keine API-Schlüssel · keine Nutzungsanalyse
 
-> Diese App automatisiert die Anbieter-Webseiten, die du bereits verwendest. Änderungen an deren Oberfläche können einen Adapter vorübergehend beeinträchtigen; außerdem können die Bedingungen des jeweiligen Dienstes gelten. Verwende nur Konten und Inhalte, zu deren Nutzung du berechtigt bist. Anmeldung, Abonnement, Alter, Nutzungslimits und Sicherheitsprüfungen werden weder umgangen noch automatisiert gelöst.
+> Die App automatisiert Anbieter-Webseiten, die du ohnehin nutzt. Ändert ein Anbieter seine Seite, kann die Automatisierung ausfallen, bis ein Adapter-Update oder eine neue App-Version erscheint; zudem kann die automatisierte Nutzung den Bedingungen des jeweiligen Anbieters unterliegen. Verwende nur Konten und Inhalte, zu deren Nutzung du berechtigt bist. Die App umgeht niemals Anmelde-, Abonnement-, Alters-, Ratenlimit- oder Sicherheitsprüfungen.
 
-> **Projektstatus:** Sechs Presets, fünf zugrunde liegende Workflow-Modi, Snapshot/Replay und die optionale AI-Sister-Gedenkausgabe bleiben funktionsgefroren. Dieses Update stellt die Antworterfassung bei ChatGPT und Claude wieder her, korrigiert das Verhalten bei Stop und Zeitüberschreitungen, schützt den lokalen Verlauf und schränkt Adapter-Updates ein.
+> **Projektstatus:** Der Funktionsumfang ist eingefroren: sechs Presets, fünf Workflow-Modi, Snapshot- und Wiederholungswerkzeuge sowie das optionale Design „AI-Sister Gedenkausgabe“. v1.9.9 aktualisiert die Antworterfassung für aktuelle Seiten von ChatGPT und Claude (auf simulierten Seiten getestet, noch nicht mit angemeldeten Konten), korrigiert „Stopp“ und Zeitüberschreitungen, schützt den gespeicherten Verlauf und verschärft Adapter-Updates. **Unter Linux legt v1.9.9 Anbieterseiten über das App-Fenster; siehe [Linux](#linux).**
 
-## Zuerst installieren
+## Installation
 
-Die aktuelle stabile Version steht auf der [**Downloadseite für v1.9.9**](https://github.com/TED-H-com/multi-ai-chat-desktop/releases/tag/v1.9.9) bereit.
+Lade die aktuelle Version von der [**Release-Seite für v1.9.9**](https://github.com/TED-H-com/multi-ai-chat-desktop/releases/tag/v1.9.9) herunter.
 
-| Plattform | Download | Hinweis zum ersten Start |
+| Plattform | Datei | Hinweise |
 |---|---|---|
-| **Windows 10/11 x64** | `x64-setup.exe` oder portable `.zip` | Die Artefakte sind nicht signiert; SmartScreen kann warnen. WebView2 ist normalerweise vorhanden und kann sonst vom Installer geladen werden. |
-| **macOS Apple Silicon** | `aarch64.dmg` | Ad-hoc signiert, aber nicht von Apple notarisiert. Es gibt keinen Intel-Build. Beachte beim ersten Start die Schritte unten. |
-| **Linux x86_64** | `.AppImage` | Zuerst `chmod +x Multi-AI*.AppImage` ausführen. Erforderlich ist Ubuntu 24.04 / Debian 13 oder neuer; das AppImage wird unter Ubuntu 24.04 gebaut. Bleibt das Fenster auf einer neueren Distribution wie Ubuntu 26.04 leer, dem Startbefehl `LD_PRELOAD=/usr/lib/x86_64-linux-gnu/libwayland-client.so.0` voranstellen. |
+| **Windows 10/11 x64** | `Multi-AI.Chat.Desktop_1.9.9_x64-setup.exe` (Installationsprogramm) oder `Multi-AI-Chat-Desktop-1.9.9-windows-portable.zip` | Die Dateien sind nicht code-signiert, daher kann SmartScreen warnen. Das Installationsprogramm lädt WebView2 nach, falls es fehlt. Das portable ZIP setzt ein bereits installiertes WebView2 voraus; entpacke das gesamte Archiv und behalte die Datei `PORTABLE` neben dem Programm. |
+| **macOS Apple Silicon** | `Multi-AI.Chat.Desktop_1.9.9_aarch64.dmg` | Ad-hoc-signiert, nicht von Apple notarisiert. Es gibt keinen Intel-Build. Siehe [macOS](#macos). |
+| **Linux x86_64** | `Multi-AI.Chat.Desktop_1.9.9_amd64.AppImage` | Erfordert Ubuntu 24.04, Debian 13 oder neuer (glibc 2.38 oder höher); Debian 12 und Ubuntu 22.04 sind zu alt. Siehe [Linux](#linux). |
 
-Öffne beim ersten Start jeden Anbieter-Pane einmal und melde dich direkt auf der echten Anbieterseite an. Zugangsdaten und Cookies bleiben im getrennten lokalen WebView-Profil des jeweiligen Anbieters; Multi-AI Chat Desktop fragt nie nach deinem Passwort. Unter macOS teilen sich die Anbieter-Panes derzeit den einen lokalen WebKit-Datenspeicher der App, der von Safari und deinen anderen Browsern getrennt ist; eigene Profilverzeichnisse pro Anbieter gelten unter Windows und Linux.
+Öffne jeden Anbieterbereich einmal und melde dich direkt auf der Seite des Anbieters an. Multi-AI Chat Desktop fragt niemals nach deinem Passwort. Schließe für das experimentelle Meta AI die Anmeldung innerhalb des Meta-Bereichs mit einer der von Meta angebotenen Methoden ab; eine Anmeldung in einem anderen Browser wird nicht in die App übernommen.
 
-Beim experimentellen Meta-AI-Pfad die Gast-, E-Mail-/Mobil- oder Facebook/Instagram-Anmeldung **im Meta-Fenster** abschließen. Eine Anmeldung in einem anderen Browser kehrt nicht ins isolierte App-Profil zurück.
+### macOS
 
-### Erster Start unter macOS
+1. Entferne eine eventuell vorhandene alte Kopie von `v1.0.0`. Öffne das DMG und ziehe die App nach **Programme**.
+2. Versuche einmal, die App zu öffnen. macOS blockiert sie.
+3. Öffne innerhalb von etwa einer Stunde **Systemeinstellungen → Datenschutz & Sicherheit**, scrolle zu **Sicherheit**, wähle **Dennoch öffnen** und bestätige.
 
-1. Eine vorhandene Kopie von `v1.0.0` entfernen, das aktuelle DMG öffnen und die App nach **Programme** ziehen.
-2. Einmal versuchen, die App zu öffnen.
-3. Innerhalb etwa einer Stunde **Systemeinstellungen → Datenschutz & Sicherheit** öffnen, zum Bereich „Sicherheit“ scrollen, **Dennoch öffnen** wählen und bestätigen.
+Dank der Ad-hoc-Signatur kann macOS prüfen, dass die App nicht verändert wurde; das verhindert die falsche Meldung „App ist beschädigt“, die in `v1.0.0` auftrat. Nur eine Developer-ID-Signatur samt Apple-Notarisierung würde diesen Schritt überflüssig machen. Verwaltete Macs lassen dies möglicherweise nicht zu.
 
-Die Ad-hoc-Signatur schützt die Bundle-Integrität und verhindert die falsche Meldung „App ist beschädigt“, die bei `v1.0.0` auftreten konnte. Nur Developer-ID-Signatur plus Notarisierung könnte diese Ausnahme ganz entfernen. Auf verwalteten Macs kann eine Freigabe durch Nutzer gesperrt sein.
+### Linux
 
-Portable Windows-Builds zeigen keine Update-Steuerung in der App. Aktualisiere sie manuell über [GitHub Releases](https://github.com/TED-H-com/multi-ai-chat-desktop/releases/latest). Installierte Builds können nach einer neuen Version suchen und deren Downloadseite öffnen; die App lädt oder installiert Updates jedoch nicht selbst.
+1. Mache die Datei ausführbar und starte sie:
+
+   ```sh
+   chmod +x Multi-AI.Chat.Desktop_1.9.9_amd64.AppImage
+   ./Multi-AI.Chat.Desktop_1.9.9_amd64.AppImage
+   ```
+
+2. Schließt sich die App sofort wieder oder bleibt ihr Fenster leer (beobachtet unter Ubuntu 26.04), starte sie mit vorab geladener Wayland-Client-Bibliothek deines Systems (das gilt auch dann, wenn deine Desktop-Umgebung kein Wayland nutzt). Das AppImage bringt eine ältere Kopie dieser Bibliothek mit, als neuere Mesa-Grafiktreiber benötigen.
+
+   ```sh
+   LD_PRELOAD=/usr/lib/x86_64-linux-gnu/libwayland-client.so.0 ./Multi-AI.Chat.Desktop_1.9.9_amd64.AppImage
+   ```
+
+   Der obige Pfad gilt für Ubuntu und Debian. Fedora verwendet `/usr/lib64/libwayland-client.so.0` und Arch verwendet `/usr/lib/libwayland-client.so.0`; `ldconfig -p | grep libwayland-client` zeigt den Pfad auf deinem System.
+
+**Bekanntes Problem in v1.9.9 und v1.9.8:** Anbieterseiten werden nicht innerhalb ihrer Bereiche platziert. Jede Seite füllt als Streifen die gesamte Fensterbreite aus, und zusammen verdecken sie den Großteil der App einschließlich des Eingabefelds, sodass die App unter Linux nicht normal genutzt werden kann, sobald ein Anbieter geöffnet ist. Die Korrektur ist in [#159](https://github.com/TED-H-com/multi-ai-chat-desktop/pull/159) zusammengeführt und erscheint in der nächsten Version. Windows und macOS sind nicht betroffen.
+
+### Updates
+
+- **App-Updates erfolgen manuell.** Installierte Versionen können über **Einstellungen → Nach Updates suchen** bei GitHub nachsehen und die Downloadseite öffnen. Der portable Windows-Build blendet diese Prüfung aus; lade neue Versionen über [GitHub Releases](https://github.com/TED-H-com/multi-ai-chat-desktop/releases/latest) herunter. Die App lädt oder installiert niemals selbstständig eine neue Version.
+- **Adapter-Updates erfolgen automatisch.** Adapter sind kleine JSON-Dateien, die der App mitteilen, wie sie mit der Seite des jeweiligen Anbieters arbeiten soll. Die App sucht beim Start und alle sechs Stunden nach neueren Versionen; siehe [Datenschutz und Sicherheit](#datenschutz-und-sicherheit).
+- Wenn du eine neue Version über eine ältere installierst, sollten deine Einstellungen, Anmeldungen und gespeicherten Unterhaltungen erhalten bleiben, weil sie in deinem Benutzerprofil liegen und nicht neben dem Programm. Für v1.9.9 wurde nach einem Upgrade nur die Einstellungsdatei geprüft (unter Linux). Fordert ein Anbieter eine erneute Anmeldung, melde dich in seinem Bereich an.
 
 ## Neuerungen in v1.9.9
 
-- **Antworten von ChatGPT und Claude erfassen** Die App erfasst Antworten in den aktuellen Layouts beider Anbieter. Claude-Adapter v6 erkennt das Transkript-Layout. Die Sentinel-Prüfung bei der ChatGPT-Anmeldung bleibt im selben Bereich.
-- **Teilantworten behalten** Bei Stop oder einer Zeitüberschreitung bleibt der bisherige Text mit einem Hinweis im Verlauf. Verspätete Antworten gelangen nicht in die nächste Runde.
-- **Lokalen Verlauf schützen** Die App speichert zuerst das gesamte Gespräch und schafft erst dann bei Bedarf Platz. Bei genügend Platz sichert sie unlesbare Verlaufsdaten. Unlesbare Einstellungen sichert sie vor dem Ersetzen.
-- **Adapter-Updates begrenzen** Downloads kommen nur von der eingestellten HTTPS-Quelle, sind auf 64 KiB begrenzt und dürfen die erlaubten Navigationsziele nicht erweitern. Ein Quellenwechsel macht zwischengespeicherte Adapter der bisherigen Quelle ungültig.
-- **Seiten schneller prüfen** Nach dem erneuten Einbinden von 100 fertigen Antworten sank die Zeit für einen Prüfdurchlauf von 29,9 ms in der Vorversion auf 1,4 ms. Nach dem erneuten Einbinden von 200 älteren Claude-Antworten sank die Dauer einer Kontrollabfrage von 168,7 ms auf 2,0 ms. Die Medianwerte aus neun Chromium-Durchläufen pro Build erfassen nur die lokale Seitenverarbeitung.
+- **Antworten von aktuellen ChatGPT- und Claude-Seiten.** Die App liest Antworten nun im aktuellen Seitenlayout von ChatGPT, und Claude-Adapter v6 liest Claudes Transkript-Layout. Die zusätzliche Sicherheitsprüfung von ChatGPT während der Anmeldung bleibt jetzt im Bereich. Diese Änderungen wurden auf simulierten Seiten getestet, noch nicht mit angemeldeten Konten.
+- **Teilantworten bleiben erhalten.** Nach „Stopp“ oder einer Zeitüberschreitung behält das Transkript die Teilantwort und kennzeichnet sie. Noch wartende Antworten dieser Runde werden verworfen, bevor die nächste Runde beginnt.
+- **Gespeicherter Verlauf wird geschützt.** Ist der lokale Speicher der App voll, werden zuerst die ältesten gespeicherten Unterhaltungen entfernt. Die Unterhaltung, an der du gerade arbeitest, wird niemals entfernt; passt sie dennoch nicht hinein, werden ihre neuesten Änderungen nicht gespeichert und die App fordert dich zum Exportieren auf. Unlesbarer gespeicherter Verlauf wird bei ausreichendem Platz zuerst beiseite kopiert, und eine unlesbare Einstellungsdatei bleibt vor dem Ersetzen in der Regel als `settings.json.unreadable-1` erhalten.
+- **Strengere Adapter-Updates.** Adapter-Updates werden ausschließlich von der in den „Einstellungen“ hinterlegten HTTPS-Quelle geladen, sind auf je 64 KiB begrenzt und können einer Anbieterseite nicht erlauben, Websites zu öffnen, die die App nicht ohnehin zulässt. Ein Wechsel zu einer anderen Quelle verwirft die von der alten Quelle zwischengespeicherten Adapter.
+- **Schneller bei langen Unterhaltungen.** Zeichnet eine Anbieterseite viele frühere Antworten auf einmal neu, prüft die App sie deutlich schneller auf eine neue Antwort: etwa 20-mal schneller als v1.9.8 nach dem Neuzeichnen von 100 Antworten und etwa 80-mal schneller bei einer Claude-Seite, die 200 Antworten neu zeichnet (Headless-Chromium auf einem ausgelasteten Rechner, Median aus neun Durchläufen: 29,9 → 1,4 ms und 168,7 → 2,0 ms). Die Antwortzeit des Anbieters ist darin nicht enthalten.
 
-Installiere das Desktop-Update für die Änderungen an Engine, Bridge und Host. Bereits installierte Versionen der Reihe v1.9.x erhalten den Claude-Adapter v6 auch über das reguläre Adapter-Update. Für v1.9.9 gab es auf keiner Plattform Tests mit angemeldeten Anbieterkonten und keine manuellen Tests unter Windows oder auf Apple Silicon.
+Installiere v1.9.9, um diese Korrekturen zu erhalten. Frühere installierte Versionen, die die Standard-Adapterquelle nutzen, können Claude-Adapter v6 ebenfalls über ihre automatische Adapter-Aktualisierung herunterladen (bestätigt nur mit dem Linux-AppImage von v1.9.8), doch einige Claude-Layouts werden nur von der App in Version v1.9.9 vollständig gelesen. Für v1.9.9 wurde auf keiner Plattform eine angemeldete Anbietersitzung getestet, und unter Windows sowie auf Apple Silicon liefen keine manuellen Tests.
 
-[v1.9.9 Release Notes](https://github.com/TED-H-com/multi-ai-chat-desktop/releases/tag/v1.9.9)
+[Release Notes zu v1.9.9](https://github.com/TED-H-com/multi-ai-chat-desktop/releases/tag/v1.9.9)
 
-## Neuerungen in v1.9.8
+## Frühere Versionen
 
-- **ChatGPT-Antworten behalten** Eine bereits erfasste gültige Antwort wird nicht mehr durch einen falschen Sendebestätigungsfehler ersetzt, wenn das passende Nutzernachrichten-Element fehlt. Alte Antworten und Prompt-Echos bleiben ausgeschlossen.
-- **Claude-Antworttexte erfassen** Claude-Adapter v5 erkennt das CDS-Antwortlayout und behält ältere Selektoren bei. Ein erneuter Test mit angemeldetem Konto steht noch aus.
-- **Die nächste Antwort schützen** Verspätete Bestätigungen und Rückrufe aus früheren Runden oder neu geladenen Seiten können die nächste Antwort nicht mehr löschen oder stoppen.
-- **Datenschutz und Abhängigkeiten pflegen** API-Key-Felder in Diagnosen werden maskiert, verwundbare Abhängigkeiten aktualisiert und Updates im aktuellen Repository gesucht.
+- **v1.9.8** behält eine gültige ChatGPT-Antwort, wenn die zugehörige Nutzernachricht nicht gefunden wird, ergänzt Claude-Adapter v5 und verhindert, dass verspätete Bestätigungen aus einer älteren Runde die nächste beeinflussen. [Release Notes](https://github.com/TED-H-com/multi-ai-chat-desktop/releases/tag/v1.9.8)
+- **v1.9.6** erkennt das Chat/Work-Layout von ChatGPT sowie dessen neueres Eingabefeld und zeigt bei abgemeldetem Grok „Anmelden“ an. [Release Notes](https://github.com/TED-H-com/multi-ai-chat-desktop/releases/tag/v1.9.6)
 
-Für die Engine- und Bridge-Korrekturen ist das Desktop-Update erforderlich; ein Adapter-Update allein reicht nicht. Start- und Anmeldetests unter Windows und Apple Silicon stehen noch aus.
-
-[v1.9.8 Release Notes](https://github.com/TED-H-com/multi-ai-chat-desktop/releases/tag/v1.9.8)
-
-## Neu in v1.9.6
-
-- **ChatGPTs Chat/Work-Layout.** Einige ChatGPT-Konten erhalten jetzt ein neueres Seitenlayout ohne die Markierungen, mit denen die App einem Gespräch gefolgt ist. Die App bestätigt den Versand jetzt über deine Nachrichtenblase, liest nur die endgültige Antwort und wartet auf die Aktionszeile der Antwort, bevor sie abschließt. Steuerelemente an deiner eigenen Nachricht zählen nie als abgeschlossene Antwort.
-- **Nicht angemeldetes Grok zeigt Sign in.** Anonymes grok.com zeigt Sign in / Sign up als Links und behält den Senden-Button, deshalb zeigte das Pane bisher Ready. Das Pane zeigt jetzt Sign in, sowohl auf der Startseite als auch auf der Sign-up-Paywall von Grok nach einem Senden.
-- **ChatGPTs neuerer Composer.** ChatGPTs ProseMirror-Composer wird für die Eingabe und für Ready erkannt.
-- **Eine ersetzte Seite lässt den Schritt fehlschlagen.** Ein Schritt, der auf einen Anbieter wartet, schlägt jetzt fehl, wenn dessen Seite mitten im Schritt ersetzt wird, statt still bis zum Timeout zu warten. Die Erkennung ist eine neue bootId. Der Prompt wird nicht an die Ersatzseite gesendet, weil ein erneutes Senden doppelt senden könnte, falls die ursprüngliche Sendung angekommen war.
-- **Die Composer-Füllung wird gemessen.** Die begleitenden `STATUS_REPORT`-Felder `fill`, `fillChars` und `fillMs` tragen nur Zeichenzahlen. Prompttext gelangt weder in die Nutzlast noch ins Ereignisprotokoll.
-- **ChatGPT-Antworten erreichen die App.** Wenn ChatGPT deine Nachricht durch einen eingeklappten Turn ersetzt, verlässt der Anker, an den die Erfassung gebunden war, die Seite. Die Erfassung behält den übernommenen Anker, ignoriert einen losgelösten Anker und kann eine Antwort ohne Anker lesen, sobald die Erzeugung beobachtet wurde. Eine auf dem Bildschirm abgeschlossene Antwort wartet das Schritt-Timeout nicht mehr ab.
-- **Meta-Senden und Empfangen bestätigt.** Ein Windows-Lauf auf v1.9.3 hat über Meta AI zwei Rundtisch-Beiträge abgeschlossen. Stop, das Zurücksetzen auf eine neue Sitzung und die Profilpersistenz sind weiterhin unverifiziert.
-- **Meta-Anmeldung wird erkannt.** Ein sichtbares, bearbeitbares Eingabefeld gilt als angemeldet, auch wenn ein Anmeldebutton oder ein inertes Feld bleibt.
-- **Meta-Anmeldung bleibt im Fenster.** Facebook- und Instagram-Anmeldung werden in der App abgeschlossen. Eine Anmeldung in einem anderen Browser kehrt nicht ins isolierte Meta-Profil zurück.
-- **Grok-Heavy-Fortsetzungs-Timer.** Stellt Grok die Stop-Kontrolle wieder her und erzeugt weiter, ohne den Zwischentext zu ändern, werden veraltete Ruhe-Timer verworfen; die App wartet erneut auf das Ende der Erzeugung.
-- **Optionaler Meta-AI-Standby.** Fünf Auswahlmöglichkeiten, immer genau vier aktiv. Die ursprünglichen vier bleiben Standard; in den Einstellungen kann genau ein Anbieter getauscht werden. Profile bleiben erhalten, Rollen und Ziele werden auf die aktuelle Auswahl repariert.
-- **Porträt und Diagnose.** Meta AI hat ein eigenes Porträt. Ereignisprotokoll und Debug-Bundle kennzeichnen es als Meta AI, ohne Prompts oder Antworten zu speichern.
-
-Die [Release Notes](https://github.com/TED-H-com/multi-ai-chat-desktop/releases/tag/v1.9.6) beschreiben Änderungen und Grenzen.
+Alle Versionen sind auf der [Releases-Seite](https://github.com/TED-H-com/multi-ai-chat-desktop/releases) aufgeführt.
 
 ## Desktop oder Browser-Erweiterung?
 
 | | **Desktop (dieses Repository)** | [**Browser-Erweiterung**](https://ted-h-com.github.io/multi-ai-chat/?lang=de) |
 |---|---|---|
-| Am besten für | Vollständige geführte Workflows, fokussierte Live-Anbieteransicht, lokale Sitzungen, Snapshot/Replay und lokale Textdateien | Leichte Nutzung in Chrome mit vorhandenen Anbieter-Tabs |
-| Laufzeit | Tauri-App mit einem getrennten lokalen Profil pro Anbieter (unter macOS ein gemeinsamer Datenspeicher der App) | Chrome Side Panel plus normale Browser-Tabs |
-| Installation | Release für Windows, Apple-Silicon-macOS oder Linux | [Chrome Web Store](https://chromewebstore.google.com/detail/multi-ai-chat/nomhpmmhkmolkmpkjfeainjoifkipdah), freigegebene Updates automatisch |
-| Gemeinsamer Kern | Keine API-Schlüssel, echte angemeldete Anbieterseiten, Zusammenarbeit mehrerer Anbieter | Keine API-Schlüssel, echte angemeldete Anbieterseiten, Zusammenarbeit mehrerer Anbieter |
+| Am besten für | Vollständige geführte Workflows, eine fokussierte Live-Ansicht der Anbieter, lokale Sitzungen, Snapshots und Wiederholung sowie lokale Textdateien | Schlanke Nutzung direkt in Chrome mit deinen vorhandenen Anbieter-Tabs |
+| Laufzeit | Tauri-App; jeder Anbieter hat unter Windows und Linux ein eigenes lokales WebView-Profil (ein gemeinsamer App-Datenspeicher unter macOS) | Chrome-Seitenleiste plus normale Browser-Tabs |
+| Installation | Release für Windows, Apple-Silicon-macOS oder Linux | [Chrome Web Store](https://chromewebstore.google.com/detail/multi-ai-chat/nomhpmmhkmolkmpkjfeainjoifkipdah) |
+| Gemeinsamer Kern | Keine API-Schlüssel, echte angemeldete Anbieterseiten und Zusammenarbeit mehrerer Anbieter | Keine API-Schlüssel, echte angemeldete Anbieterseiten und Zusammenarbeit mehrerer Anbieter |
 
-Wähle Desktop für einen eigenen Arbeitsbereich und den vollständigen lokalen Workflow-Werkzeugkasten. Die Erweiterung passt besser, wenn alles in Chrome bleiben soll.
+Wähle Desktop, wenn du einen eigenen Arbeitsbereich und den vollständigen lokalen Workflow-Werkzeugsatz möchtest. Wähle die Erweiterung, wenn du lieber vollständig in Chrome bleibst.
 
-## Inhalt der Desktopausgabe
+## Was die Desktop-Ausgabe enthält
 
-- **Eine Frage, koordinierte Antworten.** Sende parallel an ausgewählte Anbieter oder lasse einen strukturierten Workflow Ergebnisse zwischen zugewiesenen Rollen weiterreichen.
-- **Zuverlässige Hintergrundautomatisierung.** Nicht fokussierte Provider-Panes arbeiten weiter; abgelehnte direkt aufeinanderfolgende Sendungen werden einmal wiederholt, dauerhafte Fehler klar angezeigt.
-- **Gesprächsorientierter Arbeitsbereich.** Das Transkript kann das gesamte Fenster nutzen, während Provider-Chips die echte Seite und aktuelle Leseposition erkennbar halten.
-- **Sechs Presets, fünf stabile Modi.** Frei, Debatte, Beratung, Coding, Rundtisch sowie das zusätzliche Brainstorming-Preset auf der eingefrorenen Workflow-Laufzeit.
-- **Konfigurierbare Rollen.** Standardbelegungen mit vier Rollen verwenden ChatGPT, Claude, Gemini und Grok jeweils einmal. Serielle Rollen dürfen einen Anbieter wiederverwenden; parallel laufende Rollen müssen getrennt bleiben.
-- **Optionaler Meta-AI-Standby.** In den Einstellungen kann genau ein Standardanbieter ersetzt werden. Profile bleiben erhalten; Rollen und Ziele werden auf die aktiven vier repariert.
-- **Lokale Fortsetzung.** Beginne ein leeres Gespräch oder öffne bis zu 30 ausschließlich lokal gespeicherte Transkripte. Fortsetzungen erhalten begrenzten Kontext nur aus derselben Sitzung.
-- **Lesbare, getreue Ausgabe.** Sicheres semantisches Markdown bewahrt Überschriften, verschachtelte Listen, Links, Zitate, Codeblöcke (Fenced Code), mathematischen Quelltext und horizontal scrollbare Tabellen. Auch reine ChatGPT-Bildantworten können abgeschlossen werden.
-- **Reproduzierbare Arbeit.** Optionale Snapshots mit den eingefrorenen Datenschutzstufen, Replay, Checkpoints, Markdown-Export, Anbieterdiagnostik und ein dedupliziertes In-Memory-Log mit 2.000 Ereignissen bleiben verfügbar.
-- **Getrennte Oberflächen- und Antwortsprache.** Die UI unterstützt English, 繁體中文, 日本語 und Deutsch. Automatik folgt zuerst einer ausdrücklichen Vorgabe, dann Frage und Gespräch; die UI-Sprache ist nur der letzte Rückfall.
-- **AI-Sister-Gedenkausgabe.** Das optionale Charakter-Theme (vier Standardporträts plus Meta AI) dekoriert ausschließlich app-eigene Oberflächen und verändert keine Anbieterseite.
-- **Agent-ready Quellstart.** Explizite Repository-Skills für Codex und Claude Code prüfen Voraussetzungen und starten die lokale Quell-App, ohne einen Installer zu bauen.
+- **Eine Frage, abgestimmte Antworten.** Sende parallel an ausgewählte Anbieter oder lasse einen strukturierten Workflow Ergebnisse zwischen zugewiesenen Rollen weitergeben.
+- **Hintergrundautomatisierung.** Anbieterbereiche arbeiten weiter, auch wenn sie nicht sichtbar sind. In strukturierten Workflows wird ein Senden, das eine Anbieterseite nicht angenommen hat, einmal wiederholt; dauerhafte Fehler werden klar angezeigt.
+- **Unterhaltungszentrierter Arbeitsbereich.** Das Transkript lässt sich über das gesamte Fenster ausklappen. Beim Scrollen markiert ein kleiner blauer Punkt den passenden Anbieter-Chip (sein Tooltip enthält **Wird gerade gelesen**), und die Auswahl eines Chips zeigt die Live-Seite dieses Anbieters.
+- **Sechs Presets, fünf Modi.** Parallele Antworten (Frei), Debatte, Beratung, Programmieren, Diskussionsrunde sowie das auf derselben Workflow-Laufzeit aufbauende Preset Brainstorming.
+- **Konfigurierbare Rollen.** Standardmäßig übernimmt jeder der Dienste ChatGPT, Claude, Gemini und Grok eine von vier Rollen. Nacheinander laufende Rollen dürfen einen Anbieter wiederverwenden; parallel laufende Rollen müssen unterschiedliche Anbieter nutzen.
+- **Optionales Meta AI.** In den „Einstellungen“ lässt sich Meta AI gegen einen Standardanbieter einwechseln. Gespeicherte Anmeldungen bleiben erhalten, und Workflow-Rollen sowie Ziele im Modus Frei werden an die vier aktiven Anbieter angepasst.
+- **Lokale Unterhaltungen.** Beginne eine neue Unterhaltung oder öffne eine von bis zu 30 gespeicherten erneut. Sind 30 gespeichert, entfernt eine neue Unterhaltung die älteste. Eine Anschlussfrage in einer wieder geöffneten Unterhaltung enthält nur eine begrenzte Menge an Kontext aus genau dieser Unterhaltung.
+- **Gut lesbare Ausgabe.** Die Markdown-Darstellung unterstützt Überschriften, verschachtelte Listen, Links, Zitate, Codeblöcke und scrollbare Tabellen und behält den TeX-Quelltext von Formeln bei, sofern die Anbieterseite ihn bereitstellt. Auch reine Bildantworten von ChatGPT werden regulär abgeschlossen.
+- **Laufprotokolle und Wiederholung.** Der letzte Lauf lässt sich wiederholen, bis du die App schließt. Aktiviere unter **Einstellungen → Datenschutz und Verlauf** die Option **Dauerhafte Snapshots**, um Läufe auf einer von vier Datenschutzstufen (**Schwärzungsstufe für Snapshots**) auf der Festplatte zu sichern und später erneut auszuführen. Markdown-Export, Anbieterdiagnose und ein Ereignisprotokoll im Arbeitsspeicher für bis zu 2.000 Ereignisse stehen ebenfalls bereit.
+- **Getrennte Oberflächen- und Antwortsprache.** Die Oberfläche unterstützt Englisch, Traditionelles Chinesisch, Japanisch und Deutsch. Auf „Automatisch“ bittet die App die Anbieter, in der von dir gewünschten Sprache zu antworten, andernfalls in der Sprache deiner Frage und Unterhaltung, mit der Oberflächensprache als Rückfalloption.
+- **AI-Sister Gedenkausgabe.** Das optionale Charakter-Design (vier Standardporträts plus Meta AI) gestaltet ausschließlich die Oberflächen der App selbst und verändert niemals Anbieterseiten.
+- **Agentenfähiger Start aus dem Quellcode.** Repository-Skills für Codex und Claude Code können Voraussetzungen prüfen und die App direkt aus dem Quellcode starten, ohne ein Installationsprogramm zu bauen.
 
 ## Workflows
 
 | Preset | Ablauf | Geeignet für |
 |---|---|---|
-| **Frei** | Ausgewählte KIs antworten parallel | Schneller Vergleich und Bild-Prompts |
-| **Debatte** | Pro → Contra → Urteil → Synthese | Entscheidungen und Argumente einem Stresstest unterziehen |
-| **Beratung** | Zwei unabhängige Antworten → Prüfung → Endergebnis | Recherche und zweite Meinung |
-| **Coding** | Spezifikation → Reviews → v1 → Tests → v2 → Abnahme → Final | Strukturierte Softwareplanung und Prüfung |
-| **Rundtisch** | 5 Runden × 4 Sitze = 20 Beiträge | Schwierige Fragen langsam und kontrovers zusammenführen |
-| **Brainstorming** | 12 Runden × 4 wechselnde Sitze = 48 Beiträge in fünf Phasen | Ideenentwicklung mit vollständigem Kontext, ausgewogenes Portfolio und konkrete Experimente |
+| **Parallele Antworten** (**Frei**) | Ausgewählte Anbieter antworten parallel | Schnelle Vergleiche und Bild-Prompts |
+| **Debatte** | Pro-Argument → Gegenargument → Beurteilung → Synthese | Entscheidungen oder Argumente einem Stresstest unterziehen |
+| **Beratung** | Zwei unabhängige Antworten → Prüfung → Endantwort | Recherche und Zweitmeinungen |
+| **Programmieren** | Spezifikation schreiben → Spezifikation prüfen → v1 erstellen → Code-Review → Testanalyse → Auf v2 überarbeiten → Abnahmeprüfung → Letzte Überarbeitung | Strukturierte Softwareplanung und -prüfung |
+| **Diskussionsrunde** | 5 Runden × 4 Sitze = 20 Beiträge | Langsame, kontroverse Annäherung bei schwierigen Fragen |
+| **Brainstorming** | 12 Runden × 4 wechselnde Sitze = 48 Beiträge über fünf Phasen | Ideenfindung mit vollem Kontext, ein ausgewogenes Portfolio und konkrete Experimente |
 
-Strukturierte Workflows prüfen vorab jede notwendige Rolle. Ist ein Anbieter nicht verfügbar, benennt die App ihn und bietet Öffnen/Anmelden, Neuzuordnung oder einen anderen Modus an; sie ersetzt Anbieter nie stillschweigend. Normale strukturierte Workflows enden bei einem dauerhaften Anbieterfehler. Brainstorming pausiert dagegen bis zur ausdrücklichen Wahl von Wiederholen, Überspringen oder Abbrechen.
+Bevor ein strukturierter Workflow startet, prüft die App jeden benötigten Anbieter. Ist einer nicht verfügbar, nennt die App ihn beim Namen und bietet an, ihn zum Anmelden zu öffnen (oder die „Einstellungen“, falls eine Rolle auf den Anbieter in Reserve verweist) oder in den Modus Frei zu wechseln. Sie setzt niemals stillschweigend einen anderen Anbieter ein. Überschreitet ein Schritt das Zeitlimit, pausiert jeder strukturierte Workflow und fragt dich, ob du „Erneut versuchen“, „Überspringen“ oder „Abbrechen“ möchtest. Meldet eine Anbieterseite einen Fehler, halten Standard-Workflows an, während Brainstorming mit denselben drei Auswahlmöglichkeiten pausiert.
 
-Brainstorming ist absichtlich das schwerste Preset: Halte alle vier aktiven Anbietersitzungen angemeldet und plane etwa **45 bis 90 Minuten** ein. Der Wiederherstellungspfad mit 48 Beiträgen ist automatisiert getestet; v1.9.6 fügt keine neue langsame ChatGPT↔Grok-Übergabe mit echten Konten hinzu.
+Brainstorming dauert lange. Mit den Standardrollen müssen alle vier Anbieter angemeldet sein, und die App veranschlagt **45 bis 90 Minuten** pro Durchlauf.
 
-Nach Abschluss kannst du über den Composer unten dasselbe App-Gespräch fortsetzen. **Neues Gespräch** beginnt mit sauberem Sitzungskontext.
+Wenn ein Workflow beendet ist, tippe einfach unten im Eingabefeld weiter, um dieselbe Unterhaltung fortzusetzen. **Neue Unterhaltung** speichert die aktuelle Unterhaltung in der Liste, startet eine leere Unterhaltung im Modus Frei und öffnet auf jeder geöffneten Anbieterseite einen neuen Chat, sobald du diesem Anbieter das nächste Mal etwas sendest. Auf der Website des Anbieters wird dabei nichts gelöscht und du wirst auch nicht abgemeldet.
 
 ## Datenschutz und Sicherheit
 
-- Keine API-Schlüssel, kein Multi-AI-Chat-Konto, keine Telemetrie, Analyse oder eigener Gesprächsserver.
-- Prompts gehen direkt an die ausgewählten Anbieterseiten. Die Anbieter empfangen und verarbeiten sie weiterhin nach ihren eigenen Richtlinien.
-- Cookies und Browserprofile jedes Anbieters bleiben in lokalen App-Daten und werden nie in Snapshots oder Diagnosen kopiert.
-- Entfernte Provider-Webviews gelten als nicht vertrauenswürdig und erhalten **null Tauri-Berechtigungen**. Nur das gebündelte lokale Control Pane darf App-Befehle aufrufen.
-- Optionale Adapter-Updates sind reine JSON-Daten, werden gegen das Schema geprüft und können mitgelieferte Provider-/Login-/SSO-URL-Grenzen nicht erweitern.
-- Snapshots sind optional und lokal. Sie verwenden die bestehenden Stufen `metadata-only`, `hashes`, `prompt-text` und `full-local`. Es gibt keinen automatischen Upload vollständiger Gespräche und keinen Freigabekanal.
-- Debug-Bundles, Markdown-Exporte und Share/Publish-Aktionen laufen nur nach ausdrücklicher Nutzeraktion. Adapterdiagnosen schließen Seitentext, Eingabewerte, Cookies, Storage sowie URL-Queries und Fragmente aus.
+- Keine API-Schlüssel, kein Multi-AI-Chat-Konto, keine Telemetrie, keine Nutzungsanalyse und kein Backend-Server für Unterhaltungen.
+- Deine Prompts gehen an die Anbieterseiten, die du auswählst, und diese Dienste verarbeiten sie gemäß ihren eigenen Richtlinien. Neben deiner Frage kann ein Prompt Text aus von dir eingefügten Dateien, frühere Antworten anderer Anbieter im Workflow, die Workflow- und Antwortsprach-Anweisungen der App sowie – nach dem erneuten Öffnen einer gespeicherten Unterhaltung – bis zu 16 ihrer letzten Nachrichten (höchstens 12.000 Zeichen) enthalten.
+- Entfernte Anbieterseiten gelten als nicht vertrauenswürdig und erhalten **null Tauri-Berechtigungen**. Nur der mitgelieferte Steuerbereich der App kann App-Befehle aufrufen.
+- **Adapter-Updates erfolgen automatisch.** Beim Start und alle sechs Stunden prüft die App die in den „Einstellungen“ festgelegte HTTPS-Quelle (standardmäßig den Ordner `adapters/` im Branch `main` dieses Repositorys). Adapter bestehen aus reinem Daten-JSON, das die App vor der Verwendung prüft. Jede Datei ist auf 64 KiB begrenzt, Weiterleitungen werden abgelehnt, und ein Adapter kann die mit der App ausgelieferten Anbieter-, Login- oder Anmeldeadressen nicht erweitern. Bei den regelmäßigen Prüfungen ersetzt nur eine höhere Adapterversion die aktuelle; wenn du die Quelle in den „Einstellungen“ änderst, kann auch dieselbe oder eine ältere Version übernommen werden.
+- Unterhaltungen werden automatisch im lokalen Speicher der App gesichert. Workflow-Snapshots werden nur dann auf die Festplatte geschrieben, wenn du sie einschaltest, und zwar auf einer von vier Datenschutzstufen: `metadata-only`, `hashes`, `prompt-text` oder `full-local`. `prompt-text` speichert deine Prompts in lesbarer Form, und `full-local` speichert zusätzlich die Antworten. Eine kleine Wiederherstellungsdatei speichert den Fortschritt des Workflows und einen Hash-Wert der Frage, nicht deren Text. Nichts wird automatisch hochgeladen oder geteilt.
+- Debug-Pakete, Kopien des Ereignisprotokolls, Markdown-Exporte und Problemberichte werden nur erstellt, wenn du sie ausdrücklich auswählst. Adapterdiagnosen lassen Seitentext, Eingabewerte, Cookies, Speicherinhalte, URL-Abfrageparameter und -Fragmente weg.
 
-Melde Schwachstellen gemäß [SECURITY.md](./SECURITY.md) privat. Veröffentliche niemals Cookies, Tokens, Kontodaten, Gespräche, Provider-HTML oder lokale Profile in einem öffentlichen Issue. Regressionen der Provider-Automatisierung können nach Prüfung der App-Diagnose über das Formular **Adapter broken** gemeldet werden.
+### Wo Daten gespeichert werden
 
-## Bekannte Grenzen und Prüfstatus
+| | Windows | macOS | Linux |
+|---|---|---|---|
+| App-Datenordner | `%APPDATA%\com.tedh.multiaichat\` | `~/Library/Application Support/com.tedh.multiaichat/` | `~/.local/share/com.tedh.multiaichat/` |
+| Anbieter-Anmeldungen und Cookies | Ein eigenes WebView-Profil pro Anbieter unter `webviews\<provider>\` im App-Datenordner | Ein gemeinsamer WebKit-Datenspeicher für alle Anbieterbereiche, getrennt von Safari | Ein eigenes WebView-Profil pro Anbieter unter `webviews/<provider>/` im App-Datenordner |
 
-- Anbieterseiten können sich unangekündigt ändern. Änderungen an DOM oder Login-Ablauf können automatische Eingabe, Sendung oder Abschlusserkennung vorübergehend stören, bis ein Adapter-Update verfügbar ist.
-- Anbieter-Konten, Abos, Kontingente, Regionen, Bedingungen und Sicherheitsprüfungen gelten unverändert; die App automatisiert oder umgeht sie nicht. Claude verlangt eine Anmeldung, Gemini kann bei einer Google-`/sorry`-Sperre Systembrowser-Hinweise benötigen, und Grok-Challenges müssen im Pane manuell gelöst werden.
-- Für **Windows x64** gibt es verifizierte Paket-Starts; unsignierte Artefakte können dennoch SmartScreen auslösen.
-- **macOS Apple Silicon** ist teilweise geprüft. Das DMG ist ad-hoc signiert, nicht notarisiert. Ein früherer Gerätebericht konnte die App öffnen und ChatGPT, Claude und Gemini anmelden, während Grok bei Cloudflare hängen blieb. Die aktuelle Grok-Wiederherstellung benötigt weiterhin einen Live-Retest auf Apple Silicon. Es gibt kein Intel-Artefakt.
-- **Linux x86_64** ist nur durch CI-Paketierung bestätigt; ein neuer realer Startbericht eines Maintainers fehlt.
-- Die Änderungen in v1.9.6 haben nur automatisierte Abdeckung und wurden nicht live erneut geprüft. Es stand kein Chat/Work-Konto zur Verfügung, und keine angemeldete Grok-Seite wurde live aufgezeichnet. Deshalb ist die nächste Live-Prüfung ein Chat/Work-Konto, das einen Prompt automatisch sendet, und ein angemeldetes Grok-Pane, das Ready bleibt. Installierte Apps erhalten die Grok- und ChatGPT-Adapter-Updates seit 2026-09-30 über das Adapter-Update (beim Start und alle sechs Stunden), aber die Engine-Änderungen für ChatGPT Chat/Work brauchen v1.9.6. Geht die Engine eines Anbieters stumm oder klemmt, ohne dass die Seite ersetzt wird, wartet der Schritt weiter das 10-Minuten-Inaktivitätsfenster und die absolute 60-Minuten-Grenze ab. Meta bleibt auf `inputStrategy: "default"`. Meta-Stop, das Zurücksetzen auf eine neue Sitzung und die Profilpersistenz bleiben unverifiziert, und Grok Heavy wurde nicht ausgeführt. Frühere Windows-Paketstarts, der frühere Apple-Silicon-Bericht zu ChatGPT-/Claude-/Gemini-Anmeldung (Grok blieb bei Cloudflare) und die Linux-CI-Paketierung bleiben der aktuelle Nachweis. Für v1.9.6 gibt es keine neue Startprüfung unter Windows, macOS oder Linux.
-- Gast-, E-Mail-/Mobil- oder Facebook/Instagram-Anmeldung von Meta AI muss im Meta-Fenster erfolgen. Eine Anmeldung in einem anderen Browser kehrt nicht in die App zurück.
-- Snapshot/Replay/Checkpoint werden nur in ihrer ausgelieferten Form kompatibel gehalten. Über den experimentellen Meta-AI-Standby hinaus sind für diese funktionsgefrorene Ausgabe weder Marketplace, Graph-Editor, weitere Anbieter, neues Persistenzschema, eingebetteter Terminal-Agent, Telemetrie, Developer-ID-/Notarisierungsprogramm noch Self-Updater geplant.
+Der App-Datenordner enthält `settings.json`, den Adapter-Cache, die Wiederherstellungsdatei und gespeicherte Snapshots. Gespeicherte Unterhaltungen liegen im eigenen Webspeicher der App: unter Windows in `%LOCALAPPDATA%\com.tedh.multiaichat\`, unter Linux im App-Datenordner und unter macOS im WebKit-Datenspeicher der App. Der portable Windows-Build nutzt dieselben Speicherorte und schreibt nichts in den von dir entpackten Ordner.
 
-Die evidenzbasierte [Kompatibilitätsmatrix](./docs/COMPATIBILITY.md) enthält Details. CI und automatisierte Tests werden nie als Beleg dafür dargestellt, dass ein echtes Anbieterkonto oder Desktopgerät benutzt wurde.
+Melde Sicherheitslücken vertraulich über [SECURITY.md](./SECURITY.md); stelle niemals Cookies, Tokens, Kontodaten, Unterhaltungen, Anbieter-HTML oder lokale Profildateien in ein öffentliches Issue. Funktioniert eine Anbieterseite nicht mehr mit der App, nutze **Melden** im Menü **⋯** (Weitere Anbieteraktionen) des Bereichs, prüfe die Vorschau und reiche den Bericht ein, oder verwende das Issue-Formular **Adapter broken**. In v1.9.9 verdeckt die Seite dieses Menü in der Ansicht **Originalseite**; klicke unter Windows und macOS daher zuerst auf **Text**. Unter Linux hilft das nicht, weil Anbieterseiten dort die App verdecken (siehe [Linux](#linux)). Die nächste Version behebt beides.
 
-## Quellversion mit Codex oder Claude Code starten
+## Bekannte Einschränkungen und Prüfstatus
 
-Das Öffnen oder Klonen dieses Repositories führt nichts automatisch aus. Der Quellstart führt jedoch den als vertrauenswürdig eingestuften Checkout, JavaScript-Lifecycle-Skripte von Abhängigkeiten sowie Rust-Build-Skripte/Prozedurmakros aus; prüfe das Repository daher zuerst.
+- Anbieterseiten können sich ohne Vorankündigung ändern. Eine Änderung an einer Seite oder ihrem Anmeldeablauf kann die automatische Eingabe, das Senden oder die Antworterkennung unterbrechen, bis ein Adapter-Update oder eine neue App-Version erscheint.
+- Anbieterkonten, Abonnements, Nutzungslimits, regionale Verfügbarkeit, Nutzungsbedingungen und Sicherheitsprüfungen gelten weiterhin; die App automatisiert oder umgeht sie nicht. Claude erfordert ein angemeldetes Konto. Zeigt Google im Gemini-Bereich seine `/sorry`-Seite an, bietet die App an, Gemini in deinem Browser zu öffnen – dadurch wird die App jedoch nicht angemeldet. Schließe Sicherheitsprüfungen von Grok selbst in dessen Bereich ab.
+- **Linux x86_64:** In v1.9.8 und v1.9.9 verdecken Anbieterseiten das App-Fenster (siehe [Linux](#linux)). Starts des v1.9.9-AppImage wurden auf einem virtuellen Bildschirm (Xvfb) ohne Desktop-Umgebung und ohne Grafikkarte unter Ubuntu 24.04, Debian 13, Ubuntu 25.10 und Ubuntu 26.04 (mit Preload) geprüft. Einen Bericht von einem echten Linux-Desktop gibt es nicht.
+- **Windows x64:** Frühere Versionen wurden auf echten Windows-Geräten gestartet; v1.9.9 wurde nicht von Hand getestet. Die Dateien sind unsigniert und können SmartScreen auslösen.
+- **macOS Apple Silicon:** Ein Bericht zu v1.0.1 meldete erfolgreiche Anmeldungen bei ChatGPT, Claude und Gemini, während Grok bei seiner Cloudflare-Prüfung stehen blieb. Ein Bericht zu v1.9.8 ([#152](https://github.com/TED-H-com/multi-ai-chat-desktop/issues/152)) stellte fest, dass die ChatGPT-Anmeldung die App verließ und hängen blieb; v1.9.9 hält diesen Schritt im Bereich, wurde aber nicht von Hand getestet. Es gibt keinen Intel-Build.
+- **Noch nicht mit angemeldeten Konten bestätigt:** Antworterfassung bei ChatGPT ([#132](https://github.com/TED-H-com/multi-ai-chat-desktop/issues/132)) und Claude ([#154](https://github.com/TED-H-com/multi-ai-chat-desktop/issues/154)); ChatGPT-Anmeldung unter macOS ([#152](https://github.com/TED-H-com/multi-ai-chat-desktop/issues/152)); „Stopp“, das Zurücksetzen für neue Unterhaltungen und das Angemeldetbleiben bei Meta AI; sowie Grok Heavy.
+- Jeder Versuch eines Schritts wartet höchstens 10 Minuten ohne Anbieteraktivität und insgesamt höchstens 60 Minuten. Friert eine Anbieterseite ohne Neuladen ein, kann sie einen Schritt bis zu einer dieser Grenzen festhalten.
+- Snapshots, Wiederholung und Wiederherstellungs-Checkpoints werden in ihrer jetzigen Form gepflegt. Über die experimentelle Option Meta AI hinaus sind für diese funktionsgefrorene Ausgabe kein Marktplatz, kein Graph-Editor, keine weiteren Anbieter, kein neues Speicherformat, kein eingebetteter Terminal-Agent, keine Telemetrie, keine Developer-ID-Signatur oder Notarisierung und kein automatischer Updater geplant.
 
-Das Repo enthält zwei ausdrücklich aufzurufende lokale Skills:
+Siehe die evidenzbasierte [Kompatibilitätsmatrix](./docs/COMPATIBILITY.md). CI und automatisierte Tests werden niemals als Nachweis dafür dargestellt, dass ein echtes Anbieterkonto oder ein reales Desktop-Gerät getestet wurde.
 
-- Codex: [`.agents/skills/launch-multi-ai-chat/SKILL.md`](./.agents/skills/launch-multi-ai-chat/SKILL.md): `$launch-multi-ai-chat` in einer lokalen Codex-App-, CLI- oder IDE-Task ausführen.
-- Claude Code: [`.claude/skills/launch-multi-ai-chat/SKILL.md`](./.claude/skills/launch-multi-ai-chat/SKILL.md): `/launch-multi-ai-chat` in einer lokalen grafischen Claude-Code-Sitzung ausführen.
+## Aus dem Quellcode mit Codex oder Claude Code starten
 
-Die Skills dürfen ausschließlich gesperrte Projektabhängigkeiten installieren, generierten Code bauen und `tauri dev` starten. Sie installieren/entfernen keine Host-Toolchains oder globalen Pakete, ändern weder `PATH` noch Sicherheitseinstellungen, bauen keinen Release-Installer, lesen keine Anbieter-Zugangsdaten, laden keine Belege hoch und rollen Host-Änderungen nicht zurück. Remote-/Cloud-Agenten können auf deinem Rechner kein GUI anzeigen. Einen Docker-Pfad gibt es bewusst nicht.
+Durch bloßes Öffnen oder Klonen dieses Repositorys wird sein Code nie ausgeführt. Ein Start aus dem Quellcode führt jedoch den ausgecheckten Code, Lifecycle-Skripte der JavaScript-Abhängigkeiten sowie Rust-Build-Skripte und prozedurale Makros aus – prüfe das Repository daher zuerst.
 
-Gemeinsame Voraussetzungen sind **Node.js ^22.13.0 || >=24.0.0**, pnpm/Corepack, stabiles Rust und die [plattformbezogenen Voraussetzungen für Tauri 2](https://v2.tauri.app/start/prerequisites/). Der erste Rust-Build kann mehrere Minuten dauern. Der versionierte Vertrag steht in [`agent-release.json`](./agent-release.json) und [`docs/AGENT-READY-SOURCE-RELEASE.md`](./docs/AGENT-READY-SOURCE-RELEASE.md).
+Das Repository enthält zwei ausdrücklich aufzurufende lokale Skills:
+
+- Codex: [`.agents/skills/launch-multi-ai-chat/SKILL.md`](./.agents/skills/launch-multi-ai-chat/SKILL.md): rufe `$launch-multi-ai-chat` in einer lokalen Codex-App-, CLI- oder IDE-Aufgabe auf.
+- Claude Code: [`.claude/skills/launch-multi-ai-chat/SKILL.md`](./.claude/skills/launch-multi-ai-chat/SKILL.md): rufe `/launch-multi-ai-chat` in einer lokalen grafischen Claude-Code-Sitzung auf.
+
+Die Skills können fehlende Projektabhängigkeiten anhand des Lockfiles installieren, generierten Code bauen und `tauri dev` starten. Sie installieren oder entfernen niemals Host-Toolchains oder globale Pakete, ändern weder `PATH` noch Sicherheitseinstellungen, bauen kein Release-Installationsprogramm, lesen keine Anbieter-Zugangsdaten, laden keine Prüfbelege hoch und machen keine Host-Änderungen rückgängig. Entfernte oder Cloud-Agenten können das App-Fenster nicht auf deinem Computer anzeigen. Eine Docker-Variante gibt es bewusst nicht.
+
+Gemeinsame Voraussetzungen sind **Node.js ^22.13.0 || >=24.0.0**, pnpm oder Corepack, stabiles Rust sowie die [Plattformvoraussetzungen für Tauri 2](https://v2.tauri.app/start/prerequisites/). Der erste Rust-Build kann mehrere Minuten dauern. Der versionierte Vertrag steht in [`agent-release.json`](./agent-release.json) und [`docs/AGENT-READY-SOURCE-RELEASE.md`](./docs/AGENT-READY-SOURCE-RELEASE.md).
 
 ## Entwicklung
 
-Die Architektur des Control Pane gliedert sich in drei Hauptmodule. Detaillierte Spezifikationen, Parametertypen und Anwendungsbeispiele stehen in der [API-Referenz](./docs/API_REFERENCE.md). Die Beispiele dort setzen ein Modul direkt unterhalb von `src/` voraus.
+Der Steuerbereich gliedert sich in drei Hauptmodule. Typen, Parameter und Beispiele findest du in der [API-Referenz](./docs/API_REFERENCE.md); deren Beispiele gehen von einem Modul direkt unterhalb von `src/` aus.
 
-### 1. Host API (`src/host`)
-Das Modul `host` bildet einen sicheren, typisierten Proxy zwischen React-Frontend und Tauri-Backend. Es ist das **einzige** Modul, das `invoke` und `listen` aufrufen darf.
-- Steuert den Webview-Lebenszyklus (Erstellen, Zerstören, Anzeigen, Ausblenden, Andocken).
-- Sendet Rohbefehle direkt an Anbieter (z. B. `host.provider.send`, `host.provider.fill`, `host.provider.newSession`).
-- Liest die Konfiguration über Tauri aus der lokalen `settings.json`.
+### 1. Host-API (`src/host`)
+Das Modul `host` ist die typisierte Brücke vom React-Frontend zum Tauri-Backend und das **einzige** Modul, das `invoke` und `listen` aufruft.
+- Öffnet, schließt, zeigt, verbirgt, parkt und positioniert Anbieter-Webviews.
+- Fordert den Rust-Host auf, geschützte Befehle in einer Anbieterseite auszuführen (zum Beispiel `host.provider.send`, `host.provider.fill`) oder sie zu einem neuen Chat zu navigieren (`host.provider.newSession`).
+- Liest und speichert `settings.json` über Rust-Befehle, die die Werte normalisieren.
 
-### 2. Automation Bridge (`src/bridge`)
-Das Modul `bridge` verwaltet den internen Nachrichtenbus und die asynchrone Kommunikation mit isolierten Provider-Webviews.
-- Verarbeitet native `document.title`-Ereignisse (leichtgewichtige `STATUS_REPORT`-Hinweise).
-- Führt Abrufmechanismen (`startBridgePull`) aus, um verbindliche Nutzdaten per Callback (`RESPONSE_CHUNK` und `RESPONSE_DONE`) einzuholen.
-- Verteilt interne React-Statusaktualisierungen sicher und entfernt eingebettete Sprachrichtlinien zum Schutz nachfolgender Prompts.
+### 2. Automatisierungs-Bridge (`src/bridge`)
+Das Modul `bridge` betreibt den lokalen Nachrichtenbus und kommuniziert mit den isolierten Anbieter-Webviews.
+- Empfängt Statusberichte, die Anbieterseiten über `document.title` senden (`STATUS_REPORT`), nachdem der Rust-Host sie geprüft hat.
+- Holt Antwortdaten (`RESPONSE_CHUNK` und `RESPONSE_DONE`) von ausstehenden Anbietern ab (`startBridgePull`).
+- Entfernt wiederholte Antwortsprach-Anweisungen aus Antworten, bevor sie die App erreichen. Aller übrige Anbietertext bleibt nicht vertrauenswürdig.
 
-### 3. Workflow Engine (`src/workflow`)
-Das Modul `workflow` koordiniert über `runWorkflow` und den zugrunde liegenden graphbasierten Executor alle Interaktionen zwischen mehreren Anbietern.
-- Setzt strikte serielle oder parallele Abhängigkeitsketten durch (Frei, Debatte, Beratung, Coding, Rundtisch, Brainstorming).
-- Unterstützt optionale Checkpoints zur manuellen Bestätigung (`FILL_DRAFT`) zwischen automatisierten Runden.
-- Zeichnet `ExecutionSnapshot`-Läufe für Replay auf und schreibt geschwärzte Snapshots nur bei aktivierter optionaler Persistenz auf die Festplatte.
+### 3. Workflow-Engine (`src/workflow`)
+Das Modul `workflow` führt Aufgaben über mehrere Anbieter hinweg auf einem graphbasierten Executor aus. Normale Sendevorgänge laufen über `runWorkflow`; die Snapshot-Wiederholung nutzt denselben Executor.
+- Führt die Graphen für Parallele Antworten (Frei), Debatte, Beratung, Programmieren, Diskussionsrunde und Brainstorming in ihrer festgelegten seriellen oder parallelen Reihenfolge aus.
+- Unterstützt optionale Entwurfs-Checkpoints bei seriellen Schritten (bestätigen, im Anbieterbereich bearbeiten oder überspringen). Die eigenen Sendevorgänge der App schalten diese nicht ein.
+- Zeichnet `ExecutionSnapshot`-Läufe für die Wiederholung auf und schreibt sie nur bei aktivierter Snapshot-Speicherung auf der gewählten Datenschutzstufe auf die Festplatte.
 
 ```sh
-corepack enable # nur wenn pnpm fehlt
+corepack enable # only if pnpm is unavailable
 pnpm install --frozen-lockfile
 pnpm verify
 pnpm tauri dev
@@ -194,20 +202,20 @@ node scripts/agent/status.mjs --json --lines 80
 node scripts/agent/stop.mjs --json
 ```
 
-Nur der identitätsgeprüfte Marker `[MAC_AGENT] READY control-pane` des aktuellen Laufs bedeutet, dass die Quell-App bereit ist. Runtime-Status sowie Vorher-/Nachher-Auditbelege bleiben im gitignorierten Verzeichnis `.agent-runtime/` und werden nicht automatisch hochgeladen. `pnpm tauri build` erstellt Pakete für die aktuelle Plattform.
+Nur die für den aktuellen Lauf identitätsgeprüfte Markierung `[MAC_AGENT] READY control-pane` bedeutet, dass die Quellcode-App bereit ist. Laufzeitstatus sowie Vorher-/Nachher-Prüfbelege bleiben im ignorierten Ordner `.agent-runtime/` und werden nicht hochgeladen. `pnpm tauri build` erstellt Pakete für die aktuelle Plattform.
 
-Lies vor Verhaltensänderungen [Spezifikation](./docs/SPEC.md), [Architektur](./docs/ARCHITECTURE.md), [Release-Leitfaden](./docs/RELEASE.md), [Quellstart-Vertrag](./docs/AGENT-READY-SOURCE-RELEASE.md) und [Beitragsleitfaden](./CONTRIBUTING.md). Adapteränderungen müssen Schema und URL-Grenzen bewahren.
+Lies vor Verhaltensänderungen die [Spezifikation](./docs/SPEC.md), die [Architektur](./docs/ARCHITECTURE.md), den [Release-Leitfaden](./docs/RELEASE.md), den [Quellcode-Startvertrag](./docs/AGENT-READY-SOURCE-RELEASE.md) und den [Beitragsleitfaden](./CONTRIBUTING.md). Änderungen an Adaptern müssen das Schema und die URL-Grenzen einhalten.
 
 ## Projekt und Danksagung
 
-Multi-AI Chat Desktop ist MIT-lizenzierte Software von **Ted Huang / TED-H** ([TED@TED-H.com](mailto:TED@TED-H.com), [ted-h.com](https://ted-h.com)), gesponsert von [AI-Sister.com](https://ai-sister.com). Die Gedenkgrafiken sind mit projektspezifischer Erlaubnis enthalten und werden nicht eigenständig unter der MIT-Softwarelizenz angeboten; siehe [Artwork-Hinweis](./src/assets/themes/ai-sister/NOTICE.md).
+Multi-AI Chat Desktop ist unter der MIT-Lizenz veröffentlichte Software von **Ted Huang / TED-H** ([TED@TED-H.com](mailto:TED@TED-H.com), [ted-h.com](https://ted-h.com)) und wird von [AI-Sister.com](https://ai-sister.com) gesponsert. Die Grafiken der Gedenkausgabe sind mit projektspezifischer Genehmigung enthalten und stehen nicht unter der MIT-Softwarelizenz; siehe den zugehörigen [Grafik-Hinweis](./src/assets/themes/ai-sister/NOTICE.md).
 
-Dank an die Mitwirkenden:
+Dank an Mitwirkende:
 
-- [Rumi-3653](https://github.com/Rumi-3653) steuerte in [#78](https://github.com/TED-H-com/multi-ai-chat-desktop/pull/78) die Reparatur des ChatGPT-v7-Logged-out-Detektors bei.
-- [George Ku (`@ufgeorge`)](https://github.com/ufgeorge) meldete in [#80](https://github.com/TED-H-com/multi-ai-chat-desktop/issues/80) den durch Anbieterlimits verursachten Brainstorm-Abbruch und führte damit zum Wiederherstellungsablauf in v1.8.6.
-- [Dave Tseng (`@DaveTseng2019`)](https://github.com/DaveTseng2019) steuerte die Overlay-Zuverlässigkeitskorrektur in `v1.3.1`, detaillierte Reproduktionen und Vorschläge in [#10](https://github.com/TED-H-com/multi-ai-chat-desktop/pull/10), [#11](https://github.com/TED-H-com/multi-ai-chat-desktop/pull/11) und [#12](https://github.com/TED-H-com/multi-ai-chat-desktop/pull/12), Serializer-Regressionstests in [#14](https://github.com/TED-H-com/multi-ai-chat-desktop/pull/14), Grok-Challenge-/Fokusarbeit in [#39](https://github.com/TED-H-com/multi-ai-chat-desktop/pull/39) und [#40](https://github.com/TED-H-com/multi-ai-chat-desktop/pull/40) sowie das Vollbreiten-Transkript mit scrollgekoppeltem Anbieterfokus in [#51](https://github.com/TED-H-com/multi-ai-chat-desktop/pull/51) bei.
-- [CE Lin (`@ChingEnLin`)](https://github.com/ChingEnLin) lieferte den Anbieterstatus-Bericht in [#41](https://github.com/TED-H-com/multi-ai-chat-desktop/issues/41) und ChatGPT-, Gemini- und Grok-Adapterkorrekturen in [#42](https://github.com/TED-H-com/multi-ai-chat-desktop/pull/42).
-- Windows- und macOS-Nutzer stellten reproduzierbare Berichte und bereinigte Debug-Logs bereit, die Erststart-Paketierung, Provider-Automatisierung, Sitzungsfortsetzung und Release-Prüfung verbessert haben.
+- [Rumi-3653](https://github.com/Rumi-3653) trug in [#78](https://github.com/TED-H-com/multi-ai-chat-desktop/pull/78) die Korrektur der Abmeldeerkennung im ChatGPT-Adapter v7 bei.
+- [George Ku (`@ufgeorge`)](https://github.com/ufgeorge) meldete in [#80](https://github.com/TED-H-com/multi-ai-chat-desktop/issues/80) die durch Anbieterlimits ausgelöste Brainstorming-Unterbrechung, was zum Wiederherstellungsablauf in v1.8.6 führte.
+- [Dave Tseng (`@DaveTseng2019`)](https://github.com/DaveTseng2019) trug die Korrektur der Overlay-Zuverlässigkeit in `v1.3.1` bei; detaillierte Reproduktionen und Vorschläge in [#10](https://github.com/TED-H-com/multi-ai-chat-desktop/pull/10), [#11](https://github.com/TED-H-com/multi-ai-chat-desktop/pull/11) und [#12](https://github.com/TED-H-com/multi-ai-chat-desktop/pull/12); Serializer-Regressionstests in [#14](https://github.com/TED-H-com/multi-ai-chat-desktop/pull/14); Verbesserungen bei Grok-Sicherheitsprüfungen und der erweiterten Fokusansicht in [#39](https://github.com/TED-H-com/multi-ai-chat-desktop/pull/39) und [#40](https://github.com/TED-H-com/multi-ai-chat-desktop/pull/40); sowie das Transkript in voller Breite mit scrollgekoppeltem Anbieterfokus in [#51](https://github.com/TED-H-com/multi-ai-chat-desktop/pull/51).
+- [CE Lin (`@ChingEnLin`)](https://github.com/ChingEnLin) lieferte in [#41](https://github.com/TED-H-com/multi-ai-chat-desktop/issues/41) den Bericht zum Anbieterstatus und trug in [#42](https://github.com/TED-H-com/multi-ai-chat-desktop/pull/42) Adapter-Korrekturen für ChatGPT, Gemini und Grok bei.
+- Nutzerinnen und Nutzer unter Windows und macOS teilten reproduzierbare Berichte und bereinigte Debug-Protokolle, die Paketierung für den Erststart, Anbieterautomatisierung, Sitzungskontinuität und Release-Prüfung verbessert haben.
 
-Issues und Pull Requests innerhalb des eingefrorenen Wartungsumfangs sind willkommen. Für reproduzierbare Nicht-Sicherheitsfehler und Wartungsfragen nutze [GitHub Issues](https://github.com/TED-H-com/multi-ai-chat-desktop/issues).
+Issues und Pull Requests sind im Rahmen des eingefrorenen Wartungsumfangs willkommen. Bitte nutze [GitHub Issues](https://github.com/TED-H-com/multi-ai-chat-desktop/issues) für reproduzierbare Fehler ohne Sicherheitsbezug und für Wartungsfragen.
