@@ -38,6 +38,7 @@ export const zhTW: Record<I18nKey, string> = {
   'connection.noWebview': '開啟',
   'connection.adapterBroken': '需要修復',
   'connection.degraded': '連線異常',
+  'connection.retrying': '供應商狀態可能尚未更新，正在重新連線…',
   'connection.needsLogin': '請登入',
   'connection.thinking': '思考中',
   'connection.stale': '狀態過期',

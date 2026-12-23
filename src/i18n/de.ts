@@ -44,6 +44,7 @@ export const de: Record<I18nKey, string> = {
   'connection.noWebview': 'Öffnen',
   'connection.adapterBroken': 'Reparatur nötig',
   'connection.degraded': 'Verbindungsproblem',
+  'connection.retrying': 'Der Anbieterstatus ist möglicherweise veraltet. Die Verbindung wird erneut hergestellt…',
   'connection.needsLogin': 'Anmelden',
   'connection.thinking': 'Denkt nach',
   'connection.stale': 'Wird geprüft…',

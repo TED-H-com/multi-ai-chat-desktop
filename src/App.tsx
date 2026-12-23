@@ -50,6 +50,7 @@ import {
   ProviderSessionResetError,
   type ActiveProviderResponse,
 } from './ui/conversationContinuity';
+import { createConnectionStartup } from './ui/connectionStartup';
 import { FocusPane, type CenterSurface } from './ui/FocusPane';
 import { InputBar } from './ui/InputBar';
 import { MarkdownText } from './ui/MarkdownText';
@@ -319,6 +320,7 @@ export default function App() {
   const [appSettings, setAppSettings] = useState<AppSettings>(() => defaultSettings());
   const [settingsLoaded, setSettingsLoaded] = useState(false);
   const [initialRestoreComplete, setInitialRestoreComplete] = useState(false);
+  const [connectionRetrying, setConnectionRetrying] = useState(false);
   const [connectionSnapshotLoaded, setConnectionSnapshotLoaded] = useState(false);
   const [focusPaneWidth, setFocusPaneWidth] = useState(() => defaultSettings().focusPaneWidth);
   const [stageExpanded, setStageExpanded] = useState(false);
@@ -787,35 +789,34 @@ export default function App() {
     };
 
     let disposed = false;
-    let cleanupPull: (() => void) | undefined;
-    let cleanupUpdates: (() => void) | undefined;
-    let cleanupBridge: (() => void) | undefined;
-
-    void startBridgePull().then((cleanup) => {
-      if (disposed) cleanup();
-      else cleanupPull = cleanup;
-    });
-    void host.connections.get().then((snapshot) => {
-      if (disposed) return;
-      const mergedSnapshot = snapshot.map((state) => mergePullBridgeState(state, pullBridge.current.get(state.provider)));
-      for (const state of mergedSnapshot) recordEventLog(eventFromProviderState(state, 'snapshot'));
-      setStates((current) => ({
-        ...current,
-        ...Object.fromEntries(mergedSnapshot.map((state) => [state.provider, state])),
-      }));
-      setConnectionSnapshotLoaded(true);
-    });
-    void host.connections.onUpdate((state) => {
-      const merged = mergePullBridgeState(state, pullBridge.current.get(state.provider));
-      recordEventLog(eventFromProviderState(merged));
-      setStates((current) => ({ ...current, [state.provider]: merged }));
-    }).then((cleanup) => {
-      if (disposed) cleanup();
-      else cleanupUpdates = cleanup;
-    });
-    void host.bridge.onMessage(handleBridgeMessage).then((cleanup) => {
-      if (disposed) cleanup();
-      else cleanupBridge = cleanup;
+    const { initialize, dispose } = createConnectionStartup(setConnectionRetrying);
+    initialize(startBridgePull);
+    initialize(() => host.bridge.onMessage(handleBridgeMessage));
+    initialize(async () => {
+      // Listen before taking the snapshot so a change during recovery cannot be missed.
+      const updated = new Set<AIProvider>();
+      const cleanup = await host.connections.onUpdate((state) => {
+        if (disposed) return;
+        updated.add(state.provider);
+        const merged = mergePullBridgeState(state, pullBridge.current.get(state.provider));
+        recordEventLog(eventFromProviderState(merged));
+        setStates((current) => ({ ...current, [state.provider]: merged }));
+      });
+      if (!disposed) initialize(async () => {
+        updated.clear();
+        const snapshot = await host.connections.get();
+        if (disposed) return;
+        const mergedSnapshot = snapshot
+          .filter((state) => !updated.has(state.provider))
+          .map((state) => mergePullBridgeState(state, pullBridge.current.get(state.provider)));
+        for (const state of mergedSnapshot) recordEventLog(eventFromProviderState(state, 'snapshot'));
+        setStates((current) => ({
+          ...current,
+          ...Object.fromEntries(mergedSnapshot.map((state) => [state.provider, state])),
+        }));
+        setConnectionSnapshotLoaded(true);
+      });
+      return cleanup;
     });
     const cleanupTimeout = onStepTimeoutEvent((event) => {
       recordEventLog(eventFromStepTimeout(event));
@@ -824,9 +825,7 @@ export default function App() {
 
     return () => {
       disposed = true;
-      cleanupPull?.();
-      cleanupUpdates?.();
-      cleanupBridge?.();
+      dispose();
       cleanupTimeout();
     };
   }, [setCenterSurfaceMode, setManualFocusLock]);
@@ -2146,6 +2145,11 @@ export default function App() {
               onReplay={sessionCheckpointNotice.replaySnapshot ? replayStartupSessionCheckpoint : undefined}
               locale={locale}
             />
+          ) : null}
+          {connectionRetrying ? (
+            <div role="alert" className="mt-3 border border-amber-500 px-3 py-2 text-xs">
+              {translate('connection.retrying')}
+            </div>
           ) : null}
           {!historySaved ? (
             <div role="alert" className="mt-3 border border-amber-500 px-3 py-2 text-xs">

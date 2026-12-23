@@ -98,3 +98,48 @@ it('keeps opening an unopened provider and warns if its presentation cannot be s
   expect(app.render().alerts).toContain(t('settings.saveFailed', 'en'));
   app.unmount();
 });
+
+it('retries failed connection updates, resyncs missed changes and cleans up once', async () => {
+  const stop = vi.fn();
+  const subscribe = vi.mocked(host.connections.onUpdate)
+    .mockRejectedValueOnce(new Error('listener unavailable'))
+    .mockResolvedValue(stop);
+  const app = mountApp();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(app.render().alerts).toHaveLength(1);
+  const state = { ...app.render().focus.states.chatgpt, webview: 'loaded' as const, login: 'logged_in' as const };
+  vi.mocked(host.connections.get).mockResolvedValue([state]);
+  await vi.advanceTimersByTimeAsync(1000);
+  expect(subscribe).toHaveBeenCalledTimes(2);
+  expect(app.render().alerts).toHaveLength(0);
+  expect(app.render().focus.states.chatgpt.login).toBe('logged_in');
+  subscribe.mock.calls[1][0]({ ...state, login: 'logged_out' });
+  expect(app.render().focus.states.chatgpt.login).toBe('logged_out');
+  app.unmount();
+  expect(stop).toHaveBeenCalledTimes(1);
+});
+
+it('keeps live updates while retrying the initial snapshot and cancels retry on unmount', async () => {
+  vi.mocked(host.connections.get).mockRejectedValue(new Error('snapshot unavailable'));
+  const app = mountApp();
+  await vi.advanceTimersByTimeAsync(1000);
+  expect(host.connections.get).toHaveBeenCalledTimes(2);
+  expect(host.connections.onUpdate).toHaveBeenCalledTimes(1);
+  expect(app.render().alerts).toHaveLength(1);
+  app.unmount();
+  await vi.advanceTimersByTimeAsync(5000);
+  expect(host.connections.get).toHaveBeenCalledTimes(2);
+});
+
+it('retains a login change that arrives while the snapshot is in flight', async () => {
+  let resolve!: (snapshot: Awaited<ReturnType<typeof host.connections.get>>) => void;
+  vi.mocked(host.connections.get).mockReturnValue(new Promise((done) => { resolve = done; }));
+  const app = mountApp();
+  await vi.advanceTimersByTimeAsync(0);
+  const before = app.render().focus.states.chatgpt;
+  vi.mocked(host.connections.onUpdate).mock.calls[0][0]({ ...before, login: 'logged_in' });
+  resolve([before]);
+  await vi.advanceTimersByTimeAsync(0);
+  expect(app.render().focus.states.chatgpt.login).toBe('logged_in');
+  app.unmount();
+});

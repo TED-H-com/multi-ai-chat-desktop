@@ -36,6 +36,7 @@ export const I18N_KEYS = [
   'connection.noWebview',
   'connection.adapterBroken',
   'connection.degraded',
+  'connection.retrying',
   'connection.needsLogin',
   'connection.thinking',
   'connection.stale',

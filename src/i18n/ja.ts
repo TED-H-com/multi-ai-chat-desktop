@@ -44,6 +44,7 @@ export const ja: Record<I18nKey, string> = {
   'connection.noWebview': '開く',
   'connection.adapterBroken': '修復が必要',
   'connection.degraded': '接続に問題があります',
+  'connection.retrying': 'プロバイダーの状態が古い可能性があります。再接続しています…',
   'connection.needsLogin': 'ログイン',
   'connection.thinking': '思考中',
   'connection.stale': '確認中…',

@@ -44,6 +44,7 @@ export const en: Record<I18nKey, string> = {
   'connection.noWebview': 'Open',
   'connection.adapterBroken': 'Needs repair',
   'connection.degraded': 'Connection issue',
+  'connection.retrying': 'Provider status may be out of date. Retrying the connection…',
   'connection.needsLogin': 'Sign in',
   'connection.thinking': 'Thinking',
   'connection.stale': 'Checking…',
