@@ -18,7 +18,11 @@ import { DEFAULT_CONSULT_ROLES, DEFAULT_FREE_TARGET_PROVIDERS } from '../../shar
 import { host } from '../host';
 import { t } from '../i18n/t';
 import { FocusPane } from '../ui/FocusPane';
+import * as presentationCommands from '../ui/presentationCommands';
+import { ReportPreviewDialog } from '../ui/ReportPreviewDialog';
+import * as reportBroken from '../ui/reportBroken';
 import { defaultSettings } from '../ui/settingsModel';
+import * as overlay from '../ui/useOverlayGuard';
 
 vi.mock('react', async (importOriginal) => ({
   ...await importOriginal<typeof import('react')>(),
@@ -94,6 +98,7 @@ function mountApp() {
       let focus!: ComponentProps<typeof FocusPane>;
       let input!: ComponentProps<typeof InputBar>;
       let replay!: ComponentProps<typeof ReplayPanel>;
+      let report: ComponentProps<typeof ReportPreviewDialog> | undefined;
       let exportMarkdown!: () => void;
       const headerLabels: ReactNode[] = [];
       let sidebar!: ComponentProps<typeof ConversationSidebar>;
@@ -103,6 +108,7 @@ function mountApp() {
         if (node.type === FocusPane) focus = node.props as ComponentProps<typeof FocusPane>;
         if (node.type === InputBar) input = node.props as typeof input;
         if (node.type === ReplayPanel) replay = node.props as typeof replay;
+        if (node.type === ReportPreviewDialog) report = node.props as typeof report;
         if (node.type === 'button' && node.props.children === t('header.exportMarkdown', 'en')) {
           exportMarkdown = (node.props as { onClick: () => void }).onClick;
         }
@@ -120,7 +126,7 @@ function mountApp() {
       for (const [effect, deps] of effects.mock.calls) {
         if (deps?.length === 1 && deps[0] === focus.states) effect();
       }
-      return { focus, alerts, statuses, input, sidebar, messages, replay, exportMarkdown, headerLabels };
+      return { focus, alerts, statuses, input, sidebar, messages, replay, report, exportMarkdown, headerLabels };
     },
   };
 }
@@ -133,6 +139,103 @@ it('keeps opening an unopened provider and warns if its presentation cannot be s
   expect(host.provider.open).toHaveBeenCalledWith('chatgpt', expect.anything());
   expect(app.render().focus.centeredProvider).toBe('chatgpt');
   expect(app.render().alerts).toContain(t('settings.saveFailed', 'en'));
+  app.unmount();
+});
+
+// Run the real overlay guard's open effect and its cleanup on changes after mount.
+function runOverlayGuardEffects() {
+  const { useOverlayGuard } = overlay;
+  let close: (() => void) | undefined;
+  vi.spyOn(overlay, 'useOverlayGuard').mockImplementation((open, providers) => {
+    vi.mocked(useEffect).mockImplementationOnce((effect) => {
+      if (open === Boolean(close)) return;
+      close?.();
+      close = effect() || undefined;
+    });
+    useOverlayGuard(open, providers);
+  });
+}
+
+it('hides only the centered real page while the provider menu is open and restores it on close', async () => {
+  const hide = vi.spyOn(host.provider, 'hide').mockResolvedValue(undefined);
+  const show = vi.spyOn(host.provider, 'show').mockResolvedValue(undefined);
+  vi.mocked(host.connections.get).mockResolvedValue(DEFAULT_FREE_TARGET_PROVIDERS.map((provider) => ({
+    provider, webview: 'loaded', login: 'logged_in', dom: 'ready', thinking: false, lastStatusAt: 1,
+  })));
+  const app = mountApp();
+  await vi.advanceTimersByTimeAsync(0);
+  await app.render().focus.changeProviderPresentation('claude', 'center');
+
+  runOverlayGuardEffects();
+
+  const { focus } = app.render();
+  focus.onMoreMenuOpenChange!(true);
+  app.render();
+  focus.onMoreMenuOpenChange!(false);
+  app.render();
+  expect(hide).not.toHaveBeenCalled();
+  expect(show).not.toHaveBeenCalled();
+
+  vi.spyOn(presentationCommands, 'applyPresentationTransitionCommand').mockResolvedValue(undefined);
+  focus.setCenterStageRef({ getBoundingClientRect: () => ({ width: 480, height: 320 }) } as HTMLDivElement);
+  focus.onEnlargeCenter();
+  await vi.advanceTimersByTimeAsync(0);
+  const native = app.render().focus;
+  expect(native.centerSurface).toBe('native');
+  native.onMoreMenuOpenChange!(true);
+  app.render();
+  expect(hide.mock.calls).toEqual([['claude']]);
+  expect(show).not.toHaveBeenCalled();
+  native.onMoreMenuOpenChange!(false);
+  app.render();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(show.mock.calls).toEqual([['claude']]);
+  app.unmount();
+});
+
+it('keeps the real page hidden from the provider menu until the report preview closes', async () => {
+  const hide = vi.spyOn(host.provider, 'hide').mockResolvedValue(undefined);
+  const show = vi.spyOn(host.provider, 'show').mockResolvedValue(undefined);
+  vi.mocked(host.connections.get).mockResolvedValue(DEFAULT_FREE_TARGET_PROVIDERS.map((provider) => ({
+    provider, webview: 'loaded', login: 'logged_in', dom: 'ready', thinking: false, lastStatusAt: 1,
+  })));
+  let finishReport!: (reply: reportBroken.ReportReply) => void;
+  vi.spyOn(host.adapter, 'reportBroken').mockReturnValue(new Promise((resolve) => { finishReport = resolve; }));
+  vi.spyOn(reportBroken, 'parseReportDigest').mockReturnValue({ provider: 'claude' } as reportBroken.ReportDigest);
+  vi.spyOn(reportBroken, 'formatReportBody').mockReturnValue('report body');
+  const app = mountApp();
+  await vi.advanceTimersByTimeAsync(0);
+  await app.render().focus.changeProviderPresentation('claude', 'center');
+  runOverlayGuardEffects();
+  vi.spyOn(presentationCommands, 'applyPresentationTransitionCommand').mockResolvedValue(undefined);
+  const { focus } = app.render();
+  focus.setCenterStageRef({ getBoundingClientRect: () => ({ width: 480, height: 320 }) } as HTMLDivElement);
+  focus.onEnlargeCenter();
+  await vi.advanceTimersByTimeAsync(0);
+  const native = app.render().focus;
+  expect(native.centerSurface).toBe('native');
+  native.onMoreMenuOpenChange!(true);
+  app.render();
+  expect(hide.mock.calls).toEqual([['claude']]);
+
+  // Choosing Report closes the menu and starts collecting the report in the same click.
+  const reporting = native.reportProvider('claude');
+  native.onMoreMenuOpenChange!(false);
+  app.render();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(show).not.toHaveBeenCalled();
+  finishReport({ raw: '{}', appVersion: '1.9.9', adapterVersion: 6, selectorCounts: [1, 1, 1, 1] });
+  await reporting;
+  const { report } = app.render();
+  expect(report?.preview.provider).toBe('claude');
+  await vi.advanceTimersByTimeAsync(0);
+  expect(show).not.toHaveBeenCalled();
+
+  report!.onCancel();
+  expect(app.render().report).toBeUndefined();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(hide.mock.calls).toEqual([['claude']]);
+  expect(show.mock.calls).toEqual([['claude']]);
   app.unmount();
 });
 

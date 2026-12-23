@@ -327,6 +327,7 @@ export default function App() {
   const [sessionCheckpointReplayBusy, setSessionCheckpointReplayBusy] = useState(false);
   const [reportPreview, setReportPreview] = useState<{ provider: AIProvider; digest: ReportDigest; body: string } | null>(null);
   const [reportBusy, setReportBusy] = useState(false);
+  const [moreMenuOpen, setMoreMenuOpen] = useState(false);
   const [adapterNotices, setAdapterNotices] = useState<AdapterNotice[]>([]);
   const adapterNotice = adapterNotices[0];
   const [sharing, setSharing] = useState(false);
@@ -441,7 +442,9 @@ export default function App() {
   const centerTextFinal = latestCenterBubble?.final === true;
 
   const overlayGuardOpen =
-    (Boolean(preflight) && !preflightLoginPending) || Boolean(stepTimeout?.timedOut) || settingsOpen || Boolean(reportPreview) || processTraceDetailOpen || messagesMaximized;
+    (Boolean(preflight) && !preflightLoginPending) || Boolean(stepTimeout?.timedOut) || settingsOpen ||
+    // Report closes the menu before its preview opens; stay guarded while the report is collected.
+    moreMenuOpen || reportBusy || Boolean(reportPreview) || processTraceDetailOpen || messagesMaximized;
   const manualFocusIdlePaused = Boolean(checkpoint) || Boolean(stepTimeout);
   overlayGuardOpenRef.current = overlayGuardOpen;
 
@@ -2166,6 +2169,7 @@ export default function App() {
               onFocusScroll={handleFocusPaneScroll}
               reportProvider={reportProvider}
               reportBusy={reportBusy}
+              onMoreMenuOpenChange={setMoreMenuOpen}
               processTrace={processTrace}
               onTraceDetailOpenChange={setProcessTraceDetailOpen}
               onChipClick={(provider) => {
