@@ -29,6 +29,7 @@ interface ReplayRunOptions {
 
 interface ReplayBlockState {
   reason: ReplayBlockReason;
+  options?: ReplayRunOptions;
   source: ReplaySource;
   detail?: unknown;
   preflight?: Extract<ReplayResult, { ok: false }>['preflight'];
@@ -142,7 +143,7 @@ export class ReplayPanel extends Component<ReplayPanelProps, ReplayPanelState> {
         return result;
       }
 
-      this.showBlockedResult(source, result);
+      this.showBlockedResult(source, result, options);
       return result;
     } catch (error) {
       this.updateState({
@@ -366,7 +367,7 @@ export class ReplayPanel extends Component<ReplayPanelProps, ReplayPanelState> {
             type="button"
             className="mt-3 border border-emerald-300 dark:border-emerald-700 px-3 py-1.5 text-emerald-700 dark:text-emerald-100 hover:bg-emerald-100 dark:hover:bg-emerald-950 disabled:cursor-not-allowed disabled:opacity-50"
             disabled={Boolean(busyKey)}
-            onClick={() => void this.startReplay(block.source, { replayWithCurrentGraph: true })}
+            onClick={() => void this.startReplay(block.source, { ...block.options, replayWithCurrentGraph: true })}
           >
             {this.t('replay.replayWithCurrentGraph')}
           </button>
@@ -471,15 +472,20 @@ export class ReplayPanel extends Component<ReplayPanelProps, ReplayPanelState> {
     return { snapshotId: source.snapshotId, checkpoint: source.checkpoint, question };
   }
 
-  private showBlockedResult(source: ReplaySource, result: Extract<ReplayResult, { ok: false }>): void {
+  private showBlockedResult(
+    source: ReplaySource,
+    result: Extract<ReplayResult, { ok: false }>,
+    options?: ReplayRunOptions,
+  ): void {
     this.updateState({
       block: {
         reason: result.blocked,
+        options: result.blocked === 'question-required' || result.blocked === 'graph-version-mismatch' ? options : undefined,
         source,
         detail: result.detail,
         preflight: result.preflight,
       },
-      question: result.blocked === 'question-required' ? this.state.question : '',
+      question: result.blocked === 'question-required' ? options?.question ?? '' : '',
     });
   }
 
@@ -487,7 +493,7 @@ export class ReplayPanel extends Component<ReplayPanelProps, ReplayPanelState> {
     event.preventDefault();
     const question = this.state.question.trim();
     if (!question) return;
-    void this.startReplay(block.source, { question });
+    void this.startReplay(block.source, { ...block.options, question });
   }
 
   private updateQuestion(event: ChangeEvent<HTMLInputElement>): void {

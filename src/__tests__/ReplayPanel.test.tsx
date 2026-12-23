@@ -201,6 +201,46 @@ describe('ReplayPanel', () => {
     );
   });
 
+  it('keeps graph approval with the same redacted snapshot through question entry', async () => {
+    const source = { kind: 'stored' as const, snapshotId: 'old' };
+    vi.mocked(replaySnapshot)
+      .mockResolvedValueOnce({ ok: false, blocked: 'graph-version-mismatch' })
+      .mockResolvedValueOnce({ ok: false, blocked: 'question-required' });
+    const panel = new ReplayPanel({});
+    await panel.startReplay(source);
+    propsOf(buttonWithText(panel.render(), t('replay.replayWithCurrentGraph', 'en'))).onClick?.();
+    await Promise.resolve();
+    propsOf(firstElement(panel.render(), (element) => element.type === 'input')).onChange?.({
+      target: { value: 'original question' },
+    });
+    propsOf(firstElement(panel.render(), (element) => element.type === 'form')).onSubmit?.({ preventDefault: vi.fn() });
+    expect(replaySnapshot).toHaveBeenNthCalledWith(3,
+      { snapshotId: 'old', question: 'original question' },
+      expect.objectContaining({ replayWithCurrentGraph: true }),
+    );
+    await Promise.resolve();
+    await panel.startReplay({ kind: 'stored', snapshotId: 'other' });
+    expect(replaySnapshot).toHaveBeenLastCalledWith(
+      { snapshotId: 'other' }, expect.objectContaining({ replayWithCurrentGraph: undefined }),
+    );
+  });
+
+  it('keeps a supplied question through graph approval without prefilling other snapshots', async () => {
+    vi.mocked(replaySnapshot).mockResolvedValueOnce({ ok: false, blocked: 'graph-version-mismatch' });
+    const panel = new ReplayPanel({});
+    await panel.startReplay({ kind: 'stored', snapshotId: 'old' }, { question: 'private question' });
+    propsOf(buttonWithText(panel.render(), t('replay.replayWithCurrentGraph', 'en'))).onClick?.();
+    expect(replaySnapshot).toHaveBeenLastCalledWith(
+      { snapshotId: 'old', question: 'private question' }, expect.objectContaining({ replayWithCurrentGraph: true }),
+    );
+    await Promise.resolve();
+    vi.mocked(replaySnapshot).mockResolvedValue({ ok: false, blocked: 'question-required' });
+    await panel.startReplay({ kind: 'stored', snapshotId: 'one' });
+    propsOf(firstElement(panel.render(), (element) => element.type === 'input')).onChange?.({ target: { value: 'private draft' } });
+    await panel.startReplay({ kind: 'stored', snapshotId: 'two' });
+    expect(panel.state.question).toBe('');
+  });
+
   it('does not settle another workflow when replay is blocked', async () => {
     vi.mocked(replaySnapshot).mockResolvedValueOnce({ ok: false, blocked: 'busy' });
     const onReplaySettled = vi.fn();
