@@ -1009,6 +1009,37 @@ describe('workflow engine', () => {
     expect(seen.filter((message) => message.action === 'ROLE_ASSIGNMENT')).toHaveLength(1);
   });
 
+  it('keeps the replacement waiter and active turns when a previous Stop finishes after the drain', async () => {
+    let failSend!: (error: Error) => void;
+    let finishStop!: () => void;
+    vi.mocked(host.provider.send).mockReturnValueOnce(new Promise<void>((_, reject) => { failSend = reject; }));
+    vi.mocked(host.provider.stop).mockReturnValueOnce(new Promise<void>((resolve) => { finishStop = resolve; }));
+    handleTitleMessage({ v: 1, provider: 'claude', action: 'STATUS_REPORT', bootId: 'same', transport: 'title' });
+    const first = sendAndWait('claude', 'old', 1).catch((error: unknown) => error);
+    const cleanup = tearDownWaiters(['claude'], { stopClick: true });
+    failSend(new Error('previous dispatch failed'));
+    await first;
+
+    // Another run can reuse turn 1 on this document while the Stop callback is outstanding.
+    const next = sendAndWait('claude', 'replacement', 1).catch((error: unknown) => error);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(host.provider.evalWithCallback).toHaveBeenCalledOnce();
+    expect(hasWaiter('claude', 1)).toBe(true);
+    const peer = reserveTurn('gemini');
+    finishStop();
+    await cleanup;
+    expect(hasWaiter('claude', 1)).toBe(true);
+    expect(getActiveTurn('claude')).toBe(1);
+    expect(getActiveTurn('gemini')).toBe(peer);
+    expect(getInFlightProviders()).toEqual(['claude']);
+    vi.mocked(host.provider.evalWithCallback).mockResolvedValueOnce(JSON.stringify([
+      { ...done('claude', 'new answer'), bootId: 'same', mid: 1 },
+    ]));
+    await vi.advanceTimersByTimeAsync(POLL_PULL_MS);
+    expect(await next).toEqual({ response: 'new answer', turn: 1 });
+    expect(getInFlightProviders()).toEqual([]);
+  });
+
   it('teardown bumps the turn epoch and clears active turns', async () => {
     const firstTurn = reserveTurn('chatgpt');
     expect(getActiveTurn('chatgpt')).toBe(firstTurn);
