@@ -133,6 +133,19 @@ describe('ReplayPanel', () => {
     await vi.waitFor(() => expect(host.snapshot.delete).toHaveBeenCalledWith('snapshot-new'));
   });
 
+  it('identifies an oversized file and lets the user delete it without loading it', async () => {
+    vi.mocked(host.snapshot.list).mockResolvedValue([{ id: 'snapshot-large', oversized: true }]);
+    const panel = new ReplayPanel({});
+    await panel.refreshStoredSnapshots();
+    const tree = panel.render();
+    expect(textOf(tree)).toContain('snapshot-large');
+    expect(textOf(tree)).toContain('64 MiB');
+    expect(propsOf(buttonWithText(tree, t('replay.replay', 'en'))).disabled).toBe(true);
+    propsOf(buttonWithText(tree, t('replay.delete', 'en'))).onClick?.();
+    await vi.waitFor(() => expect(host.snapshot.delete).toHaveBeenCalledWith('snapshot-large'));
+    expect(host.snapshot.load).not.toHaveBeenCalled();
+  });
+
   it('asks for the original question and re-invokes replay with the supplied question', async () => {
     const snapshot = buildSnapshot();
     vi.mocked(getLastSnapshot).mockReturnValue(snapshot);

@@ -8,6 +8,7 @@ import type { AdapterNotice, ReportReply } from '../ui/reportBroken';
 export interface StoredSnapshotInfo {
   id: string;
   graphId?: string;
+  oversized?: boolean;
   createdAt?: string;
   completedAt?: string;
 }

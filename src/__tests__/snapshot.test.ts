@@ -512,6 +512,19 @@ describe('workflow execution snapshots', () => {
     expect(snapshotJson).not.toContain('chatgpt-answer');
   });
 
+  it('notifies the caller when a snapshot exceeds the host limit without failing the run', async () => {
+    vi.mocked(host.provider.send).mockImplementation(async (provider) => {
+      publishBridgeMessage(done(provider, `${provider}-answer`));
+    });
+    vi.mocked(host.snapshot.save).mockRejectedValueOnce('snapshot-too-large');
+    const onSnapshotSaveFailed = vi.fn();
+    await expect(runWorkflow({
+      text: 'private question', mode: 'free', targets: ['chatgpt'],
+      snapshotPersistence: true, onSnapshotSaveFailed,
+    })).resolves.toEqual({ ok: true });
+    expect(onSnapshotSaveFailed).toHaveBeenCalledWith('too-large');
+  });
+
   it('keeps the workflow successful and records an event when snapshot save fails', async () => {
     vi.mocked(host.provider.send).mockImplementation(async (provider) => {
       publishBridgeMessage(done(provider, `${provider}-answer`));

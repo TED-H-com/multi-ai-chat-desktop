@@ -10,6 +10,8 @@ const SNAPSHOT_CAP: usize = 64 * 1024 * 1024;
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SnapshotListEntry {
     pub id: String,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub oversized: bool,
     #[serde(rename = "graphId", skip_serializing_if = "Option::is_none")]
     pub graph_id: Option<String>,
     #[serde(rename = "createdAt", skip_serializing_if = "Option::is_none")]
@@ -86,7 +88,9 @@ fn save_snapshot_to_dir(
     retention: usize,
 ) -> Result<(), String> {
     let path = snapshot_path(dir, snapshot_id)?;
-    crate::settings::check_write_size(snapshot_json.as_bytes(), SNAPSHOT_CAP)?;
+    if snapshot_json.len() > SNAPSHOT_CAP {
+        return Err("snapshot-too-large".into());
+    }
     crate::settings::write_atomic(&path, snapshot_json.as_bytes())?;
     prune_snapshots(dir, retention)
 }
@@ -104,7 +108,23 @@ fn list_snapshots_in_dir(dir: &Path) -> Result<Vec<SnapshotListEntry>, String> {
     for file in files.into_iter().take(SNAPSHOT_RETENTION) {
         match crate::settings::read_bounded(&file.path, SNAPSHOT_CAP) {
             Ok(text) => entries.push(snapshot_list_entry(file.id, &text)),
-            Err(error) if error.kind() == std::io::ErrorKind::InvalidData => continue,
+            Err(error) if error.kind() == std::io::ErrorKind::InvalidData => {
+                // Keep older full-local records discoverable and deletable without
+                // reading their bodies. Invalid UTF-8 alone is not a size error.
+                if file
+                    .path
+                    .metadata()
+                    .is_ok_and(|m| m.len() > SNAPSHOT_CAP as u64)
+                {
+                    entries.push(SnapshotListEntry {
+                        id: file.id,
+                        oversized: true,
+                        graph_id: None,
+                        created_at: None,
+                        completed_at: None,
+                    });
+                }
+            }
             Err(error) => return Err(error.to_string()),
         }
     }
@@ -220,6 +240,7 @@ fn snapshot_list_entry(id: String, snapshot_json: &str) -> SnapshotListEntry {
     let short = |value: &String| value.len() <= 4096;
     SnapshotListEntry {
         id,
+        oversized: false,
         graph_id: parsed.graph_id.filter(short),
         created_at: parsed.created_at.filter(short),
         completed_at: parsed.completed_at.filter(short),
@@ -264,6 +285,7 @@ mod tests {
             list_snapshots_in_dir(&dir).expect("list snapshots"),
             vec![SnapshotListEntry {
                 id: "snap-1".to_string(),
+                oversized: false,
                 graph_id: Some("debate".to_string()),
                 created_at: Some("2026-07-06T01:00:00.000Z".to_string()),
                 completed_at: Some("2026-07-06T01:01:00.000Z".to_string()),
@@ -290,10 +312,36 @@ mod tests {
             .unwrap();
         let list = list_snapshots_in_dir(&dir).unwrap();
         let loaded = load_snapshot_from_dir(&dir, "large");
+        delete_snapshot_from_dir(&dir, "large").unwrap();
+        assert!(!path.exists());
         std::fs::remove_dir_all(dir).unwrap();
         assert!(loaded.is_err());
-        assert_eq!(list.len(), 1);
-        assert_eq!(list[0].id, "ok");
+        assert_eq!(list.len(), 2);
+        assert!(list.iter().any(|entry| entry.id == "ok"));
+        let large = list.iter().find(|entry| entry.id == "large").unwrap();
+        assert_eq!(
+            serde_json::to_value(large).unwrap(),
+            json!({"id":"large","oversized":true})
+        );
+    }
+
+    #[test]
+    fn oversized_save_reports_the_limit_without_replacing_a_snapshot() {
+        let dir = unique_dir("oversized-save");
+        save_snapshot_to_dir(&dir, "ok", "{}", SNAPSHOT_RETENTION).unwrap();
+        let err = save_snapshot_to_dir(
+            &dir,
+            "ok",
+            &" ".repeat(SNAPSHOT_CAP + 1),
+            SNAPSHOT_RETENTION,
+        )
+        .unwrap_err();
+        assert_eq!(
+            load_snapshot_from_dir(&dir, "ok").unwrap().as_deref(),
+            Some("{}")
+        );
+        std::fs::remove_dir_all(dir).unwrap();
+        assert_eq!(err, "snapshot-too-large");
     }
 
     #[test]

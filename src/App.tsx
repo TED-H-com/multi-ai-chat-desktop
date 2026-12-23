@@ -1484,6 +1484,11 @@ export default function App() {
     setMessages((current) => [...current, message]);
   }, []);
 
+  const onSnapshotSaveFailed = useCallback((reason: 'too-large' | 'write-failed') => {
+    const key = reason === 'too-large' ? 'replay.saveTooLarge' : 'replay.saveFailed';
+    setShareNotice({ kind: 'error', text: translateKey(key, localeRef.current) });
+  }, []);
+
   const executeSend = async (trimmed: string, preparedWorkflowTargets?: AIProvider[]) => {
     if (!trimmed) return;
     const brainstorm = presetId === 'brainstorm';
@@ -1530,6 +1535,7 @@ export default function App() {
           snapshotOriginRef.current = { snapshotId: recordedId, sessionId: activeSessionId, messageId: `user-${snapshotId}` };
         },
         snapshotPersistence: snapshotSettings.snapshotPersistence,
+        onSnapshotSaveFailed,
         snapshotRedactionTier: snapshotSettings.snapshotRedactionTier,
         responseLanguagePolicy: createResponseLanguagePolicy(snapshotSettings.responseLanguage, localeRef.current),
       });
@@ -1945,8 +1951,9 @@ export default function App() {
     return persistSnapshotIfEnabled(snapshot, {
       enabled: snapshotSettings.snapshotPersistence,
       tier: snapshotSettings.snapshotRedactionTier,
+      onFailure: onSnapshotSaveFailed,
     });
-  }, []);
+  }, [onSnapshotSaveFailed]);
 
   const prepareReplay: PrepareReplay = async (snapshot, question, participants) => {
     const matches = await matchesReplayConversation(snapshot, question, activeSessionId, messages, sessions);

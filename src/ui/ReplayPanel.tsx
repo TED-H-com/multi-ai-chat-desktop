@@ -269,14 +269,18 @@ export class ReplayPanel extends Component<ReplayPanelProps, ReplayPanelState> {
                   return (
                     <div key={snapshot.id} className="grid gap-2 p-2 text-xs sm:grid-cols-[minmax(0,1fr)_auto] sm:items-center">
                       <div className="min-w-0">
-                        <div className="truncate font-medium text-zinc-900 dark:text-zinc-100">{snapshot.graphId ?? this.t('replay.unknownGraph')}</div>
-                        <div className="truncate text-zinc-500 dark:text-zinc-500">{localTime(snapshot.createdAt, this.locale()) ?? this.t('replay.createdTimeUnknown')}</div>
+                        <div className="truncate font-medium text-zinc-900 dark:text-zinc-100">{snapshot.oversized ? snapshot.id : snapshot.graphId ?? this.t('replay.unknownGraph')}</div>
+                        {snapshot.oversized ? (
+                          <div className="text-red-800 dark:text-red-200">{this.t('replay.oversized')}</div>
+                        ) : (
+                          <div className="truncate text-zinc-500 dark:text-zinc-500">{localTime(snapshot.createdAt, this.locale()) ?? this.t('replay.createdTimeUnknown')}</div>
+                        )}
                       </div>
                       <div className="flex gap-2">
                         <button
                           type="button"
                           className="border border-emerald-300 dark:border-emerald-700 px-2 py-1 text-emerald-700 dark:text-emerald-100 hover:bg-emerald-100 dark:hover:bg-emerald-950 disabled:cursor-not-allowed disabled:opacity-50"
-                          disabled={Boolean(busyKey)}
+                          disabled={Boolean(busyKey) || snapshot.oversized}
                           onClick={() => void this.startReplay(replaySource)}
                         >
                           {this.t('replay.replay')}

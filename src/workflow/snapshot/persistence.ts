@@ -8,6 +8,7 @@ export interface SnapshotPersistenceOptions {
   enabled?: boolean;
   tier?: SnapshotRedactionTier;
   context?: string;
+  onFailure?: (reason: 'too-large' | 'write-failed') => void;
 }
 
 export async function persistSnapshotIfEnabled(
@@ -21,5 +22,6 @@ export async function persistSnapshotIfEnabled(
     await host.snapshot.save(redacted.snapshotId, JSON.stringify(redacted));
   } catch (reason) {
     recordEventLog(eventFromSnapshotPersistenceFailure(snapshot.snapshotId, reason));
+    options.onFailure?.(reason === 'snapshot-too-large' ? 'too-large' : 'write-failed');
   }
 }

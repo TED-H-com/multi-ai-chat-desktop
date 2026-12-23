@@ -13,7 +13,7 @@ import { prepareWorkflowRun } from './runtime';
 import type { ResponseLanguagePolicy } from './responseLanguage';
 import { isProviderPageReloadedError } from './providerResponse';
 import { isSendable } from './sendability';
-import { persistSnapshotIfEnabled } from './snapshot/persistence';
+import { persistSnapshotIfEnabled, type SnapshotPersistenceOptions } from './snapshot/persistence';
 import type { SnapshotRedactionTier } from './snapshot/types';
 import { tearDownWaiters } from './teardown';
 import { cancelPendingStepTimeoutAction } from './stepTimeout';
@@ -31,6 +31,7 @@ export interface RunWorkflowParams {
   locale?: Locale;
   snapshotId?: string;
   snapshotPersistence?: boolean;
+  onSnapshotSaveFailed?: SnapshotPersistenceOptions['onFailure'];
   snapshotRedactionTier?: SnapshotRedactionTier;
   onSnapshotRecorded?: (snapshotId: string) => void;
   responseLanguagePolicy?: ResponseLanguagePolicy;
@@ -74,12 +75,14 @@ async function runPreparedWorkflow({
   locale,
   snapshotId,
   snapshotPersistence,
+  onSnapshotSaveFailed,
   snapshotRedactionTier,
   onSnapshotRecorded,
   responseLanguagePolicy,
 }: RunWorkflowParams): Promise<RunWorkflowResult> {
   const snapshotOptions = {
     enabled: snapshotPersistence,
+    onFailure: onSnapshotSaveFailed,
     tier: snapshotRedactionTier,
     context,
   };
