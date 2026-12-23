@@ -85,15 +85,15 @@ function effectiveAdapter(config: AdapterConfig): AdapterConfig {
       loginDetectors: [...hydrated, ...config.loginDetectors],
     };
   }
-  if (config.provider === 'claude' && config.adapterVersion === 5) {
-    return {
-      ...config,
-      responseSelectors: [
-        ...config.responseSelectors,
-        '[data-testid="assistant-message"] [data-transcript-engine-root]',
-        '[data-testid="assistant-message"] [data-perf-reply-text]',
-      ],
-    };
+  // Adapter v6 names the transcript body but not the bare reply-text body: the v1.9.8 engine reads
+  // the last match, so that selector would cut a transcript reply down to its last fragment there.
+  // This engine reads each reply from its outermost match, so it can add both.
+  if (config.provider === 'claude' && [5, 6].includes(config.adapterVersion)) {
+    const bodies = [
+      '[data-testid="assistant-message"] [data-transcript-engine-root]',
+      '[data-testid="assistant-message"] [data-perf-reply-text]',
+    ].filter((selector) => !config.responseSelectors.includes(selector));
+    return { ...config, responseSelectors: [...config.responseSelectors, ...bodies] };
   }
   return config;
 }
