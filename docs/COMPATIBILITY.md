@@ -1,8 +1,8 @@
 # Compatibility and Smoke-Test Matrix / 相容性與人工測試矩陣
 
-## 2026-12-23 v1.9.9 release candidate
+## 2026-12-23 v1.9.9 release
 
-These checks cover the v1.9.9 source at `964744b`. Bundled adapters: ChatGPT v9, Claude v6, Gemini v2, Grok v8 and experimental Meta v3. Claude v6 is also published from `main/adapters` for installed v1.9.x apps. Open limitations are tracked in [#156](https://github.com/TED-H-com/multi-ai-chat-desktop/issues/156).
+These checks cover the v1.9.9 source at `964744b` and the published artifacts. The release is tagged at `69f0ffb`, which adds only the pinned Linux build image and documentation. Bundled adapters: ChatGPT v9, Claude v6, Gemini v2, Grok v8 and experimental Meta v3. Claude v6 is also published from `main/adapters` for installed v1.9.x apps. Open limitations are tracked in [#156](https://github.com/TED-H-com/multi-ai-chat-desktop/issues/156).
 
 | Path | Automated evidence | Live check still needed |
 | --- | --- | --- |
@@ -20,6 +20,18 @@ These checks cover the v1.9.9 source at `964744b`. Bundled adapters: ChatGPT v9,
 4. Timing, v1.9.8 engine against the v1.9.9 engine in headless Chromium on the same machine while other jobs were running: one observer pass after 100 finished replies were re-mounted took a median of 29.9 ms and 1.4 ms. One backup poll over a Claude page that re-mounted 200 earlier replies took 168.7 ms and 2.0 ms. Neither build relayed an old reply. The ratio is the result. The absolute times depend on machine load.
 5. Adapter refresh on an installed build: after `adapters/claude.json` v6 reached `main`, the published v1.9.8 Linux AppImage was started with an empty profile. It downloaded the file and stored it in its adapter cache, byte for byte equal to the repository file.
 6. Linux AppImage: v1.9.8 was built on Ubuntu 24.04, and its bundled libraries need glibc 2.38 or newer. On Ubuntu 26.04 (Mesa 26.0.8, libwayland 1.24.0) under Xvfb its control pane stays blank. The bundled `libwayland-client` lacks `wl_fixes_interface`, which the system's Mesa EGL library needs, and the WebKit page process stops. With `LD_PRELOAD=/usr/lib/x86_64-linux-gnu/libwayland-client.so.0` the control pane renders. The release workflow pins the Linux build to `ubuntu-24.04` so that the glibc baseline does not move with `ubuntu-latest`, which now means 26.04. A packaging change needs checks on older and newer distributions and is tracked in #156.
+7. Published artifacts, built from the `v1.9.9` tag by [release run 51311366567](https://github.com/TED-H-com/multi-ai-chat-desktop/actions/runs/51311366567): each platform job repeated `pnpm verify` (1,117 frontend and 22 agent tests) and the Rust unit tests (152 on Linux and macOS, 151 on Windows, where one Unix-only test does not apply). The four downloads match their GitHub digests and `SHA256SUMS.txt`. Every binary contains the engine, bootstrap and five adapters of the tagged commit. Windows versions are 1.9.9.0, and both macOS bundle versions are 1.9.9. CI verified the ad-hoc signature of the app inside the DMG. The minimum-system fields match v1.9.8: macOS 11.0 for the arm64 binary and Windows subsystem version 6.0. The AppImage's bundled libraries need glibc 2.38, as in v1.9.8.
+8. Starts of the published AppImage under Xvfb, without an account and without a GPU:
+
+   | System | glibc | Mesa | libwayland | Result |
+   | --- | --- | --- | --- | --- |
+   | Ubuntu 24.04.5 (container) | 2.39 | 25.2.8 | 1.22.0 | The control pane rendered. The four default provider pages loaded, on an empty profile and on a profile written by v1.9.8. |
+   | Debian 13 (container) | 2.41 | 25.0.7 | 1.23.1 | The control pane rendered. |
+   | Ubuntu 25.10 (container) | 2.42 | 25.2.8 | 1.24.0 | The control pane rendered, with and without the preload. |
+   | Debian 12 (container) | 2.36 | 22.3.6 | 1.21.0 | The app does not start, because `GLIBC_2.38` is missing. |
+   | Ubuntu 26.04.1 (host) | 2.43 | 26.0.8 | 1.24.0 | The window stayed blank without the preload. With it, the control pane rendered and the four provider pages loaded. |
+
+   The containers share the host kernel and have no desktop session. These are start results, not desktop reports.
 
 No signed-in provider session was exercised on any platform, and no manual Windows or Apple Silicon smoke test was run. The maintainer waived that gate for this release.
 
@@ -103,7 +115,7 @@ Claude adapter v5 adds a CDS assistant reply-body selector for [#130](https://gi
 |---|---|---|---|
 | Windows x64 | NSIS and portable builds; local development and packaged builds | Maintainer/user runs available | **Verified** |
 | macOS Apple Silicon | DMG builds in CI; embedded app is verified as ad-hoc signed | A `v1.0.1` user opened the app and logged into ChatGPT, Claude, and Gemini; Grok looped on Cloudflare verification | **Partially verified** |
-| Linux x86_64 | AppImage builds in CI with WebKitGTK dependencies | No maintainer desktop report yet | **CI-only** |
+| Linux x86_64 | AppImage builds in CI on Ubuntu 24.04 with WebKitGTK dependencies | No maintainer desktop report yet. The v1.9.9 AppImage started under Xvfb in Ubuntu 24.04, Debian 13 and Ubuntu 25.10 containers. Ubuntu 26.04 needs the `libwayland-client` preload described in the v1.9.9 section | **CI-only** |
 
 macOS remains ad-hoc signed, not Developer ID signed or notarized. The Apple Silicon report confirms that the documented first-launch exception works, but does not make the build warning-free. Current source leaves provider permission APIs untouched, permits Cloudflare's required `about:blank` / `about:srcdoc` documents, defers the automation bridge on any detected Cloudflare or hCaptcha security-check page, and never monkey-patches Grok's History API. A native Tauri title observer marks known Grok challenge titles as blocked and authorizes the delayed bridge only after a positive app-title event; an ambiguous document receives no automatic DOM probe or script evaluation. The v1.8.8 candidate instead offers an explicit stale-state reconnect that recreates the Grok child webview with its persistent profile after the guarded watchdog window. Automated tests cover this policy, but no new Apple Silicon end-user launch or provider-login smoke has been recorded for the v1.8.8 candidate. The macOS retest, especially confirmation that Grok leaves Cloudflare verification, remains **Pending**.
 
