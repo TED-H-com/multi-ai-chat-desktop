@@ -121,7 +121,8 @@ import { useOverlayGuard } from './ui/useOverlayGuard';
 import { buildMarkdown, exportFilename, matchingSnapshotForConversation, type SnapshotOrigin } from './ui/exportMarkdown';
 import { formatReportBody, parseReportDigest, type AdapterNotice, type ReportDigest } from './ui/reportBroken';
 import { persistSnapshotIfEnabled } from './workflow/snapshot/persistence';
-import { getLastSnapshot } from './workflow/snapshot/recorder';
+import { getCurrentSnapshot, getLastSnapshot } from './workflow/snapshot/recorder';
+import { onFirstDispatch } from './workflow/state';
 import { createLinkedSnapshotId, matchesReplayConversation, snapshotQuestionMessage } from './workflow/snapshot/conversation';
 import type { PrepareReplay, ReplayPlan } from './workflow/snapshot/replay';
 import type { ExecutionSnapshot } from './workflow/snapshot/types';
@@ -1491,13 +1492,21 @@ export default function App() {
 
   const appendWorkflowQuestion = useCallback((snapshot: Parameters<typeof snapshotQuestionMessage>[0]) => {
     const message = snapshotQuestionMessage(snapshot);
-    setMessages((current) => [...current, message]);
+    // Keep accepted questions visible, but out of restored prompts until dispatch.
+    setMessages((current) => [...current, { ...message, final: false }]);
   }, []);
 
   const onSnapshotSaveFailed = useCallback((reason: 'too-large' | 'write-failed') => {
     const key = reason === 'too-large' ? 'replay.saveTooLarge' : 'replay.saveFailed';
     setShareNotice({ kind: 'error', text: translateKey(key, localeRef.current) });
   }, []);
+
+  useEffect(() => onFirstDispatch(() => {
+    const snapshot = getCurrentSnapshot();
+    if (!snapshot) return;
+    const id = `user-${snapshot.snapshotId}`;
+    setMessages((current) => current.map((bubble) => bubble.id === id ? { ...bubble, final: true } : bubble));
+  }), []);
 
   const executeSend = async (trimmed: string, workflowTargets: AIProvider[] | undefined, isCurrent: () => boolean) => {
     const brainstorm = presetId === 'brainstorm';

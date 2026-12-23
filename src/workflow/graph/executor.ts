@@ -83,6 +83,7 @@ interface NodeRunResult {
 type RenderedPromptArg = string | number | HistoryItem[] | undefined;
 
 export interface ExecuteGraphOptions {
+  isCurrent?: () => boolean;
   appVersion?: string;
   snapshotId?: string;
   onSnapshotStart?: (snapshot: ExecutionSnapshot) => void;
@@ -133,8 +134,7 @@ export async function executeGraph(graph: WorkflowGraph, params: ExecuteGraphPar
       evaluateEdges(context);
     }
 
-    if (graph.onComplete?.status !== undefined) sendWorkflowStatus(graph.onComplete.status);
-    else sendWorkflowStatus('');
+    if (options.isCurrent?.() !== false) sendWorkflowStatus(graph.onComplete?.status ?? '');
     completedCleanly = true;
   } finally {
     const snapshot = completeSnapshot();

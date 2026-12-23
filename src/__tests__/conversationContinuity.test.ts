@@ -78,6 +78,16 @@ describe('conversation continuity', () => {
     expect(context?.length).toBeLessThanOrEqual(12_000);
   });
 
+  it('excludes unsent questions, system notices and plain errors from restored turns', () => {
+    const context = buildConversationReplayContext([
+      { role: 'user', content: 'regular question' },
+      { role: 'user', content: 'never sent', final: false },
+      { role: 'ai', provider: 'system', content: 'Local notice' },
+      { role: 'ai', provider: 'claude', content: 'Error: Workflow cancelled by user' },
+    ]);
+    expect(context).toBe('User:\nregular question');
+  });
+
   it('keeps the current question distinct from prior assistant context', () => {
     const prompt = questionWithConversationContext('What changed?', 'Claude:\nPrevious answer');
 

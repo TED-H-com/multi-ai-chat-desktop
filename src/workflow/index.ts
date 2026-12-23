@@ -54,12 +54,17 @@ export async function runWorkflow(params: RunWorkflowParams): Promise<RunWorkflo
   const unsubscribe = onBridgeMessage((message) => {
     if (message.action === 'CANCEL_WORKFLOW') cancelled = true;
   });
-  const run = await beginWorkflowRun().finally(unsubscribe);
+  const isCurrent = () => !cancelled && params.isCurrent?.() !== false;
   try {
-    if (cancelled || params.isCurrent?.() === false) return { ok: true };
-    return await runPreparedWorkflow(params);
+    const run = await beginWorkflowRun();
+    try {
+      if (!isCurrent()) return { ok: true };
+      return await runPreparedWorkflow({ ...params, isCurrent });
+    } finally {
+      run.finish();
+    }
   } finally {
-    run.finish();
+    unsubscribe();
   }
 }
 
@@ -94,6 +99,7 @@ async function runPreparedWorkflow({
     checkAborted();
     const graphOptions = {
       snapshotId,
+      isCurrent,
       onSnapshotComplete: (snapshot: Parameters<typeof persistSnapshotIfEnabled>[0]) => {
         onSnapshotRecorded?.(snapshot.snapshotId);
         return persistSnapshotIfEnabled(snapshot, snapshotOptions);
@@ -128,6 +134,8 @@ async function runPreparedWorkflow({
     return { ok: true };
   } catch (error) {
     await tearDownWaiters(getInFlightProviders(), { stopClick: true });
+    // Stop has already released the controls. A different session may be open.
+    if (isCurrent?.() === false) return { ok: true };
     emitSystemError(workflowFailureText(error, locale));
     sendWorkflowStatus('');
     return { ok: true };

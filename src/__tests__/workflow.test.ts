@@ -399,6 +399,20 @@ describe('workflow engine', () => {
     expect(getLastSnapshot()).toBeUndefined();
   });
 
+  it('emits no late system error or settlement after Stop during connection lookup', async () => {
+    let finish!: () => void;
+    vi.mocked(host.connections.get).mockReturnValueOnce(new Promise((resolve) => { finish = () => resolve([state('claude')]); }));
+    const run = runWorkflow({ mode: 'free', text: 'stopped' });
+    await vi.advanceTimersByTimeAsync(0);
+    publishBridgeMessage({ v: 1, action: 'CANCEL_WORKFLOW', transport: 'local' });
+    const late: BridgeMessage[] = [];
+    const unsubscribe = onBridgeMessage((message) => late.push(message));
+    finish();
+    await run;
+    unsubscribe();
+    expect(late).toEqual([]);
+  });
+
   it('checks cancellation before each Free dispatch even within the same batch', async () => {
     vi.mocked(host.provider.send).mockImplementation(async (provider) => {
       publishBridgeMessage({ v: 1, action: 'CANCEL_WORKFLOW', transport: 'local' });

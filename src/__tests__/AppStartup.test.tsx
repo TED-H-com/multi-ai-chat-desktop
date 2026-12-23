@@ -1,6 +1,10 @@
 import { Children, isValidElement, useEffect, useRef, useState, type ComponentProps, type ReactNode } from 'react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import App from '../App';
+import App, { ChatArea } from '../App';
+import { InputBar } from '../ui/InputBar';
+import { ConversationSidebar } from '../ui/ConversationSidebar';
+import { createConversationSession } from '../ui/conversationSessions';
+import { buildConversationReplayContext } from '../ui/conversationContinuity';
 import { publishBridgeMessage } from '../bridge/bus';
 import { host } from '../host';
 import { t } from '../i18n/t';
@@ -78,15 +82,27 @@ function mountApp() {
       const alerts: ReactNode[] = [];
       const statuses: ReactNode[] = [];
       let focus!: ComponentProps<typeof FocusPane>;
+      let input!: ComponentProps<typeof InputBar>;
+      let sidebar!: ComponentProps<typeof ConversationSidebar>;
+      let messages!: ComponentProps<typeof ChatArea>['messages'];
       function visit(node: ReactNode) {
         if (!isValidElement<{ children?: ReactNode; role?: string }>(node)) return;
         if (node.type === FocusPane) focus = node.props as ComponentProps<typeof FocusPane>;
+        if (node.type === InputBar) input = node.props as typeof input;
+        if (node.type === ConversationSidebar) sidebar = node.props as typeof sidebar;
+        if (node.type === ChatArea) messages = (node.props as ComponentProps<typeof ChatArea>).messages;
         if (node.props.role === 'alert') alerts.push(node.props.children);
         if (node.props.role === 'status') statuses.push(node.props.children);
         Children.forEach(node.props.children, visit);
       }
+      const effects = vi.mocked(useEffect);
+      effects.mockClear();
       visit(render());
-      return { focus, alerts, statuses };
+      // Synchronize the live provider ref for callbacks invoked after this render.
+      for (const [effect, deps] of effects.mock.calls) {
+        if (deps?.length === 1 && deps[0] === focus.states) effect();
+      }
+      return { focus, alerts, statuses, input, sidebar, messages };
     },
   };
 }
@@ -177,6 +193,46 @@ it.each(['side', 'center'] as const)('restores a saved Meta %s pane when its ref
   await vi.advanceTimersByTimeAsync(0);
   expect(host.provider.open).toHaveBeenCalledTimes(1);
   expect(host.provider.open).toHaveBeenCalledWith('meta', expect.anything());
+  app.unmount();
+});
+
+it('keeps a stopped question local across a switch and a follow-up to another provider', async () => {
+  const claude = {
+    provider: 'claude' as const, webview: 'loaded' as const, login: 'logged_in' as const,
+    dom: 'ready' as const, thinking: false, lastStatusAt: 1,
+  };
+  const gemini = { ...claude, provider: 'gemini' as const };
+  vi.mocked(host.connections.get).mockResolvedValue([claude]);
+  vi.spyOn(host.app, 'version').mockResolvedValue('test');
+  vi.spyOn(host.provider, 'newSession').mockResolvedValue(undefined);
+  const send = vi.spyOn(host.provider, 'send').mockImplementation(async (provider) => {
+    publishBridgeMessage({ v: 1, action: 'RESPONSE_DONE', provider, payload: 'answer', transport: 'pull' });
+  });
+  const app = mountApp();
+  await vi.advanceTimersByTimeAsync(0);
+  let finish!: () => void;
+  vi.mocked(host.connections.get).mockReturnValueOnce(new Promise((resolve) => { finish = () => resolve([claude]); }));
+  expect(await app.render().input.onSend('private draft')).toBe(true);
+  await vi.advanceTimersByTimeAsync(0);
+  app.render().input.onCancel();
+  const saved = createConversationSession({ id: 'saved', messages: app.render().messages });
+  expect(saved.messages.map((message) => message.content)).toEqual(['private draft']);
+  app.render().sidebar.onSelectSession(createConversationSession({ id: 'other' }));
+  finish();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(app.render().messages).toEqual([]);
+  expect(send).not.toHaveBeenCalled();
+
+  app.render().sidebar.onSelectSession(saved);
+  const update = vi.mocked(host.connections.onUpdate).mock.calls[0][0];
+  update({ ...claude, login: 'logged_out' });
+  update(gemini);
+  vi.mocked(host.connections.get).mockResolvedValue([gemini]);
+  expect(await app.render().input.onSend('follow up')).toBe(true);
+  await vi.advanceTimersByTimeAsync(0);
+  expect(send).toHaveBeenCalledWith('gemini', expect.stringContaining('follow up'));
+  expect(send.mock.calls[0][1]).not.toContain('private draft');
+  expect(buildConversationReplayContext(app.render().messages)).toBe('User:\nfollow up\n\nGemini:\nanswer');
   app.unmount();
 });
 
