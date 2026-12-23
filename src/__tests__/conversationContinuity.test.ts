@@ -2,6 +2,10 @@ import { describe, expect, it, vi } from 'vitest';
 import { matchesReplayConversation, snapshotQuestionMessage } from '../workflow/snapshot/conversation';
 import { isValidElement, type ReactNode } from 'react';
 import App from '../App';
+import { InputBar } from '../ui/InputBar';
+import { ReplayPanel, type ReplayPanelProps } from '../ui/ReplayPanel';
+import { workflowGraphs } from '../workflow/graph';
+import { runWorkflow } from '../workflow';
 import { ConversationSidebar } from '../ui/ConversationSidebar';
 import { createConversationSession, loadConversationSessions, saveConversationSessions } from '../ui/conversationSessions';
 import {
@@ -126,6 +130,13 @@ describe('conversation continuity', () => {
   });
 });
 
+const processingChanges = vi.hoisted(() => [] as boolean[]);
+vi.mock('../workflow', async (importOriginal) => ({
+  ...await importOriginal<typeof import('../workflow')>(),
+  isSendable: () => true,
+  runWorkflow: vi.fn(),
+}));
+
 const saveEffects = vi.hoisted(() => [] as (() => void | (() => void))[]);
 
 vi.mock('react', async (importOriginal) => ({
@@ -140,7 +151,10 @@ vi.mock('react', async (importOriginal) => ({
     if (Array.isArray(value) && value[0]?.id === 'reply') {
       value = [{ ...value[0], content: 'final answer', final: true }];
     }
-    return [value, (next: unknown) => { value = typeof next === 'function' ? next(value) : next; }];
+    return [value, (next: unknown) => {
+      value = typeof next === 'function' ? next(value) : next;
+      if (typeof value === 'boolean') processingChanges.push(value);
+    }];
   },
   useEffect: (effect: () => void | (() => void), deps: unknown[]) => {
     if (deps?.includes('session-a')) saveEffects.push(effect);
@@ -148,11 +162,29 @@ vi.mock('react', async (importOriginal) => ({
 }));
 
 type SidebarProps = Parameters<typeof ConversationSidebar>[0];
-function sidebar(node: ReactNode): SidebarProps | undefined {
-  if (Array.isArray(node)) return node.map(sidebar).find(Boolean);
+function childProps<T>(node: ReactNode, component: unknown): T | undefined {
+  if (Array.isArray(node)) return node.map((child) => childProps<T>(child, component)).find(Boolean);
   if (!isValidElement<{ children?: ReactNode }>(node)) return undefined;
-  return node.type === ConversationSidebar ? node.props as SidebarProps : sidebar(node.props.children);
+  return node.type === component ? node.props as T : childProps<T>(node.props.children, component);
 }
+
+it('keeps a newer send processing if replay finishes saving after the workflow status cleared', async () => {
+  let finish!: () => void;
+  vi.mocked(runWorkflow).mockReturnValueOnce(new Promise((resolve) => { finish = () => resolve({ ok: true }); }));
+  const tree = App();
+  const replay = childProps<ReplayPanelProps>(tree, ReplayPanel)!;
+  const input = childProps<Parameters<typeof InputBar>[0]>(tree, InputBar)!;
+  replay.onReplayWillRun?.({ graph: workflowGraphs.free, roles: {}, targets: ['claude'], needsQuestion: false, textComparable: true });
+  processingChanges.length = 0;
+  await input.onSend('new question');
+  expect(runWorkflow).toHaveBeenCalledTimes(1);
+  expect(processingChanges).toEqual([true]);
+  replay.onReplaySettled?.();
+  expect(processingChanges).toEqual([true]);
+  finish();
+  await Promise.resolve();
+  expect(processingChanges).toEqual([true, false]);
+});
 
 describe('pending conversation persistence', () => {
   it.each(['switch', 'pagehide', 'beforeunload', 'delete'] as const)('handles %s before the 300 ms save', (action) => {
@@ -168,7 +200,7 @@ describe('pending conversation persistence', () => {
       const second = createConversationSession({ id: 'session-b', now: 100 });
       saveConversationSessions([first, second]);
       saveEffects.length = 0;
-      const props = sidebar(App())!;
+      const props = childProps<SidebarProps>(App(), ConversationSidebar)!;
       const cleanups = saveEffects.map((effect) => effect());
       vi.advanceTimersByTime(299);
       expect(loadConversationSessions()[0].messages[0].content).toBe('partial');

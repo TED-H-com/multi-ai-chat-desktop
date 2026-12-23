@@ -375,6 +375,7 @@ export default function App() {
   const pendingProviderResetRef = useRef<Set<AIProvider>>(new Set());
   const providerSessionResetAttemptRef = useRef(0);
   const workflowExecutionGenerationRef = useRef(0);
+  const replayExecutionGenerationRef = useRef<number>();
   const workflowExecutionTailRef = useRef<Promise<void>>(Promise.resolve());
   const pullBridge = useRef(new Map<AIProvider, PullBridgeState>());
   const replayPanelRef = useRef<ReplayPanel | null>(null);
@@ -1963,6 +1964,7 @@ export default function App() {
   const prepareReplayTrace = useCallback((plan: ReplayPlan) => {
     const replayMode = modeFromReplayPlan(plan);
     if (!replayMode) return;
+    replayExecutionGenerationRef.current = ++workflowExecutionGenerationRef.current;
     const replayTargets = replayMode === 'free' ? plan.targets ?? [] : [];
     const replayPreset = plan.graph?.id === 'brainstorm' ? 'brainstorm' : undefined;
     setProcessTrace(createProcessTrace(replayMode, replayTargets, localeRef.current, replayPreset));
@@ -1971,6 +1973,10 @@ export default function App() {
   }, []);
 
   const settleReplayTrace = useCallback(() => {
+    // Status can clear before snapshot persistence finishes. A subsequent
+    // send owns the controls as soon as it starts preparing.
+    if (replayExecutionGenerationRef.current !== workflowExecutionGenerationRef.current) return;
+    replayExecutionGenerationRef.current = undefined;
     setManualFocusLock(undefined);
     setStepTimeout(undefined);
     setIsProcessing(processingAfterSettle());
