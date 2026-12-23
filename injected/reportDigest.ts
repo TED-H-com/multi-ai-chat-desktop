@@ -1,6 +1,6 @@
 export interface ReportElement {
   tagName: string;
-  closest?(selector: string): unknown;
+  parentElement?: ReportElement | null;
   getAttribute(name: string): string | null;
   textContent: string | null;
   value?: string;
@@ -50,10 +50,12 @@ interface AdapterLike {
   loginDetectors?: string[];
 }
 
-const ATTR_ALLOWLIST = ['id', 'class', 'data-testid', 'aria-label'];
+export const CANDIDATE_TAGS = ['input', 'textarea', 'button', 'div', 'span', 'article', 'section', 'model-response', 'message-content'];
+export const CANDIDATE_ATTRS = ['id', 'class', 'data-testid'];
+const REGION_ATTRS = [...CANDIDATE_ATTRS, 'aria-label', 'aria-labelledby', 'name', 'type', 'autocomplete', 'title', 'href'];
 const CANDIDATE_PROBES: Record<string, string[]> = {
-  inputSelectors: ['textarea', '[contenteditable="true"]', '[role="textbox"]', '[data-testid]'],
-  sendButtonSelectors: ['button', '[role="button"]', '[data-testid]'],
+  inputSelectors: ['textarea', '[contenteditable="true"]', '[role="textbox"]'],
+  sendButtonSelectors: ['button', '[role="button"]'],
   responseSelectors: [
     'model-response',
     'message-content',
@@ -63,7 +65,7 @@ const CANDIDATE_PROBES: Record<string, string[]> = {
     '[class*="response"]',
     '[class*="message"]',
   ],
-  loginDetectors: ['textarea', '[contenteditable="true"]', '[role="textbox"]', 'button', '[data-testid]'],
+  loginDetectors: ['textarea', '[contenteditable="true"]', '[role="textbox"]', 'button'],
 };
 export const DIGEST_CAP_BYTES = 10 * 1024;
 
@@ -145,8 +147,8 @@ function collectCandidates(env: ReportEnv, field: string): CandidateSummary[] {
     for (let i = 0; i < elements.length; i += 1) {
       const el = elements[newest ? elements.length - i - 1 : i];
       if (seen.has(el)) continue;
-      if (el.closest?.('nav, aside, [role="navigation"], [data-testid*="profile" i], [data-testid*="account" i], input[type="password"]')) continue;
       seen.add(el);
+      if (!isCandidate(el, field)) continue;
       out.push(summarize(el));
       if (out.length === 5) return newest ? out.reverse() : out;
     }
@@ -154,11 +156,32 @@ function collectCandidates(env: ReportEnv, field: string): CandidateSummary[] {
   return newest ? out.reverse() : out;
 }
 
+function isCandidate(el: ReportElement, field: string): boolean {
+  if (!CANDIDATE_TAGS.includes(el.tagName.toLowerCase())) return false;
+  let relevant = false;
+  for (let node: ReportElement | null | undefined = el; node; node = node.parentElement) {
+    const tag = node.tagName.toLowerCase();
+    const role = node.getAttribute('role');
+    if (tag === 'nav' || tag === 'aside' || role === 'navigation' || role === 'menu') return false;
+    for (const attr of REGION_ATTRS) {
+      const value = node.getAttribute(attr);
+      if (!value) continue;
+      if (/profile|account|user|avatar|e-?mail|password|login|sign[- ]?in|@/i.test(value)) return false;
+      if (/composer|chat-input|input-area/i.test(value)) relevant = true;
+    }
+    if (tag === 'form' || tag === 'fieldset') relevant = true;
+    if ((tag === 'main' || role === 'main') && (field === 'inputSelectors' || field === 'responseSelectors')) {
+      relevant = true;
+    }
+  }
+  return relevant;
+}
+
 function summarize(el: ReportElement): CandidateSummary {
+  // Even an innocuous ID or class can contain a name or message. Record presence only.
   const attrs: Record<string, string> = {};
-  for (const name of ATTR_ALLOWLIST) {
-    const value = el.getAttribute(name);
-    if (value != null) attrs[name] = value.slice(0, 40);
+  for (const name of CANDIDATE_ATTRS) {
+    if (el.getAttribute(name) != null) attrs[name] = '…';
   }
   return { tag: el.tagName.toLowerCase(), attrs, textLength: (el.textContent ?? '').length };
 }

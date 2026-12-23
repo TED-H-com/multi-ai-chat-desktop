@@ -12,9 +12,11 @@ interface AdapterInput {
   loginDetectors?: string[];
 }
 
-function fakeElement(tagName: string, attrs: Record<string, string>, textContent: string): ReportElement {
+function fakeElement(
+  tagName: string, attrs: Record<string, string>, textContent: string, parentElement?: ReportElement,
+): ReportElement {
   return {
-    tagName,
+    tagName, parentElement,
     getAttribute: (name: string) => attrs[name] ?? null,
     textContent,
   };
@@ -42,12 +44,52 @@ const baseAdapter: AdapterInput = {
   loginDetectors: ['#prompt'],
 };
 
+const composerForm = fakeElement('FORM', { id: 'composer' }, '');
+
 describe('M5 report diagnostics', () => {
+  it('only samples controls in the composer, skipping private elements and ancestors', () => {
+    const privateRegions = [
+      fakeElement('DIV', { id: 'profile-menu' }, '', composerForm),
+      fakeElement('DIV', { class: 'Avatar' }, '', composerForm),
+      fakeElement('DIV', { 'data-testid': 'user-menu' }, '', composerForm),
+      fakeElement('DIV', { 'aria-label': 'Account settings' }, '', composerForm),
+      fakeElement('NAV', {}, '', composerForm),
+      fakeElement('ASIDE', {}, '', composerForm),
+      fakeElement('DIV', { role: 'navigation' }, '', composerForm),
+    ];
+    const digest = buildReportDigest(baseAdapter, fakeEnv({
+      '#prompt': [fakeElement('TEXTAREA', {}, 'draft', composerForm)],
+      button: [
+        ...privateRegions.map(parent => fakeElement('BUTTON', {}, 'private', parent)),
+        fakeElement('BUTTON', { 'aria-label': 'Alice Smith alice@example.com' }, '', composerForm),
+        fakeElement('BUTTON', { id: 'account' }, '', composerForm),
+        fakeElement('BUTTON', { class: 'email-control' }, '', composerForm),
+        fakeElement('BUTTON', {}, 'outside'),
+        fakeElement('BUTTON', { 'aria-label': 'Alice Smith', id: 'alice' }, 'Send', composerForm),
+      ],
+    }));
+    expect(digest.firstMissingField).toBe('sendButtonSelectors');
+    expect(digest.candidates).toEqual([{ tag: 'button', attrs: { id: '…' }, textLength: 4 }]);
+    expect(JSON.stringify(digest)).not.toMatch(/alice|private|draft/i);
+  });
+
+  it('skips password, email and username inputs and arbitrary custom tags', () => {
+    const controls = [
+      fakeElement('INPUT', { type: 'password' }, '', composerForm),
+      fakeElement('INPUT', { type: 'email' }, '', composerForm),
+      fakeElement('INPUT', { autocomplete: 'username' }, '', composerForm),
+      fakeElement('ALICE-SMITH', {}, '', composerForm),
+      fakeElement('DIV', {}, 'editor', composerForm),
+    ];
+    const digest = buildReportDigest(baseAdapter, fakeEnv({ '[role="textbox"]': controls }));
+    expect(digest.candidates).toEqual([{ tag: 'div', attrs: {}, textLength: 6 }]);
+  });
+
   it('collects candidates when all input selectors miss', () => {
     const digest = buildReportDigest(
       { ...baseAdapter, inputSelectors: ['#missing', '.also-missing'], sendButtonSelectors: [], responseSelectors: [], loginDetectors: [] },
       fakeEnv({
-        textarea: [fakeElement('TEXTAREA', { id: 'candidate' }, 'private page text')],
+        textarea: [fakeElement('TEXTAREA', { id: 'candidate' }, 'private page text', composerForm)],
       }),
     );
 
@@ -152,7 +194,7 @@ describe('M5 report diagnostics', () => {
     expect(digest.path).toBe('/c/abc');
   });
 
-  it('truncates allowlisted attrs and never serializes text content', () => {
+  it('summarizes attribute presence without serializing labels, values or content', () => {
     const pageText = 'LEAK_ME_PAGE_TEXT';
     const digest = buildReportDigest(
       { ...baseAdapter, inputSelectors: ['#missing'], sendButtonSelectors: [], responseSelectors: [], loginDetectors: [] },
@@ -167,40 +209,37 @@ describe('M5 report diagnostics', () => {
               'aria-label': 'Prompt composer',
               title: 'forbidden-title',
             },
-            pageText,
+            pageText, composerForm,
           ),
         ],
       }),
     );
 
-    expect(digest.candidates[0].attrs.id).toHaveLength(40);
     expect(digest.candidates[0].attrs).toEqual({
-      id: 'x'.repeat(40),
-      class: 'composer private-class',
-      'data-testid': 'prompt-box',
-      'aria-label': 'Prompt composer',
+      id: '…', class: '…', 'data-testid': '…',
     });
     expect(typeof digest.candidates[0].textLength).toBe('number');
     const serialized = JSON.stringify(digest);
     expect(serialized).not.toContain(pageText);
-    expect(serialized).not.toContain('forbidden-title');
+    expect(serialized).not.toMatch(/forbidden-title|private-class|prompt-box|Prompt composer/);
     expect(serialized).not.toContain('textContent');
   });
 
   it('drops candidates when needed to stay under the 10 KB cap', () => {
     const candidates = Array.from({ length: 100 }, (_, index) =>
       fakeElement(
-        'BUTTON',
+        'TEXTAREA',
         {
           id: `${index}-${'x'.repeat(500)}`,
           class: 'x'.repeat(500),
           'data-testid': 'x'.repeat(500),
           'aria-label': 'x'.repeat(500),
         },
-        'private text',
+        'private text', composerForm,
       ),
     );
-    let digest = buildReportDigest(baseAdapter, fakeEnv({ button: candidates }));
+    let digest = buildReportDigest(baseAdapter, fakeEnv({ textarea: candidates }));
+    expect(digest.candidates).toHaveLength(5);
     for (let count = 1; digest.candidates.length > 0 && count <= 200; count += 1) {
       digest = buildReportDigest(
         {
@@ -210,7 +249,7 @@ describe('M5 report diagnostics', () => {
           responseSelectors: [],
           loginDetectors: [],
         },
-        fakeEnv({ button: candidates }),
+        fakeEnv({ textarea: candidates }),
       );
     }
 
@@ -280,15 +319,26 @@ describe('M5 report diagnostics', () => {
     }
   });
 
+  it('rejects raw candidate values from a replaced collector', () => {
+    const valid = buildReportDigest(baseAdapter, fakeEnv({}));
+    const candidate = { tag: 'button', attrs: {}, textLength: 0 };
+    for (const patch of [
+      { tag: 'alice-smith' }, { attrs: { id: 'alice' } }, { attrs: { 'aria-label': 'Alice' } },
+      { textLength: -1 }, { privateText: 'Alice' },
+    ]) {
+      const raw = JSON.stringify({ ...valid, candidates: [{ ...candidate, ...patch }] });
+      expect(() => parseReportDigest(raw, 'chatgpt')).toThrow();
+    }
+  });
+
   it('samples the latest five response candidates and excludes account regions', () => {
-    const articles = Array.from({ length: 90 }, (_, i) => fakeElement('ARTICLE', { id: String(i) }, 'reply'));
-    const account = {
-      ...fakeElement('ARTICLE', { 'aria-label': 'private account' }, ''),
-      closest: (selector: string) => selector.includes('profile') ? {} : null,
-    };
+    const main = fakeElement('MAIN', {}, '');
+    const articles = Array.from({ length: 90 }, (_, i) => fakeElement('ARTICLE', { id: String(i) }, 'x'.repeat(i), main));
+    const profile = fakeElement('DIV', { id: 'profile-menu' }, '', main);
+    const account = fakeElement('ARTICLE', { 'aria-label': 'private account' }, '', profile);
     const digest = buildReportDigest({ ...baseAdapter, inputSelectors: [], sendButtonSelectors: [] },
       fakeEnv({ article: [...articles, account] }));
-    expect(digest.candidates.map(item => item.attrs.id)).toEqual(['85', '86', '87', '88', '89']);
+    expect(digest.candidates.map(item => item.textLength)).toEqual([85, 86, 87, 88, 89]);
     expect(JSON.stringify(digest)).not.toContain('private account');
   });
 
@@ -311,7 +361,7 @@ describe('M5 report diagnostics', () => {
     const digest = buildReportDigest(
       { ...baseAdapter, inputSelectors: ['#missing'], sendButtonSelectors: [], responseSelectors: [], loginDetectors: [] },
       fakeEnv({
-        textarea: [fakeElement('TEXTAREA', { id: 'candidate' }, pageText)],
+        textarea: [fakeElement('TEXTAREA', { id: 'candidate' }, pageText, composerForm)],
       }),
     );
     const body = formatReportBody(digest);

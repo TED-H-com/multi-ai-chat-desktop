@@ -1,4 +1,4 @@
-import { DIGEST_CAP_BYTES, type ReportDigest } from '../../injected/reportDigest';
+import { CANDIDATE_ATTRS, CANDIDATE_TAGS, DIGEST_CAP_BYTES, type ReportDigest } from '../../injected/reportDigest';
 
 export type { ReportDigest } from '../../injected/reportDigest';
 
@@ -31,9 +31,11 @@ export function parseReportDigest(raw: string, provider: string): ReportDigest {
     ) ||
     !Array.isArray(report.candidates) || report.candidates.length > 5 ||
     !report.candidates.every(item =>
-      typeof item?.tag === 'string' && Number.isSafeInteger(item.textLength) &&
-      item.attrs && Object.entries(item.attrs).every(([key, value]) =>
-        ['id', 'class', 'data-testid', 'aria-label'].includes(key) && typeof value === 'string' && value.length <= 40
+      CANDIDATE_TAGS.includes(item?.tag) && Object.keys(item).length === 3 &&
+      Number.isSafeInteger(item.textLength) && item.textLength >= 0 &&
+      item.attrs && typeof item.attrs === 'object' && !Array.isArray(item.attrs) &&
+      Object.entries(item.attrs).every(([key, value]) =>
+        CANDIDATE_ATTRS.includes(key) && value === '…'
       )
     )
   ) throw new Error('Malformed diagnostic report');
