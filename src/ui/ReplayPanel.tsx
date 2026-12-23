@@ -338,7 +338,8 @@ export class ReplayPanel extends Component<ReplayPanelProps, ReplayPanelState> {
             {formatI18n(this.t('replay.originalQuestionDescription'), { source: sourceLabel(block.source, this.locale()) })}
           </p>
           <form className="mt-3 flex flex-col gap-2 sm:flex-row" onSubmit={(event) => this.submitQuestion(event, block)}>
-            <input
+            <textarea
+              rows={3}
               className="min-w-0 flex-1 border border-amber-300 dark:border-amber-800 bg-white dark:bg-zinc-950 px-2 py-1.5 text-zinc-900 dark:text-zinc-100"
               value={question}
               onChange={(event) => this.updateQuestion(event)}
@@ -500,7 +501,7 @@ export class ReplayPanel extends Component<ReplayPanelProps, ReplayPanelState> {
     void this.startReplay(block.source, { ...block.options, question });
   }
 
-  private updateQuestion(event: ChangeEvent<HTMLInputElement>): void {
+  private updateQuestion(event: ChangeEvent<HTMLTextAreaElement>): void {
     this.updateState({ question: event.target.value });
   }
 

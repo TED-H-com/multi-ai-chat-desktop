@@ -167,7 +167,7 @@ describe('ReplayPanel', () => {
 
     const blockedTree = panel.render();
     expect(renderToStaticMarkup(blockedTree)).toContain(t('replay.originalQuestionRequired', 'en'));
-    propsOf(firstElement(blockedTree, (element) => element.type === 'input' && propsOf(element).placeholder === t('replay.originalQuestion', 'en'))).onChange?.({
+    propsOf(firstElement(blockedTree, (element) => element.type === 'textarea' && propsOf(element).placeholder === t('replay.originalQuestion', 'en'))).onChange?.({
       target: { value: 'original question' },
     });
     propsOf(firstElement(panel.render(), (element) => element.type === 'form')).onSubmit?.({ preventDefault: vi.fn() });
@@ -214,6 +214,17 @@ describe('ReplayPanel', () => {
     );
   });
 
+  it('accepts a multiline original question for a stored snapshot without flattening file blocks', async () => {
+    vi.mocked(replaySnapshot).mockResolvedValueOnce({ ok: false, blocked: 'question-required' });
+    const panel = new ReplayPanel({});
+    await panel.startReplay({ kind: 'stored', snapshotId: 'old' });
+    const question = 'Explain this\n\nfile.txt\n  indented text\nsecond line';
+    const field = firstElement(panel.render(), (element) => element.type === 'textarea');
+    propsOf(field).onChange?.({ target: { value: question } });
+    propsOf(firstElement(panel.render(), (element) => element.type === 'form')).onSubmit?.({ preventDefault: vi.fn() });
+    expect(replaySnapshot).toHaveBeenLastCalledWith({ snapshotId: 'old', question }, expect.anything());
+  });
+
   it('keeps graph approval with the same redacted snapshot through question entry', async () => {
     const source = { kind: 'stored' as const, snapshotId: 'old' };
     vi.mocked(replaySnapshot)
@@ -223,7 +234,7 @@ describe('ReplayPanel', () => {
     await panel.startReplay(source);
     propsOf(buttonWithText(panel.render(), t('replay.replayWithCurrentGraph', 'en'))).onClick?.();
     await Promise.resolve();
-    propsOf(firstElement(panel.render(), (element) => element.type === 'input')).onChange?.({
+    propsOf(firstElement(panel.render(), (element) => element.type === 'textarea')).onChange?.({
       target: { value: 'original question' },
     });
     propsOf(firstElement(panel.render(), (element) => element.type === 'form')).onSubmit?.({ preventDefault: vi.fn() });
@@ -249,7 +260,7 @@ describe('ReplayPanel', () => {
     await Promise.resolve();
     vi.mocked(replaySnapshot).mockResolvedValue({ ok: false, blocked: 'question-required' });
     await panel.startReplay({ kind: 'stored', snapshotId: 'one' });
-    propsOf(firstElement(panel.render(), (element) => element.type === 'input')).onChange?.({ target: { value: 'private draft' } });
+    propsOf(firstElement(panel.render(), (element) => element.type === 'textarea')).onChange?.({ target: { value: 'private draft' } });
     await panel.startReplay({ kind: 'stored', snapshotId: 'two' });
     expect(panel.state.question).toBe('');
   });
