@@ -18,7 +18,7 @@
 |---|---|---|
 | **Windows 10/11 x64** | `x64-setup.exe` 或 portable `.zip` | 產物尚未簽章，SmartScreen 可能警告。系統通常已有 WebView2；缺少時安裝程式可下載。 |
 | **macOS Apple Silicon** | `aarch64.dmg` | 已做 ad-hoc 簽章，但未經 Apple notarize。目前沒有 Intel 版；第一次啟動請依下方步驟操作。 |
-| **Linux x86_64** | `.AppImage` | 先執行 `chmod +x Multi-AI*.AppImage`。建議 Ubuntu 22.04／Debian 12 或更新版本。 |
+| **Linux x86_64** | `.AppImage` | 先執行 `chmod +x Multi-AI*.AppImage`。需要 Ubuntu 24.04／Debian 13 或更新版本（AppImage 在 Ubuntu 24.04 上建置）。在 Ubuntu 26.04 等較新的發行版上若視窗一片空白，請在啟動指令前加上 `LD_PRELOAD=/usr/lib/x86_64-linux-gnu/libwayland-client.so.0`。 |
 
 第一次使用時，請逐一打開 provider pane，直接在 provider 的真實頁面登入。憑證與 cookie 只留在該 provider 的獨立本機 WebView profile；Multi-AI Chat Desktop 不會向你索取密碼。在 macOS 上，各 provider 窗格目前共用 app 自己的單一本機 WebKit 資料儲存區（與 Safari 及其他瀏覽器分開）；每家 provider 各自的 profile 目錄適用於 Windows 與 Linux。
 

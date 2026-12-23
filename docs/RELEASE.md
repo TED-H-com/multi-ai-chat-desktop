@@ -47,7 +47,7 @@ The release workflow runs only for `v*` tag pushes. It strips the leading `v` an
 ## What CI Produces
 
 - Windows: NSIS setup `.exe` and a portable `.zip`.
-- Linux: `.AppImage`.
+- Linux: `.AppImage`, built on the pinned `ubuntu-24.04` runner. An AppImage needs at least the glibc of the system that built it, so a newer runner image would drop Ubuntu 24.04 and Debian 13. The bundle also carries its own `libwayland-client`; see the Linux AppImage entry in [`COMPATIBILITY.md`](./COMPATIBILITY.md) before changing the image.
 - macOS: ad-hoc-signed `.dmg`; CI mounts it and strictly verifies the embedded `.app` signature.
 - Checksums: `SHA256SUMS.txt` covering the four release artifacts.
 
