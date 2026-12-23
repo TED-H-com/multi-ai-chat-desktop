@@ -134,6 +134,22 @@ describe('M5 report diagnostics', () => {
     });
   });
 
+  it.each([
+    ['grok', { hidden: '' }],
+    ['meta', { inert: '' }],
+    ['chatgpt', {}],
+  ] as const)('does not report a structural miss for temporarily unavailable %s controls', (provider, attrs) => {
+    const digest = buildReportDigest({ ...baseAdapter, provider }, fakeEnv({
+      '#prompt': [fakeElement('TEXTAREA', attrs, 'draft')],
+      'button.send': [fakeElement('BUTTON', { disabled: '' }, '')],
+      '.assistant': [fakeElement('ARTICLE', {}, 'reply')],
+    }));
+    expect(digest.composerHasText).toBe(true);
+    expect(digest.fields.every(field => field.state === 'available')).toBe(true);
+    expect(digest.firstMissingField).toBeUndefined();
+    expect(formatReportBody(digest)).toContain('point-in-time structural snapshot');
+  });
+
   it('does not treat conditional controls on an empty new-session page as broken', () => {
     const digest = buildReportDigest(
       baseAdapter,
