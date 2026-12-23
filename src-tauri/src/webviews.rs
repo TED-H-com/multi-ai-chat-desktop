@@ -1037,15 +1037,18 @@ fn drive_grok_bridge_on_webview(
     webview: &tauri::Webview,
     app: &AppHandle,
     provider: &str,
-    script: &str,
     observed_epoch: u64,
 ) {
     if !grok_bridge_result_is_current(provider, observed_epoch) {
         return;
     }
+    // A long-lived WebView can span many adapter refreshes and documents.
+    let Ok(script) = delayed_grok_bridge_script(provider) else {
+        return;
+    };
     let app = app.clone();
     let provider = provider.to_string();
-    let _ = webview.eval_with_callback(script, move |raw| {
+    let _ = webview.eval_with_callback(&script, move |raw| {
         if let Some(result) = parse_grok_bridge_drive_outcome(&raw) {
             apply_grok_bridge_drive_outcome(&app, &provider, observed_epoch, result);
         }
@@ -1159,11 +1162,6 @@ pub async fn provider_open(
             .map_err(|error| error.to_string())?,
         BOOTSTRAP_JS
     );
-    let delayed_grok_script = if provider == "grok" {
-        Some(delayed_grok_bridge_script(&provider)?)
-    } else {
-        None
-    };
     let nav_app = app.clone();
     let nav_provider = provider.clone();
     let popup_app = app.clone();
@@ -1174,10 +1172,8 @@ pub async fn provider_open(
     // the old Windows-only `register_title_watcher` (whose non-Windows branch was a no-op stub).
     let title_app = app.clone();
     let title_provider = provider.clone();
-    let title_delayed_grok_script = delayed_grok_script.clone();
     let load_app = app.clone();
     let load_provider = provider.clone();
-    let load_delayed_grok_script = delayed_grok_script;
     let builder = WebviewBuilder::new(&label, WebviewUrl::External(url));
     // Grok's Cloudflare challenge must see a stock document from its first instruction.
     // Install the automation bridge only after the real app page is confirmed below.
@@ -1227,20 +1223,11 @@ pub async fn provider_open(
             if !grok_bridge_drive_allowed(&current_state(&title_provider)) {
                 return;
             }
-            let Some(script) = title_delayed_grok_script.as_deref() else {
-                return;
-            };
 
             // Use this event's WebView directly: title events may arrive before the child is
             // discoverable through AppHandle's webview registry. The driver probes and installs
             // atomically in one JavaScript task.
-            drive_grok_bridge_on_webview(
-                &webview,
-                &title_app,
-                &title_provider,
-                script,
-                document_epoch,
-            );
+            drive_grok_bridge_on_webview(&webview, &title_app, &title_provider, document_epoch);
         })
         .on_page_load(move |webview, payload| {
             match payload.event() {
@@ -1254,9 +1241,6 @@ pub async fn provider_open(
                     if load_provider != "grok" {
                         return;
                     }
-                    let Some(script) = load_delayed_grok_script.as_deref() else {
-                        return;
-                    };
                     let state = current_state(&load_provider);
                     let document_epoch = current_grok_document_epoch(&load_provider);
                     // While blocked, challenge auto-retries also fire Finished on the grok.com
@@ -1276,7 +1260,6 @@ pub async fn provider_open(
                         &webview,
                         &load_app,
                         &load_provider,
-                        script,
                         document_epoch,
                     );
                 }
@@ -1939,7 +1922,11 @@ pub(crate) fn push_engine_and_adapter(app: &AppHandle, provider: &str) -> Result
 }
 
 fn delayed_grok_bridge_script(provider: &str) -> Result<String, String> {
-    let adapter = adapters::get_adapter(provider)?;
+    build_grok_driver_script(&adapters::get_adapter(provider)?)
+}
+
+fn build_grok_driver_script(adapter: &adapters::Adapter) -> Result<String, String> {
+    let provider = adapter.provider.as_str();
     let challenge_signals = serde_json::from_str::<serde_json::Value>(CHALLENGE_SIGNALS_JSON)
         .map_err(|error| format!("invalid shared challenge signals: {error}"))?;
     let challenge_signals_json =
@@ -2046,14 +2033,6 @@ fn delayed_grok_bridge_script(provider: &str) -> Result<String, String> {
         .replace("__MAC_PROVIDER_JSON__", &provider_json)
         .replace("__MAC_APP_HOSTS_JSON__", &app_hosts_json)
         .replace("__MAC_BOOTSTRAP_JS__", BOOTSTRAP_JS))
-}
-
-fn cached_grok_bridge_script() -> Result<&'static str, String> {
-    static SCRIPT: OnceLock<Result<String, String>> = OnceLock::new();
-    match SCRIPT.get_or_init(|| delayed_grok_bridge_script("grok")) {
-        Ok(script) => Ok(script.as_str()),
-        Err(error) => Err(error.clone()),
-    }
 }
 
 fn update_status_state(
@@ -2438,11 +2417,9 @@ fn run_staleness_check(app: &AppHandle) {
     for state in state_updates {
         let _ = app.emit_to("main", "connections://update", &state);
     }
-    if let Ok(script) = cached_grok_bridge_script() {
-        for (provider, document_epoch) in grok_to_drive {
-            if let Some(webview) = app.get_webview(&provider_label(&provider)) {
-                drive_grok_bridge_on_webview(&webview, app, &provider, script, document_epoch);
-            }
+    for (provider, document_epoch) in grok_to_drive {
+        if let Some(webview) = app.get_webview(&provider_label(&provider)) {
+            drive_grok_bridge_on_webview(&webview, app, &provider, document_epoch);
         }
     }
     for provider in to_check {
@@ -2587,6 +2564,18 @@ mod tests {
         assert!(challenge_check < first_provider_write);
         serde_json::from_str::<serde_json::Value>(CHALLENGE_SIGNALS_JSON)
             .expect("shared challenge signals must remain valid JSON");
+    }
+
+    #[test]
+    fn grok_driver_uses_current_selectors_after_a_hot_update() {
+        let mut adapter = crate::adapters::get_adapter("grok").unwrap();
+        let first = super::build_grok_driver_script(&adapter).unwrap();
+        adapter.adapter_version += 1;
+        adapter.input_selectors = vec!["#refreshed-grok-composer".into()];
+        let second = super::build_grok_driver_script(&adapter).unwrap();
+        assert!(!first.contains("#refreshed-grok-composer"));
+        assert!(second.contains("#refreshed-grok-composer"));
+        assert!(second.contains(&format!(r#""adapterVersion":{}"#, adapter.adapter_version)));
     }
 
     #[test]
