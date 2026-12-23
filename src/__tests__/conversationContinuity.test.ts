@@ -1,10 +1,12 @@
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { matchesReplayConversation, snapshotQuestionMessage } from '../workflow/snapshot/conversation';
 import { isValidElement, type ReactNode } from 'react';
 import App from '../App';
 import { InputBar } from '../ui/InputBar';
 import { ReplayPanel, type ReplayPanelProps } from '../ui/ReplayPanel';
 import { workflowGraphs } from '../workflow/graph';
+import * as graph from '../workflow/graph';
+import * as history from '../ui/conversationSessions';
 import { isSendable, runWorkflow } from '../workflow';
 import * as continuity from '../ui/conversationContinuity';
 import { ConversationSidebar } from '../ui/ConversationSidebar';
@@ -185,6 +187,72 @@ it('keeps a newer send processing if replay finishes saving after the workflow s
   finish();
   await Promise.resolve();
   expect(processingChanges).toEqual([true, false]);
+});
+
+describe('submission ownership', () => {
+  beforeEach(() => {
+    vi.mocked(runWorkflow).mockReset().mockResolvedValue({ ok: true });
+  });
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.mocked(runWorkflow).mockReset();
+  });
+
+  it('keeps the new send locked through reset when an older replay settles', async () => {
+    const tree = App();
+    const replay = childProps<ReplayPanelProps>(tree, ReplayPanel)!;
+    const input = childProps<Parameters<typeof InputBar>[0]>(tree, InputBar)!;
+    replay.onReplayWillRun?.({ graph: workflowGraphs.free, roles: {}, targets: ['claude'], needsQuestion: false, textComparable: true });
+    vi.spyOn(continuity, 'pendingProviderSessionResets').mockReturnValue(['claude']);
+    let finish!: () => void;
+    vi.spyOn(continuity, 'ensureFreshProviderSessions').mockReturnValue(new Promise((resolve) => { finish = resolve; }));
+    processingChanges.length = 0;
+    const sending = input.onSend('new question');
+    replay.onReplaySettled?.();
+    const duringReset = processingChanges.slice();
+    childProps<SidebarProps>(tree, ConversationSidebar)!.onSelectSession(createConversationSession({ id: 'other' }));
+    finish();
+    const accepted = await sending;
+    expect(duringReset).toEqual([true]);
+    expect(accepted).toBe(false);
+    expect(runWorkflow).not.toHaveBeenCalled();
+  });
+
+  it.each([true, false])('honors Stop in the first serial preflight (reset %s)', async (reset) => {
+    vi.spyOn(history, 'loadConversationSessions').mockReturnValue([createConversationSession({ mode: 'debate' })]);
+    if (reset) {
+      vi.spyOn(continuity, 'pendingProviderSessionResets').mockReturnValue(['claude']);
+      vi.spyOn(continuity, 'ensureFreshProviderSessions').mockResolvedValue();
+    }
+    const input = childProps<Parameters<typeof InputBar>[0]>(App(), InputBar)!;
+    let finish!: () => void;
+    const preflight = vi.spyOn(graph, 'preflightGraph').mockReturnValue(new Promise((resolve) => {
+      finish = () => resolve({ ok: true, unavailable: [], aliased: [] });
+    }));
+    processingChanges.length = 0;
+    const sending = input.onSend('stopped');
+    await vi.waitFor(() => expect(preflight).toHaveBeenCalledOnce());
+    input.onCancel();
+    finish();
+    expect(await sending).toBe(false);
+    expect(processingChanges).toEqual([true, false]);
+    expect(runWorkflow).not.toHaveBeenCalled();
+  });
+
+  it('drops a queued send stopped during teardown even when another send follows', async () => {
+    let finish!: () => void;
+    vi.mocked(runWorkflow).mockResolvedValue({ ok: true }).mockReturnValueOnce(new Promise((resolve) => {
+      finish = () => resolve({ ok: true });
+    }));
+    const input = childProps<Parameters<typeof InputBar>[0]>(App(), InputBar)!;
+    await input.onSend('first');
+    await input.onSend('queued');
+    input.onCancel();
+    await input.onSend('replacement');
+    finish();
+    await vi.waitFor(() => expect(runWorkflow).toHaveBeenCalledWith(expect.objectContaining({ text: 'replacement' })));
+    expect(vi.mocked(runWorkflow).mock.calls.map(([params]) => params.text)).toEqual(['first', 'replacement']);
+  });
 });
 
 it('keeps a newly ready Free target out of the send until its own session reset', async () => {

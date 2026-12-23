@@ -373,7 +373,7 @@ export default function App() {
   const initialContext = useMemo(() => restoredContext(initialConversation.active), [initialConversation]);
   const replayContextSessionRef = useRef(initialContext);
   const pendingProviderResetRef = useRef<Set<AIProvider>>(new Set());
-  const providerSessionResetAttemptRef = useRef(0);
+  const currentSessionRef = useRef(activeSessionId);
   const workflowExecutionGenerationRef = useRef(0);
   const replayExecutionGenerationRef = useRef<number>();
   const workflowExecutionTailRef = useRef<Promise<void>>(Promise.resolve());
@@ -1499,13 +1499,8 @@ export default function App() {
     setShareNotice({ kind: 'error', text: translateKey(key, localeRef.current) });
   }, []);
 
-  const executeSend = async (trimmed: string, preparedWorkflowTargets?: AIProvider[]) => {
-    if (!trimmed) return;
+  const executeSend = async (trimmed: string, workflowTargets: AIProvider[] | undefined, isCurrent: () => boolean) => {
     const brainstorm = presetId === 'brainstorm';
-    const workflowTargets = mode === 'free' && !brainstorm
-      ? preparedWorkflowTargets ?? freeModeTargets(targets, statesRef.current)
-      : undefined;
-    if (workflowTargets?.length === 0) return;
     const previousWorkflowExecution = workflowExecutionTailRef.current;
     let releaseWorkflowExecution = () => {};
     workflowExecutionTailRef.current = new Promise<void>((resolve) => {
@@ -1513,8 +1508,7 @@ export default function App() {
     });
     await previousWorkflowExecution;
     try {
-      const workflowExecutionGeneration = workflowExecutionGenerationRef.current + 1;
-      workflowExecutionGenerationRef.current = workflowExecutionGeneration;
+      if (!isCurrent()) return;
       if (mode === 'free') {
         const brainstormRoles = brainstorm ? defaultRolesForPreset(mode, presetId, settingsRef.current.modeRoles) : undefined;
         autoFocusRunCandidate(brainstormRoles ? Object.values(brainstormRoles)[0] : workflowTargets?.[0]);
@@ -1524,13 +1518,13 @@ export default function App() {
       // Keep the submitted text even if availability changes during preflight.
       const snapshotId = createLinkedSnapshotId();
       appendWorkflowQuestion({ snapshotId, userQuestion: { text: trimmed } });
-      setIsProcessing(processingAfterSend());
       setProcessTrace(createProcessTrace(mode, workflowTargets ?? [], localeRef.current, presetId));
       const workflowStartedAt = Date.now();
       const snapshotSettings = settingsRef.current;
       const workflowRoles = defaultRolesForPreset(mode, presetId, snapshotSettings.modeRoles);
       recordEventLog(eventFromWorkflowStart(mode, trimmed.length, workflowTargets?.length));
       const result = await runWorkflow({
+        isCurrent,
         text: trimmed,
         context: replayContext?.context,
         pendingContextProviders: replayContext?.pending,
@@ -1549,7 +1543,7 @@ export default function App() {
         snapshotRedactionTier: snapshotSettings.snapshotRedactionTier,
         responseLanguagePolicy: createResponseLanguagePolicy(snapshotSettings.responseLanguage, localeRef.current),
       });
-      if (workflowExecutionGeneration !== workflowExecutionGenerationRef.current) return;
+      if (!isCurrent()) return;
       const blockedPreflight = preflightFromResult(mode, result, presetId);
       if (blockedPreflight) {
         recordEventLog(
@@ -1569,22 +1563,20 @@ export default function App() {
     }
   };
 
-  const prepareProviderSessions = async (participants: AIProvider[]): Promise<boolean> => {
+  const prepareProviderSessions = async (participants: AIProvider[], isCurrent: () => boolean): Promise<boolean> => {
     const providersToFreshen = pendingProviderSessionResets(
       pendingProviderResetRef.current,
       participants,
       (provider) => statesRef.current[provider].webview === 'loaded',
     );
     if (providersToFreshen.length > 0) {
-      const resetAttempt = ++providerSessionResetAttemptRef.current;
-      setIsProcessing(processingAfterSend());
       setWorkflowStatus(translate('input.preparingSession'));
       try {
         await ensureFreshProviderSessions(providersToFreshen, {
           resetBootState: resetProviderBootState,
           newSession: (provider) => host.provider.newSession(provider),
         });
-        if (providerSessionResetAttemptRef.current !== resetAttempt) return false;
+        if (!isCurrent()) return false;
         for (const provider of providersToFreshen) pendingProviderResetRef.current.delete(provider);
         // 重置後頁面重新導航，login 狀態要等下一輪 STATUS_REPORT 才回穩；
         // 不等的話 fan-out 目標會被暫時性的 logged_out/blocked 誤過濾掉。
@@ -1593,11 +1585,12 @@ export default function App() {
           () => statesRef.current,
           undefined,
           undefined,
-          () => providerSessionResetAttemptRef.current !== resetAttempt,
+          () => !isCurrent(),
         );
-        if (providerSessionResetAttemptRef.current !== resetAttempt) return false;
+        if (!isCurrent()) return false;
         setWorkflowStatus('');
       } catch (reason) {
+        if (!isCurrent()) return false;
         const resetError = reason instanceof ProviderSessionResetError ? reason : undefined;
         for (const provider of resetError?.completedProviders ?? []) pendingProviderResetRef.current.delete(provider);
         const failures = resetError?.failures ?? providersToFreshen.map((provider) => ({ provider, reason }));
@@ -1609,10 +1602,8 @@ export default function App() {
             detail: { failure: failure.reason instanceof Error ? failure.reason.message : String(failure.reason) },
           });
         }
-        if (providerSessionResetAttemptRef.current === resetAttempt) {
-          setWorkflowStatus(translate('input.sessionResetFailed'));
-          setIsProcessing(false);
-        }
+        setWorkflowStatus(translate('input.sessionResetFailed'));
+        setIsProcessing(false);
         return false;
       }
     }
@@ -1621,7 +1612,11 @@ export default function App() {
   };
 
   const send = async (trimmed: string): Promise<boolean> => {
-    if (!trimmed) return false;
+    if (!trimmed || currentSessionRef.current !== activeSessionId) return false;
+    // Claim the controls before any reset, preflight or previous run can settle.
+    const generation = ++workflowExecutionGenerationRef.current;
+    const isCurrent = () => generation === workflowExecutionGenerationRef.current && currentSessionRef.current === activeSessionId;
+    setIsProcessing(processingAfterSend());
     const brainstorm = presetId === 'brainstorm';
     const serialMode = isSerialMode(mode) ? mode as Exclude<ChatMode, 'free'> : undefined;
     const modeRoles = settingsRef.current.modeRoles;
@@ -1634,7 +1629,7 @@ export default function App() {
       ? [...new Set(Object.values(workflowRoles))]
       : freeModeTargets(targets, statesRef.current);
 
-    if (!(await prepareProviderSessions(participants))) return false;
+    if (!(await prepareProviderSessions(participants, isCurrent)) || !isCurrent()) return false;
 
     const serialGraph = brainstorm ? workflowGraphs.brainstorm : serialMode ? workflowGraphs[serialMode] : undefined;
     if (serialGraph) {
@@ -1644,6 +1639,7 @@ export default function App() {
           workflowRoles,
           activeProvidersForStandby(settingsRef.current.standbyProvider),
         );
+        if (!isCurrent()) return false;
         if (!result.ok) {
           recordEventLog(eventFromWorkflowPreflightBlocked(mode, result.unavailable.length + result.aliased.length));
           setPreflight({ mode: brainstorm ? 'brainstorm' : serialMode!, result });
@@ -1651,6 +1647,7 @@ export default function App() {
           return false;
         }
       } catch {
+        if (!isCurrent()) return false;
         setWorkflowStatus(translate('input.sendFailed'));
         setIsProcessing(false);
         return false;
@@ -1667,7 +1664,7 @@ export default function App() {
       return false;
     }
 
-    void executeSend(trimmed, workflowTargets);
+    void executeSend(trimmed, workflowTargets, isCurrent);
     return true;
   };
 
@@ -1695,7 +1692,7 @@ export default function App() {
   }, [sessionCheckpointNotice]);
 
   const cancelWorkflow = () => {
-    providerSessionResetAttemptRef.current += 1;
+    workflowExecutionGenerationRef.current += 1;
     publishBridgeMessage({ v: 1, action: 'CANCEL_WORKFLOW', transport: 'local' });
     setManualFocusLock(undefined);
     setIsProcessing(false);
@@ -1727,6 +1724,7 @@ export default function App() {
     });
     pendingConversationSave.current = undefined; // The transition already archives the outgoing turn.
     setSessions(persistConversationSessions(transition.sessions, transition.active.id));
+    currentSessionRef.current = transition.active.id;
     setActiveSessionId(transition.active.id);
     replayContextSessionRef.current = undefined;
     setMessages([]);
@@ -1747,6 +1745,7 @@ export default function App() {
     (session: ConversationSession) => {
       if (isProcessing || session.id === activeSessionId) return;
       pendingConversationSave.current?.();
+      currentSessionRef.current = session.id;
       setActiveSessionId(session.id);
       replayContextSessionRef.current = restoredContext(session);
       setMessages(bubblesFromSession(session));
@@ -1969,10 +1968,13 @@ export default function App() {
   }, [onSnapshotSaveFailed]);
 
   const prepareReplay: PrepareReplay = async (snapshot, question, participants) => {
+    const generation = workflowExecutionGenerationRef.current;
+    const isCurrent = () => generation === workflowExecutionGenerationRef.current && currentSessionRef.current === activeSessionId;
     const matches = await matchesReplayConversation(snapshot, question, activeSessionId, messages, sessions);
-    if (!matches || transcriptSessionRef.current !== activeSessionId) return 'wrong-conversation';
-    if (!(await prepareProviderSessions(participants))) return 'reset-failed';
-    if (transcriptSessionRef.current !== activeSessionId) return 'wrong-conversation';
+    if (!matches || !isCurrent()) return 'wrong-conversation';
+    setIsProcessing(processingAfterSend());
+    if (!(await prepareProviderSessions(participants, isCurrent))) return 'reset-failed';
+    if (!isCurrent()) return 'wrong-conversation';
     if (participants.some((provider) => !isSendable(statesRef.current[provider]))) {
       setIsProcessing(false);
       return 'reset-failed';

@@ -19,6 +19,7 @@ import { tearDownWaiters } from './teardown';
 import { cancelPendingStepTimeoutAction } from './stepTimeout';
 
 export interface RunWorkflowParams {
+  isCurrent?: () => boolean;
   text: string;
   context?: string;
   pendingContextProviders?: Set<AIProvider>;
@@ -55,7 +56,7 @@ export async function runWorkflow(params: RunWorkflowParams): Promise<RunWorkflo
   });
   const run = await beginWorkflowRun().finally(unsubscribe);
   try {
-    if (cancelled) return { ok: true };
+    if (cancelled || params.isCurrent?.() === false) return { ok: true };
     return await runPreparedWorkflow(params);
   } finally {
     run.finish();
@@ -63,6 +64,7 @@ export async function runWorkflow(params: RunWorkflowParams): Promise<RunWorkflo
 }
 
 async function runPreparedWorkflow({
+  isCurrent,
   text,
   context,
   pendingContextProviders,
@@ -88,6 +90,7 @@ async function runPreparedWorkflow({
   };
   try {
     const appVersion = await getRuntimeAppVersion();
+    if (isCurrent?.() === false) return { ok: true };
     checkAborted();
     const graphOptions = {
       snapshotId,
@@ -101,6 +104,7 @@ async function runPreparedWorkflow({
     const common = { text, context, pendingContextProviders, checkpoints, locale, responseLanguagePolicy };
     if (graph.preflight.kind === 'free') {
       const snapshot = await host.connections.get();
+      if (isCurrent?.() === false) return { ok: true };
       checkAborted();
       const sendable = new Set(snapshot.filter(isSendable).map((state) => state.provider));
       const active = activeProviders ?? DEFAULT_FREE_TARGET_PROVIDERS;
@@ -116,6 +120,7 @@ async function runPreparedWorkflow({
       await executeGraph(graph, { ...common, targets: selected }, graphOptions);
     } else {
       const preflight = await preflightGraph(graph, roles, activeProviders);
+      if (isCurrent?.() === false) return { ok: true };
       checkAborted();
       if (!preflight.ok) return { ok: false, preflight };
       await executeGraph(graph, { ...common, roles }, graphOptions);
