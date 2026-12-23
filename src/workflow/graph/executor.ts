@@ -84,6 +84,7 @@ type RenderedPromptArg = string | number | HistoryItem[] | undefined;
 
 export interface ExecuteGraphOptions {
   appVersion?: string;
+  snapshotId?: string;
   onSnapshotStart?: (snapshot: ExecutionSnapshot) => void;
   onSnapshotComplete?: (snapshot: ExecutionSnapshot) => void | Promise<void>;
 }
@@ -98,6 +99,7 @@ export async function executeGraph(graph: WorkflowGraph, params: ExecuteGraphPar
     question: context.question,
   });
   const startedSnapshot = beginSnapshot({
+    snapshotId: options.snapshotId,
     graph,
     question: context.question,
     roleMap: snapshotRoleMap(context),

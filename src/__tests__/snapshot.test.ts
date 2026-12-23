@@ -348,6 +348,20 @@ describe('workflow execution snapshots', () => {
     expect(getCurrentSnapshot()).toBeUndefined();
   });
 
+  it('uses the identity reserved for the submitted question before asynchronous preflight', async () => {
+    const snapshotId = 'snapshot-' + crypto.randomUUID();
+    const params = { text: 'first', mode: 'free' as const, targets: ['claude' as const], snapshotId };
+    vi.mocked(host.provider.send).mockImplementation(async (provider) => {
+      publishBridgeMessage(done(provider, 'ok'));
+    });
+    await runWorkflow(params);
+    expect(getLastSnapshot()?.snapshotId).toBe(snapshotId);
+    vi.mocked(host.connections.get).mockResolvedValueOnce([]);
+    await runWorkflow({ ...params, snapshotId: 'snapshot-' + crypto.randomUUID(), text: 'second' });
+    expect(getLastSnapshot()?.snapshotId).toBe(snapshotId);
+    expect(host.provider.send).toHaveBeenCalledTimes(1);
+  });
+
   it('delivers restored history once per successful Free provider, including mixed retries', async () => {
     const context = 'Claude: earlier history';
     const pendingContextProviders = new Set<AIProvider>(['chatgpt', 'claude', 'gemini']);

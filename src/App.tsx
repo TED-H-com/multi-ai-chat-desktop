@@ -44,6 +44,7 @@ import {
 import {
   buildConversationReplayContext,
   createActiveProviderResponse,
+  createConversationMessageId,
   ensureFreshProviderSessions,
   pendingProviderSessionResets,
   ProviderSessionResetError,
@@ -1477,7 +1478,7 @@ export default function App() {
     if (centeredProvider && centerSurfaceRef.current === 'native') void driveCenteredProviderToStage(centeredProvider);
   }, [overlayGuardOpen, centeredProvider, driveCenteredProviderToStage]);
 
-  const appendWorkflowQuestion = useCallback((snapshot: ExecutionSnapshot) => {
+  const appendWorkflowQuestion = useCallback((snapshot: Parameters<typeof snapshotQuestionMessage>[0]) => {
     const message = snapshotQuestionMessage(snapshot);
     setMessages((current) => [...current, message]);
   }, []);
@@ -1504,6 +1505,9 @@ export default function App() {
       }
       const replayContext =
         replayContextSessionRef.current?.sessionId === activeSessionId ? replayContextSessionRef.current : undefined;
+      // Keep the submitted text even if availability changes during preflight.
+      const snapshotId = createConversationMessageId('snapshot');
+      appendWorkflowQuestion({ snapshotId, userQuestion: { text: trimmed } });
       setIsProcessing(processingAfterSend());
       setProcessTrace(createProcessTrace(mode, workflowTargets ?? [], localeRef.current, presetId));
       const workflowStartedAt = Date.now();
@@ -1520,9 +1524,9 @@ export default function App() {
         targets: workflowTargets,
         activeProviders: activeProvidersForStandby(snapshotSettings.standbyProvider),
         locale: localeRef.current,
-        onSnapshotStart: appendWorkflowQuestion,
-        onSnapshotRecorded: (snapshotId) => {
-          snapshotOriginRef.current = { snapshotId, sessionId: activeSessionId, messageId: `user-${snapshotId}` };
+        snapshotId,
+        onSnapshotRecorded: (recordedId) => {
+          snapshotOriginRef.current = { snapshotId: recordedId, sessionId: activeSessionId, messageId: `user-${snapshotId}` };
         },
         snapshotPersistence: snapshotSettings.snapshotPersistence,
         snapshotRedactionTier: snapshotSettings.snapshotRedactionTier,
