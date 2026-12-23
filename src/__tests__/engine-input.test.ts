@@ -621,6 +621,50 @@ describe('injected engine input hardening', () => {
     expect(env.emitted.filter(m => m.action === 'RESPONSE_DONE').map(m => m.payload)).toEqual(['Complete']);
   });
 
+  it('keeps Meta hidden previews out of code, tables, lists and link labels', async () => {
+    vi.useFakeTimers();
+    const env = createEnv({ inputKind: 'textarea' });
+    const handler = await installEngine(env);
+    dispatchAdapter(handler, {
+      provider: 'meta',
+      timing: { doneDelayMs: 50, chunkDebounceMs: 0, backupPollMs: 100, statusIntervalMs: 10000 },
+    });
+    send(handler, 'show the details', 'meta');
+    await vi.advanceTimersByTimeAsync(PRE_SEND_DELAY_MS);
+    expect(env.sendButton?.clickCount).toBe(1);
+    env.input.setVisibleText('');
+    const node = (tag: string, ...children: (string | ReplyElement)[]) => {
+      const element = new ReplyElement(env.document, tag);
+      for (const child of children) {
+        element.appendChild(typeof child === 'string' ? new ReplyElement(env.document, 'span', child) : child);
+      }
+      return element;
+    };
+    const hidden = (element: ReplyElement) => {
+      element.setAttribute('class', 'hidden');
+      return element;
+    };
+    const preview = () => hidden(node('span', 'folded'));
+    const code = node('code', '  first()\n', preview(), '    second()');
+    code.setAttribute('class', 'language-ts');
+    const pre = node('pre', hidden(node('div', node('code', 'obsolete'))), code);
+    const table = node('table',
+      hidden(node('thead', node('tr', node('th', 'old header')))),
+      node('tbody',
+        hidden(node('tr', node('td', 'old row'))),
+        node('tr', hidden(node('td', 'old cell')), node('td', 'Value', preview()))));
+    const list = node('ol', hidden(node('li', 'old item')), node('li', 'new item', hidden(node('ul', node('li', 'old')))));
+    const row = node('div', pre, node('pre', preview(), '  visible'), table, list,
+      node('p', node('code', preview(), 'inline')), node('p', node('a', 'label', preview())));
+    env.responses = [row];
+    await vi.advanceTimersByTimeAsync(300);
+    const expected = [
+      '```ts\n  first()\n    second()\n```', '```\n  visible\n```', '| Value |\n| --- |', '1. new item', '`inline`', 'label',
+    ].join('\n\n');
+    expect(env.emitted.filter(m => m.action.startsWith('RESPONSE_')).map(m => m.payload))
+      .toEqual([expected, expected]);
+  });
+
   it('waits for Meta streaming to end and captures visible answer fragments without thinking UI', async () => {
     vi.useFakeTimers();
     const env = createEnv({ inputKind: 'textarea' });
@@ -5366,6 +5410,8 @@ class FakeImageElement extends FakeElement {
 
 // Expose the DOM traversal used by the serializer, including text nodes.
 class ReplyElement extends FakeElement {
+  readonly nodeType = 1;
+
   get childNodes() {
     return this.children.length ? this.children : [{ nodeType: 3, textContent: this.textContent }];
   }
