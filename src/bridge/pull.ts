@@ -1,10 +1,12 @@
-import { POLL_PULL_MS } from '../../shared/constants';
+import { OUTBOX_MAX_BYTES, POLL_PULL_MS, PULL_MAX_DECODED_BYTES } from '../../shared/constants';
 import type { AIProvider, BridgeMessage } from '../../shared/types';
 import { host } from '../host';
 import { ProviderPageReloadedError } from '../workflow/providerResponse';
 import { publishBridgeMessage } from './bus';
 
 export const DONE_WATCHDOG_MS = 5000;
+// Adjacent batches together fill at least one pull budget. Allow a final partial batch.
+const DONE_MAX_BATCHES = 2 * Math.ceil(OUTBOX_MAX_BYTES / PULL_MAX_DECODED_BYTES) + 1;
 export const AWAITING_MAX_MS = 10 * 60 * 1000;
 export const AWAITING_ABSOLUTE_MAX_MS = 60 * 60 * 1000;
 
@@ -181,10 +183,18 @@ function armDoneWatchdog(provider: AIProvider): void {
   const epoch = awaitingEpoch.get(provider);
   const timer = globalThis.setTimeout(() => {
     void (async () => {
-      await pullProvider(provider, { force: true });
-      if (pending.has(provider) && awaitingEpoch.get(provider) === epoch) {
-        await synthesizeDone(provider, '[Error: bridge degraded]');
+      const current = () => doneTimers.get(provider) === timer &&
+        pending.has(provider) && awaitingEpoch.get(provider) === epoch;
+      // Exclude an overlapping poll's progress from the first forced batch.
+      const poll = pullInflight.get(provider);
+      if (poll && !poll.force) await poll.promise;
+      // The §7.5 final pull can span several capped §7.3 batches.
+      for (let batch = 0; batch < DONE_MAX_BATCHES && current(); batch += 1) {
+        const before = lastConsumed.get(provider)?.mid ?? 0;
+        await pullProvider(provider, { force: true });
+        if ((lastConsumed.get(provider)?.mid ?? 0) <= before) break;
       }
+      if (current()) await synthesizeDone(provider, '[Error: bridge degraded]');
     })();
   }, DONE_WATCHDOG_MS);
   doneTimers.set(provider, timer);

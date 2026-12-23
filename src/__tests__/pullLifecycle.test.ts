@@ -208,6 +208,89 @@ describe('pull lifecycle races', () => {
     ]);
   });
 
+  function armDegradedWatchdog() {
+    vi.mocked(host.provider.evalWithCallback).mockResolvedValueOnce('malformed').mockResolvedValueOnce('malformed');
+    title();
+    setProviderAwaiting('chatgpt', true);
+    title('boot-a', { bulkReady: 2, doneReady: true });
+  }
+
+  it('publishes the chunk and the queued DONE across separate forced pulls', async () => {
+    const messages: BridgeMessage[] = [];
+    onBridgeMessage((message) => { if (message.action !== 'STATUS_REPORT') messages.push(message); });
+    armDegradedWatchdog();
+    const text = 'x'.repeat(600 * 1024);
+    vi.mocked(host.provider.evalWithCallback)
+      .mockResolvedValueOnce(JSON.stringify([{ ...done(), action: 'RESPONSE_CHUNK', payload: text }]))
+      .mockResolvedValueOnce(JSON.stringify([{ ...done('boot-a', 2), payload: text + ' final' }]));
+    await vi.advanceTimersByTimeAsync(DONE_WATCHDOG_MS);
+    expect(messages.map(({ transport, action, mid }) => [transport, action, mid])).toEqual([
+      ['pull', 'RESPONSE_CHUNK', 1], ['pull', 'RESPONSE_DONE', 2],
+    ]);
+    expect(messages[1].payload).toBe(text + ' final');
+    expect(host.provider.eval).toHaveBeenNthCalledWith(1, 'chatgpt', expect.stringContaining('ackBulk(1)'));
+    expect(host.provider.eval).toHaveBeenNthCalledWith(2, 'chatgpt', expect.stringContaining('ackBulk(2)'));
+    expect(host.provider.stop).not.toHaveBeenCalled();
+  });
+
+  it('stops forced pulls when a failed ACK keeps returning the same chunk', async () => {
+    const messages: BridgeMessage[] = [];
+    onBridgeMessage((message) => { if (message.action !== 'STATUS_REPORT') messages.push(message); });
+    armDegradedWatchdog();
+    vi.mocked(host.provider.eval).mockRejectedValue(new Error('ack failed'));
+    vi.mocked(host.provider.evalWithCallback).mockResolvedValue(JSON.stringify([{ ...done(), action: 'RESPONSE_CHUNK' }]));
+    await vi.advanceTimersByTimeAsync(DONE_WATCHDOG_MS * 2);
+    expect(host.provider.evalWithCallback).toHaveBeenCalledTimes(4);
+    expect(messages.map((message) => message.action)).toEqual(['RESPONSE_CHUNK', 'RESPONSE_DONE']);
+    expect(messages[1]).toMatchObject({ transport: 'local', payload: '[Error: bridge degraded]' });
+    expect(host.provider.stop).toHaveBeenCalledTimes(1);
+  });
+
+  it('bounds the forced pulls even if a broken outbox keeps adding chunks', async () => {
+    armDegradedWatchdog();
+    let mid = 0;
+    vi.mocked(host.provider.evalWithCallback).mockImplementation(async () => {
+      if (++mid > 32) throw new Error('too many pulls');
+      return JSON.stringify([{ ...done('boot-a', mid), action: 'RESPONSE_CHUNK' }]);
+    });
+    await vi.advanceTimersByTimeAsync(DONE_WATCHDOG_MS);
+    expect(mid).toBeGreaterThanOrEqual(20);
+    expect(mid).toBeLessThanOrEqual(32);
+    expect(host.provider.stop).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(['close', 'rotation', 'replacement'])('ends a forced pull loop on %s during ACK', async (change) => {
+    const ack = deferred<void>();
+    armDegradedWatchdog();
+    vi.mocked(host.provider.evalWithCallback)
+      .mockResolvedValueOnce(JSON.stringify([{ ...done(), action: 'RESPONSE_CHUNK' }]));
+    vi.mocked(host.provider.eval).mockReturnValueOnce(ack.promise);
+    await vi.advanceTimersByTimeAsync(DONE_WATCHDOG_MS);
+    expect(host.provider.eval).toHaveBeenCalledOnce();
+    if (change === 'close') resetProviderBootState('chatgpt');
+    else if (change === 'rotation') title('boot-b');
+    else setProviderAwaiting('chatgpt', true);
+    ack.resolve();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(host.provider.evalWithCallback).toHaveBeenCalledTimes(3);
+    expect(host.provider.stop).not.toHaveBeenCalled();
+  });
+
+  it.each([false, true])('separates an in-flight poll from the final pull (boot reset: %s)', async (reset) => {
+    const callback = deferred<string>();
+    vi.mocked(host.provider.evalWithCallback).mockReturnValueOnce(callback.promise);
+    title();
+    setProviderAwaiting('chatgpt', true);
+    title('boot-a', { bulkReady: 1, doneReady: true });
+    await vi.advanceTimersByTimeAsync(DONE_WATCHDOG_MS);
+    if (reset) resetProviderBootState('chatgpt');
+    callback.resolve(JSON.stringify([{ ...done(), action: 'RESPONSE_CHUNK' }]));
+    await vi.advanceTimersByTimeAsync(0);
+    // If still current, one empty forced batch ends recovery regardless of the poll's progress.
+    expect(host.provider.evalWithCallback).toHaveBeenCalledTimes(reset ? 1 : 2);
+    expect(host.provider.stop).toHaveBeenCalledTimes(reset ? 0 : 1);
+  });
+
   it('names the triggering DONE even if another entry is queued before the title is written', async () => {
     vi.stubGlobal('location', { protocol: 'https:', hostname: 'grok.com', pathname: '/' });
     vi.stubGlobal('document', { head: {}, title: '', readyState: 'complete', querySelector: () => null });
