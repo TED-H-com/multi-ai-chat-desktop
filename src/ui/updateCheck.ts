@@ -9,16 +9,18 @@ interface ParsedVersion {
   major: number;
   minor: number;
   patch: number;
+  prerelease: boolean;
 }
 
 function parseVersion(value: string): ParsedVersion | null {
-  const match = value.trim().match(/^v?(\d+)(?:\.(\d+))?(?:\.(\d+))?(?:[-+][0-9A-Za-z.-]+)?$/);
+  const match = value.trim().match(/^v?(\d+)(?:\.(\d+))?(?:\.(\d+))?(?:([-+])[0-9A-Za-z.-]+)?$/);
   if (!match) return null;
 
   return {
     major: Number(match[1]),
     minor: Number(match[2] ?? 0),
     patch: Number(match[3] ?? 0),
+    prerelease: match[4] === '-',
   };
 }
 
@@ -26,10 +28,12 @@ export function compareVersions(current: string, latest: string): boolean {
   const currentVersion = parseVersion(current);
   const latestVersion = parseVersion(latest);
   if (!currentVersion || !latestVersion) return false;
+  if (!currentVersion.prerelease && latestVersion.prerelease) return false;
 
   if (latestVersion.major !== currentVersion.major) return latestVersion.major > currentVersion.major;
   if (latestVersion.minor !== currentVersion.minor) return latestVersion.minor > currentVersion.minor;
-  return latestVersion.patch > currentVersion.patch;
+  if (latestVersion.patch !== currentVersion.patch) return latestVersion.patch > currentVersion.patch;
+  return currentVersion.prerelease && !latestVersion.prerelease;
 }
 
 function isReleaseRepo(value: string): boolean {

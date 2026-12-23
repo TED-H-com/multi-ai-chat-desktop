@@ -33,6 +33,17 @@ describe('update version comparison', () => {
     expect(compareVersions('1.2.3-alpha.1', '1.3.0-alpha.1')).toBe(true);
   });
 
+  it.each(['1.9.9-pre', 'v1.9.9-pre.1'])('offers the same-core final release to %s', (current) => {
+    expect(compareVersions(current, 'v1.9.9')).toBe(true);
+    expect(compareVersions(current, 'v1.9.8')).toBe(false);
+    expect(compareVersions(current, current)).toBe(false);
+  });
+
+  it.each(['v1.9.10-pre', '1.9.10-pre.2', 'v2.0.0-pre'])('never upgrades a stable install to %s', (latest) => {
+    expect(compareVersions('1.9.9', latest)).toBe(false);
+    expect(compareVersions('1.9.9+build.1', latest)).toBe(false);
+  });
+
   it('treats malformed input as not newer', () => {
     expect(compareVersions('1.2.x', '1.2.4')).toBe(false);
     expect(compareVersions('1.2.3', 'latest')).toBe(false);
