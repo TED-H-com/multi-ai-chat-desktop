@@ -225,9 +225,20 @@ pub async fn report_broken(
     let app_version = serde_json::to_string(&app.package_info().version.to_string())
         .map_err(|error| error.to_string())?;
     let js = report_script(&adapter_json, &app_version);
-    let raw =
-        crate::webviews::eval_provider_with_callback_from_control(&app, &provider, &js).await?;
-    checked_report(raw)
+    let raw = checked_report(
+        crate::webviews::eval_provider_with_callback_from_control(&app, &provider, &js).await?,
+    )?;
+    Ok(ReportReply {
+        raw,
+        app_version: app.package_info().version.to_string(),
+        adapter_version: adapter.adapter_version,
+        selector_counts: [
+            adapter.input_selectors.len(),
+            adapter.send_button_selectors.len(),
+            adapter.response_selectors.len(),
+            adapter.login_detectors.len(),
+        ],
+    })
 }
 
 fn report_script(adapter_json: &str, app_version: &str) -> String {
@@ -250,17 +261,7 @@ fn checked_report(raw: String) -> Result<String, String> {
     if raw.len() > REPORT_CAP || raw.trim() == "null" {
         return Err("diagnostics unavailable - open the provider and try again".to_string());
     }
-    Ok(ReportReply {
-        raw,
-        app_version: app.package_info().version.to_string(),
-        adapter_version: adapter.adapter_version,
-        selector_counts: [
-            adapter.input_selectors.len(),
-            adapter.send_button_selectors.len(),
-            adapter.response_selectors.len(),
-            adapter.login_detectors.len(),
-        ],
-    })
+    Ok(raw)
 }
 
 #[tauri::command]
