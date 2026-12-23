@@ -2416,6 +2416,72 @@ describe('injected engine input hardening', () => {
     expect(env.emitted.some((message) => String(message.payload).includes('候選回答 A'))).toBe(false);
   });
 
+  it.each(['chain', 'siblings', 'empty body'] as const)(
+    'reads the deepest complete matched response for a %s layout',
+    async (layout) => {
+      vi.useFakeTimers();
+      const env = createEnv({ inputKind: 'textarea' });
+      const handler = await installEngine(env);
+      dispatchAdapter(handler, {
+        provider: 'claude',
+        timing: { doneDelayMs: 50, chunkDebounceMs: 0, statusIntervalMs: 10000, backupPollMs: 50 },
+      });
+      send(handler, 'explain', 'claude');
+      await vi.advanceTimersByTimeAsync(PRE_SEND_DELAY_MS);
+      expect(env.sendButton?.clickCount).toBe(1);
+      env.input.setVisibleText('');
+      const outer = new ReplyElement(env.document, 'article');
+      outer.appendChild(new ReplyElement(env.document, 'p', 'Tool status'));
+      const body = new ReplyElement(env.document, 'div');
+      outer.appendChild(body);
+      body.appendChild(new ReplyElement(env.document, 'p', 'Introduction'));
+      const first = new ReplyElement(env.document, 'div', layout === 'empty body' ? '' : 'First');
+      body.appendChild(first);
+      env.responses = [outer, body, first];
+      if (layout === 'siblings') {
+        const second = new ReplyElement(env.document, 'div');
+        const inner = new ReplyElement(env.document, 'p', 'Second');
+        second.appendChild(inner);
+        body.appendChild(second);
+        env.responses.push(second, inner);
+      }
+      body.appendChild(new ReplyElement(env.document, 'p', 'Conclusion'));
+      await vi.advanceTimersByTimeAsync(150);
+      const expected = layout === 'chain' ? 'First' : layout === 'siblings'
+        ? 'Introduction\n\nFirst\n\nSecond\n\nConclusion' : 'Introduction\n\nConclusion';
+      expect(env.emitted.filter(m => m.action.startsWith('RESPONSE_')).map(m => m.payload))
+        .toEqual([expected, expected]);
+    },
+  );
+
+  it.each([true, false])('counts remounted history once per reply (nested before send = %s)', async (nested) => {
+    vi.useFakeTimers();
+    const env = createEnv({ inputKind: 'textarea' });
+    const answer = (withBody: boolean) => {
+      const outer = new ReplyElement(env.document, 'div', 'Same answer');
+      if (!withBody) return [outer];
+      const inner = new ReplyElement(env.document, 'div', 'Same answer');
+      outer.appendChild(inner);
+      return [outer, inner];
+    };
+    env.responses = answer(nested);
+    const handler = await installEngine(env);
+    dispatchAdapter(handler, {
+      provider: 'claude',
+      timing: { doneDelayMs: 50, chunkDebounceMs: 0, statusIntervalMs: 10000, backupPollMs: 50 },
+    });
+    send(handler, 'another question', 'claude');
+    await vi.advanceTimersByTimeAsync(PRE_SEND_DELAY_MS);
+    expect(env.sendButton?.clickCount).toBe(1);
+    env.input.setVisibleText('');
+    env.responses = answer(!nested);
+    await vi.advanceTimersByTimeAsync(150);
+    expect(env.emitted.filter(m => m.action.startsWith('RESPONSE_'))).toEqual([]);
+    env.responses.push(...answer(false));
+    await vi.advanceTimersByTimeAsync(150);
+    expect(env.emitted.filter(m => m.action === 'RESPONSE_DONE').map(m => m.payload)).toEqual(['Same answer']);
+  });
+
   it('accepts an identical new answer only when it exceeds the remounted history count', async () => {
     vi.useFakeTimers();
     const env = createEnv({ inputKind: 'textarea' });

@@ -707,10 +707,10 @@ class InactiveSendOperationError extends Error {
       return undefined;
     }
 
-    const existingResponses = document.querySelectorAll(activeAdapter.responseSelectors.join(', '));
-    lastSeenResponseEl = existingResponses.length > 0 ? existingResponses[existingResponses.length - 1] : null;
-    responseBaselineEls = new Set(existingResponses);
-    responseBaselineTextCounts = countResponseTextKeys(Array.from(existingResponses));
+    const existingResponses = responseGroups(activeAdapter);
+    lastSeenResponseEl = existingResponses.at(-1)?.[0] ?? null;
+    responseBaselineEls = new Set(existingResponses.map(group => group[0]));
+    responseBaselineTextCounts = countResponseTextKeys(existingResponses);
     responseGeneration += 1;
     activeResponseGeneration = responseGeneration;
     waitingForResponse = true;
@@ -1306,6 +1306,39 @@ class InactiveSendOperationError extends Error {
     }
   }
 
+  // querySelectorAll visits each subtree contiguously, parent first. Keep the path of
+  // matched ancestors common to all its leaves. After a fork the path can only shrink.
+  // Each match is pushed and popped at most once, even for a long transcript.
+  function responseGroups(config: AdapterConfig): Element[][] {
+    const groups: Element[][] = [];
+    let path: Element[] = [];
+    let branched = false;
+    for (const match of document.querySelectorAll(config.responseSelectors.join(', '))) {
+      if (!path.length || !path[0].contains(match)) {
+        path = [match];
+        groups.push(path);
+        branched = false;
+        continue;
+      }
+      while (path.length > 1 && !path[path.length - 1].contains(match)) {
+        path.pop();
+        branched = true;
+      }
+      if (!branched) path.push(match);
+    }
+    return groups;
+  }
+
+  function readResponseGroup(group: Element[]): ResponseCandidate | null {
+    for (let index = group.length - 1; index >= 0; index -= 1) {
+      const element = group[index];
+      if (isUserMessageElement(element)) continue;
+      const text = extractResponseText(element);
+      if (text) return { element, text };
+    }
+    return null;
+  }
+
   function getLatestResponseText(): string | null {
     return getLatestResponseCandidate()?.text ?? null;
   }
@@ -1317,25 +1350,26 @@ class InactiveSendOperationError extends Error {
     // A missing anchor used to hard-stop ChatGPT reads. After generation has been seen, fall
     // through to the baseline filters below instead of staying silent.
     if (adapter.provider === 'chatgpt' && !chatGptAnchor && !chatGptMayReadResponseWithoutAnchor()) return null;
-    const responseEls = Array.from(document.querySelectorAll(adapter.responseSelectors.join(', ')));
+    const groups = responseGroups(adapter);
     let currentCounts: Map<string, number> | undefined;
-    for (let index = responseEls.length - 1; index >= 0; index -= 1) {
-      const response = responseEls[index];
-      if (chatGptAnchor && !elementFollows(chatGptAnchor, response)) continue;
-      if (!chatGptAnchor && waitingForResponse && responseBaselineEls.has(response)) continue;
-      if (isUserMessageElement(response)) continue;
-      const text = extractResponseText(response);
-      if (!chatGptAnchor && waitingForResponse && text) {
+    for (let index = groups.length - 1; index >= 0; index -= 1) {
+      const group = groups[index];
+      if (chatGptAnchor && !elementFollows(chatGptAnchor, group[0])) continue;
+      if (!chatGptAnchor && waitingForResponse && responseBaselineEls.has(group[0])) continue;
+      const candidate = readResponseGroup(group);
+      if (!candidate) continue;
+      const { text } = candidate;
+      if (!chatGptAnchor && waitingForResponse) {
         const key = compactVisibleText(text);
         const baseline = responseBaselineTextCounts.get(key);
         if (baseline !== undefined) {
           // A remount can replace every node at once. Count duplicate answers once per
           // DOM sample, only when a candidate actually collides with the baseline.
-          currentCounts ??= countResponseTextKeys(responseEls);
+          currentCounts ??= countResponseTextKeys(groups);
           if ((currentCounts.get(key) ?? 0) <= baseline) continue;
         }
       }
-      if (text && !isLikelyPromptEcho(text, pendingPromptText)) return { element: response, text };
+      if (!isLikelyPromptEcho(text, pendingPromptText)) return candidate;
     }
     return null;
   }
@@ -2098,11 +2132,10 @@ class InactiveSendOperationError extends Error {
     }
   }
 
-  function countResponseTextKeys(responses: Element[]): Map<string, number> {
+  function countResponseTextKeys(groups: Element[][]): Map<string, number> {
     const counts = new Map<string, number>();
-    for (const response of responses) {
-      if (isUserMessageElement(response)) continue;
-      const text = extractResponseText(response);
+    for (const group of groups) {
+      const text = readResponseGroup(group)?.text;
       if (!text) continue;
       const key = compactVisibleText(text);
       counts.set(key, (counts.get(key) ?? 0) + 1);
@@ -2138,8 +2171,7 @@ class InactiveSendOperationError extends Error {
       return !chatGptPendingDraftStillInComposer(activeAdapter);
     }
     if (isThinking()) return true;
-    const responses = document.querySelectorAll(activeAdapter.responseSelectors.join(', '));
-    const latest = responses.length > 0 ? responses[responses.length - 1] : null;
+    const latest = responseGroups(activeAdapter).at(-1)?.[0];
     if (latest && latest !== lastSeenResponseEl) return true;
     const currentInput = queryInput(activeAdapter);
     if (activeAdapter.provider === 'grok') {
