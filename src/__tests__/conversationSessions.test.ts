@@ -301,7 +301,8 @@ describe('conversation sessions', () => {
 
   it('evicts oldest first only after a full write hits quota and pins the active id', () => {
     const storage = memoryStorage();
-    const sessions = [session('newest', 30), session('middle', 20), session('oldest', 10)];
+    const messages = [{ id: 'q', role: 'user' as const, content: 'question' }];
+    const sessions = [session('newest', 30, { messages }), session('middle', 20, { messages }), session('oldest', 10, { messages })];
     const twoSessionLength = JSON.stringify(normalizeConversationSessions(sessions.slice(0, 2))).length;
     const quotaStorage: ConversationSessionStorage = {
       getItem: (key) => storage.getItem(key),
@@ -345,8 +346,53 @@ describe('conversation sessions', () => {
     expect(loadConversationSessions(storage)).toEqual(original);
   });
 
+  it.each([true, false])('keeps the only stored chat when an empty new chat cannot fit (grew: %s)', (grew) => {
+    const reply = { id: 'reply', role: 'ai' as const, content: 'partial' };
+    const prior = session('a', 10, { messages: [reply] });
+    const current = grew ? session('a', 20, { messages: [{ ...reply, content: 'x'.repeat(512) }] }) : prior;
+    const empty = session('new', 30);
+    const storage = memoryStorage(JSON.stringify([prior]));
+    const quota = storage.value!.length + 1;
+    const writes: string[][] = [];
+    const limited = {
+      getItem: () => storage.value,
+      setItem: (key: string, value: string) => {
+        writes.push((JSON.parse(value) as ConversationSession[]).map(({ id }) => id));
+        if (value.length > quota) throw new DOMException('full', 'QuotaExceededError');
+        storage.setItem(key, value);
+      },
+    };
+    const result = saveConversationSessionsWithQuotaRecovery([empty, current], limited, empty.id);
+    expect(loadConversationSessions(storage)).toEqual([prior]);
+    expect(result).toEqual({
+      saved: !grew, sessions: [empty, current], evictedSessionIds: [], ...(grew ? { reason: 'quota' } : {}),
+    });
+    expect(writes).toEqual([['new', 'a'], ['a']]);
+  });
+
+  it('omits all placeholders on quota, including an empty prior copy during recovery', () => {
+    const active = session('active', 30, { messages: [{ id: 'q', role: 'user', content: 'keep' }] });
+    const prior = session('older', 10);
+    const updated = { ...prior, messages: [{ id: 'r', role: 'ai' as const, content: 'x'.repeat(512) }] };
+    const sessions = [active, session('blank', 20), updated, session('empty', 5)];
+    const storage = memoryStorage(JSON.stringify([active, prior]));
+    const quota = storage.value!.length;
+    const limited = {
+      getItem: () => storage.value,
+      setItem: (key: string, value: string) => {
+        if (value.length > quota) throw new DOMException('full', 'QuotaExceededError');
+        storage.setItem(key, value);
+      },
+    };
+    expect(saveConversationSessionsWithQuotaRecovery(sessions, limited, active.id)).toEqual({
+      saved: false, sessions, evictedSessionIds: [], reason: 'quota',
+    });
+    expect(loadConversationSessions(storage)).toEqual([active]);
+  });
+
   it('preserves other sessions and the last good copy after starting over with an oversized chat', () => {
-    const original = [session('active', 20), session('older', 10)];
+    const messagesBefore = [{ id: 'a', role: 'ai' as const, content: 'partial' }];
+    const original = [session('active', 20, { messages: messagesBefore }), session('older', 10, { messages: messagesBefore })];
     const storage = memoryStorage(JSON.stringify(original));
     const messages = [{ id: 'a', role: 'ai' as const, content: 'x'.repeat(2 * 1024 * 1024) }];
     const { sessions, active } = beginNewConversationSession({
@@ -363,7 +409,7 @@ describe('conversation sessions', () => {
     expect(result.saved).toBe(false);
     expect(result.sessions).toEqual(sessions);
     expect(result.evictedSessionIds).toEqual([]);
-    expect(loadConversationSessions(storage)).toEqual([active, ...original]);
+    expect(loadConversationSessions(storage)).toEqual(original);
   });
 
   it('keeps a large legacy record loadable and saves other conversations alongside it', () => {

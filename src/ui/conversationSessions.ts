@@ -330,14 +330,18 @@ export function saveConversationSessionsWithQuotaRecovery(
         };
       } catch (error) {
         if (!isQuotaExceededError(error)) throw error;
+        // Keep empty chats in memory, but never make room for them at the expense of messages.
+        if (candidate === normalized && candidate.some(({ messages }) => !messages.length)) {
+          available = candidate.filter(({ messages }) => messages.length > 0);
+          candidate = available;
+          continue;
+        }
         const oldest = [...candidate].reverse().find(({ id }) => id !== pinned && !protectedSessionIds.includes(id));
-        // If the protected sessions cannot fit together, leave the last good history intact.
+        // Keep the last good history if the protected chats or the last non-empty chat cannot fit.
         if (!oldest || candidate.length === 1) throw error;
-        priorSessions ??= normalizeConversationSessions(previous);
+        priorSessions ??= normalizeConversationSessions(previous).filter(({ messages }) => messages.length > 0);
         const prior = priorSessions.find(({ id }) => id === oldest.id);
-        if (!unsaved.has(oldest.id) && (prior
-          ? sessionContentChanged(prior, oldest.messages, oldest.mode, oldest.presetId)
-          : oldest.messages.length > 0)) {
+        if (!unsaved.has(oldest.id) && (!prior || sessionContentChanged(prior, oldest.messages, oldest.mode, oldest.presetId))) {
           // A just-archived answer cannot fit even without older sessions.
           // Keep it in memory for export and retry the other records with its last good copy.
           unsaved.add(oldest.id);
