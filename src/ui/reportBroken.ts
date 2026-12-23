@@ -58,7 +58,12 @@ function validatedField(
 
 export function parseReportDigest(reply: ReportReply, provider: string): ReportDigest {
   const { raw, appVersion, adapterVersion, selectorCounts } = reply;
-  if (new TextEncoder().encode(raw).length > DIGEST_CAP_BYTES) throw new Error('Oversized diagnostic report');
+  if (typeof raw !== 'string') malformed();
+  // UTF-8 uses at least one byte per UTF-16 code unit. Bound the input
+  // before allocating an encoded copy, then check multibyte text exactly.
+  if (raw.length > DIGEST_CAP_BYTES || new TextEncoder().encode(raw).length > DIGEST_CAP_BYTES) {
+    throw new Error('Oversized diagnostic report');
+  }
   const report: ReportDigest = JSON.parse(raw);
   if (
     !Object.prototype.hasOwnProperty.call(AI_PROVIDERS, provider) || report?.provider !== provider ||

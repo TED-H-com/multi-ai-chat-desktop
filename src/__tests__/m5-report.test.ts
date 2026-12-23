@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { buildReportDigest, DIGEST_CAP_BYTES, type ReportElement, type ReportEnv } from '../../injected/reportDigest';
 import { AI_PROVIDERS } from '../../shared/constants';
 import { formatReportBody, parseReportDigest, type ReportReply } from '../ui/reportBroken';
@@ -455,6 +455,34 @@ describe('M5 report diagnostics', () => {
     expect(body).not.toContain('@mention');
     expect(body).not.toContain('[link](');
     expect(body).not.toContain(unsafe);
+  });
+
+  it('rejects a multi-megabyte callback before encoding or parsing it', () => {
+    const raw = 'x'.repeat(3 * 1024 * 1024);
+    const encode = vi.spyOn(TextEncoder.prototype, 'encode');
+    const parse = vi.spyOn(JSON, 'parse');
+    try {
+      expect(() => parseReply(raw, 'chatgpt')).toThrow('Oversized diagnostic report');
+      expect(encode.mock.calls.length).toBe(0);
+      expect(parse.mock.calls.length).toBe(0);
+    } finally {
+      encode.mockRestore();
+      parse.mockRestore();
+    }
+  });
+
+  it('applies the exact UTF-8 byte limit even for shorter multibyte strings', () => {
+    const valid = buildReportDigest(baseAdapter, fakeEnv({}));
+    const text = JSON.stringify({ ...valid, displayName: '漢🔍'.repeat(1000) });
+    const atLimit = text + ' '.repeat(DIGEST_CAP_BYTES - byteLength(text));
+    expect(atLimit.length + 1).toBeLessThan(DIGEST_CAP_BYTES);
+    expect(parseReply(atLimit, 'chatgpt').firstMissingField).toBe('inputSelectors');
+    expect(() => parseReply(atLimit + ' ', 'chatgpt')).toThrow('Oversized diagnostic report');
+  });
+
+  it('rejects non-string callbacks without coercing them', () => {
+    const raw = { toString: () => JSON.stringify(buildReportDigest(baseAdapter, fakeEnv({}))) };
+    expect(() => parseReply(raw as unknown as string, 'chatgpt')).toThrow('Malformed diagnostic report');
   });
 
   it('rejects malformed provider replies before mounting the preview', () => {
