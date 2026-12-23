@@ -12,6 +12,7 @@ import { responseLanguagePolicyFromPrompt, type ResponseLanguagePolicy } from '.
 import { sha256Hex, type SessionCheckpoint } from '../sessionCheckpoint';
 import { isSendable } from '../sendability';
 import { getLastSnapshot } from './recorder';
+import { createLinkedSnapshotId } from './conversation';
 import type { ExecutionSnapshot, RedactedValueRef } from './types';
 import { isSnapshotRedactionTier } from './types';
 
@@ -221,6 +222,7 @@ async function replayPreparedSnapshot(input: ReplayInput, options: ReplayOptions
         ...(responseLanguagePolicy ? { responseLanguagePolicy } : {}),
       },
       {
+        snapshotId: options.onSnapshotStart ? createLinkedSnapshotId() : undefined,
         onSnapshotStart: options.onSnapshotStart,
         onSnapshotComplete: options.onSnapshotComplete,
         ...(appVersion ? { appVersion } : {}),

@@ -16,6 +16,8 @@ import { resetWorkflowRuntimeForTests } from '../workflow/runtime';
 import { createResponseLanguagePolicy, prependResponseLanguagePolicy } from '../workflow/responseLanguage';
 import { sha256Hex, flushSessionCheckpointForTests, resetSessionCheckpointForTests } from '../workflow/sessionCheckpoint';
 import { getCurrentSnapshot, getLastSnapshot, resetSnapshotRecorderForTests } from '../workflow/snapshot/recorder';
+import { createConversationSession } from '../ui/conversationSessions';
+import { matchesReplayConversation, snapshotQuestionMessage } from '../workflow/snapshot/conversation';
 import {
   parseStoredSnapshot,
   planReplay,
@@ -698,6 +700,28 @@ describe('snapshot replay', () => {
     await expect(replaySnapshot({ ...input, question: 'B' })).resolves.toMatchObject({ ok: true });
   });
 
+  it('never substitutes legacy text for a missing link or an omitted question', async () => {
+    const messages = [
+      { id: 'user-old', role: 'user' as const, content: 'private question' },
+      { id: 'ai', role: 'ai' as const, provider: 'claude', content: 'answer' },
+    ];
+    const session = { ...createConversationSession({ id: 'a', messages, now: 1 }), updatedAt: Date.parse('2026-07-07') };
+    const snapshot = buildSnapshot({
+      graphId: 'free', graphVersion: 2, roleMap: {}, redactionTier: 'metadata-only',
+      steps: [
+        step('fanout:0', { provider: 'claude', output: omittedRef('metadata-only') }),
+        { ...step('fanout:1', { provider: 'grok', output: omittedRef('metadata-only') }), status: 'error' },
+      ],
+    });
+    expect(await matchesReplayConversation(snapshot, 'private question', 'a', messages, [session])).toBe(false);
+    const linked = { ...snapshot, snapshotId: 'snapshot-linked-original', userQuestion: inlineRef('private question'),
+      steps: [step('fanout:0', { provider: 'claude', output: inlineRef('answer') })] };
+    expect(await matchesReplayConversation(linked, 'private question', 'a', messages, [session])).toBe(false);
+    const question = snapshotQuestionMessage(linked);
+    expect(await matchesReplayConversation(linked, 'private question', 'a', [question], [session])).toBe(true);
+    expect(await matchesReplayConversation(linked, 'private question', 'a', [question, question], [session])).toBe(false);
+  });
+
   it('prepares only recorded, available replay participants before adding the question and sending', async () => {
     const snapshot = buildSnapshot({ graphId: 'free', graphVersion: 2, roleMap: {}, steps: [
       step('fanout:0', { provider: 'claude' }), step('fanout:1', { provider: 'gemini' }),
@@ -709,6 +733,7 @@ describe('snapshot replay', () => {
     expect(prepareReplay).toHaveBeenCalledWith(snapshot, 'clean replay question', ['claude']);
     expect(prepareReplay).toHaveBeenCalledBefore(onSnapshotStart);
     expect(onSnapshotStart).toHaveBeenCalledWith(getLastSnapshot());
+    expect(getLastSnapshot()?.snapshotId).toMatch(/^snapshot-linked-/);
     expect(onSnapshotStart).toHaveBeenCalledBefore(vi.mocked(host.provider.send));
     expect(host.provider.send).toHaveBeenCalledExactlyOnceWith('claude', 'clean replay question');
   });

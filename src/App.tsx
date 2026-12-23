@@ -44,7 +44,6 @@ import {
 import {
   buildConversationReplayContext,
   createActiveProviderResponse,
-  createConversationMessageId,
   ensureFreshProviderSessions,
   pendingProviderSessionResets,
   ProviderSessionResetError,
@@ -123,7 +122,7 @@ import { buildMarkdown, exportFilename, matchingSnapshotForConversation, type Sn
 import { formatReportBody, parseReportDigest, type AdapterNotice, type ReportDigest } from './ui/reportBroken';
 import { persistSnapshotIfEnabled } from './workflow/snapshot/persistence';
 import { getLastSnapshot } from './workflow/snapshot/recorder';
-import { matchesReplayConversation, snapshotQuestionMessage } from './workflow/snapshot/conversation';
+import { createLinkedSnapshotId, matchesReplayConversation, snapshotQuestionMessage } from './workflow/snapshot/conversation';
 import type { PrepareReplay, ReplayPlan } from './workflow/snapshot/replay';
 import type { ExecutionSnapshot } from './workflow/snapshot/types';
 import {
@@ -1523,7 +1522,7 @@ export default function App() {
       const replayContext =
         replayContextSessionRef.current?.sessionId === activeSessionId ? replayContextSessionRef.current : undefined;
       // Keep the submitted text even if availability changes during preflight.
-      const snapshotId = createConversationMessageId('snapshot');
+      const snapshotId = createLinkedSnapshotId();
       appendWorkflowQuestion({ snapshotId, userQuestion: { text: trimmed } });
       setIsProcessing(processingAfterSend());
       setProcessTrace(createProcessTrace(mode, workflowTargets ?? [], localeRef.current, presetId));
