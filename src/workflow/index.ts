@@ -21,6 +21,7 @@ import { cancelPendingStepTimeoutAction } from './stepTimeout';
 export interface RunWorkflowParams {
   text: string;
   context?: string;
+  pendingContextProviders?: Set<AIProvider>;
   mode: ChatMode;
   presetId?: WorkflowPresetId;
   roles?: ModeRoles;
@@ -63,6 +64,7 @@ export async function runWorkflow(params: RunWorkflowParams): Promise<RunWorkflo
 async function runPreparedWorkflow({
   text,
   context,
+  pendingContextProviders,
   mode,
   presetId,
   roles,
@@ -93,7 +95,7 @@ async function runPreparedWorkflow({
       ...(appVersion ? { appVersion } : {}),
     };
     const graph = workflowGraphs[presetId === 'brainstorm' ? presetId : mode];
-    const common = { text, context, checkpoints, locale, responseLanguagePolicy };
+    const common = { text, context, pendingContextProviders, checkpoints, locale, responseLanguagePolicy };
     if (graph.preflight.kind === 'free') {
       const snapshot = await host.connections.get();
       checkAborted();

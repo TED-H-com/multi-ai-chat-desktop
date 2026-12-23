@@ -157,6 +157,13 @@ function initialConversationState(): { sessions: ConversationSession[]; active: 
   return { sessions: upsertConversationSession(loaded, active), active };
 }
 
+function restoredContext(session: ConversationSession) {
+  // Freeze the restored history so later provider-specific turns cannot be
+  // swept into a different provider's first send.
+  const context = buildConversationReplayContext(session.messages);
+  return context ? { sessionId: session.id, context, pending: new Set(PROVIDERS) } : undefined;
+}
+
 function conversationMessages(messages: readonly Bubble[]): ConversationSessionMessage[] {
   return messages.map((message) => ({
     id: message.id,
@@ -362,9 +369,8 @@ export default function App() {
   const pendingRestore = useRef<Set<AIProvider>>(new Set());
   const dragStartFocusPaneWidth = useRef(defaultSettings().focusPaneWidth);
   const activeResponses = useRef(new Map<AIProvider, ActiveProviderResponse>());
-  const replayContextSessionRef = useRef<string | undefined>(
-    initialConversation.active.messages.length > 0 ? initialConversation.active.id : undefined,
-  );
+  const initialContext = useMemo(() => restoredContext(initialConversation.active), [initialConversation]);
+  const replayContextSessionRef = useRef(initialContext);
   const pendingProviderResetRef = useRef<Set<AIProvider>>(new Set());
   const providerSessionResetAttemptRef = useRef(0);
   const workflowExecutionGenerationRef = useRef(0);
@@ -1497,7 +1503,7 @@ export default function App() {
         autoFocusRunCandidate(brainstormRoles ? Object.values(brainstormRoles)[0] : workflowTargets?.[0]);
       }
       const replayContext =
-        replayContextSessionRef.current === activeSessionId ? buildConversationReplayContext(messages) : undefined;
+        replayContextSessionRef.current?.sessionId === activeSessionId ? replayContextSessionRef.current : undefined;
       setIsProcessing(processingAfterSend());
       setProcessTrace(createProcessTrace(mode, workflowTargets ?? [], localeRef.current, presetId));
       const workflowStartedAt = Date.now();
@@ -1506,7 +1512,8 @@ export default function App() {
       recordEventLog(eventFromWorkflowStart(mode, trimmed.length, workflowTargets?.length));
       const result = await runWorkflow({
         text: trimmed,
-        context: replayContext,
+        context: replayContext?.context,
+        pendingContextProviders: replayContext?.pending,
         mode,
         presetId,
         roles: workflowRoles,
@@ -1523,7 +1530,6 @@ export default function App() {
       });
       if (workflowExecutionGeneration !== workflowExecutionGenerationRef.current) return;
       const blockedPreflight = preflightFromResult(mode, result, presetId);
-      if (result.ok) replayContextSessionRef.current = undefined;
       if (blockedPreflight) {
         recordEventLog(
           eventFromWorkflowPreflightBlocked(mode, blockedPreflight.result.unavailable.length + blockedPreflight.result.aliased.length),
@@ -1718,7 +1724,7 @@ export default function App() {
       if (isProcessing || session.id === activeSessionId) return;
       pendingConversationSave.current?.();
       setActiveSessionId(session.id);
-      replayContextSessionRef.current = session.messages.length > 0 ? session.id : undefined;
+      replayContextSessionRef.current = restoredContext(session);
       setMessages(bubblesFromSession(session));
       setMode(session.mode);
       setPresetId(session.presetId ?? session.mode);

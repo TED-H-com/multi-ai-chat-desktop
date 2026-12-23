@@ -49,6 +49,7 @@ interface ExecutionContext {
   graph: WorkflowGraph;
   question: string;
   conversationContext?: string;
+  pendingContextProviders?: Set<AIProvider>;
   roles: Map<string, AIProvider>;
   targets: AIProvider[];
   outputs: Map<NodeId, StepOutput>;
@@ -165,6 +166,7 @@ function createExecutionContext(graph: WorkflowGraph, params: ExecuteGraphParams
     graph,
     question: params.text,
     conversationContext: params.context,
+    pendingContextProviders: params.pendingContextProviders,
     roles: resolveGraphRoles(graph, params.roles),
     targets: params.targets ?? [],
     outputs: new Map(),
@@ -252,6 +254,7 @@ function prepareStepNode(
             payload: { status: 'error', text: t('stepTimeout.title', context.locale) },
           });
         }
+        if (result) confirmContextDelivery(context, provider, prompt, result.response);
         const output = result?.response ?? (sendError ? snapshotErrorText(sendError) : '');
         recordStep({
           nodeId,
@@ -334,6 +337,7 @@ function prepareStepNode(
             payload: { status: 'skipped', text: t('processTrace.skipped', context.locale) },
           });
         }
+        confirmContextDelivery(context, provider, input, result.response);
         recordStep({
           nodeId,
           provider,
@@ -486,7 +490,7 @@ function renderBatchStatus(batch: NodeId[], context: ExecutionContext): string |
 }
 
 function renderPromptSpec(prompt: PromptSpec, context: ExecutionContext, nodeId: NodeId, provider?: AIProvider): string {
-  const args = prompt.args.map((promptArg) => renderPromptArg(promptArg, context));
+  const args = prompt.args.map((promptArg) => renderPromptArg(promptArg, context, provider));
   const rendered = renderRegisteredPrompt(prompt, args, {
     graph: context.graph,
     nodeId,
@@ -509,8 +513,17 @@ function renderTextTemplate(template: TextTemplate, context: ExecutionContext, n
   });
 }
 
-function renderPromptArg(promptArg: PromptArg, context: ExecutionContext): RenderedPromptArg {
-  if (promptArg.kind === 'input') return questionWithConversationContext(context.question, context.conversationContext);
+function confirmContextDelivery(context: ExecutionContext, provider: AIProvider, input: string, output: string): void {
+  if (!context.pendingContextProviders?.has(provider) || !context.conversationContext) return;
+  if (!output.trim() || snapshotStepStatus(output.trim()) !== 'done') return;
+  if (input.includes(context.conversationContext)) context.pendingContextProviders.delete(provider);
+}
+
+function renderPromptArg(promptArg: PromptArg, context: ExecutionContext, provider?: AIProvider): RenderedPromptArg {
+  if (promptArg.kind === 'input') {
+    if (provider && context.pendingContextProviders && !context.pendingContextProviders.has(provider)) return context.question;
+    return questionWithConversationContext(context.question, context.conversationContext);
+  }
   if (promptArg.kind === 'output') return context.outputs.get(promptArg.node)?.text ?? '';
   if (promptArg.kind === 'aggregate') return context.aggregates.get(promptArg.name) ?? '';
   if (promptArg.kind === 'providerName') return AI_PROVIDERS[resolveProviderRef(promptArg.provider, context)].name;

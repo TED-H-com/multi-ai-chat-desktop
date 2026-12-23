@@ -153,6 +153,7 @@ export type TextCondition =
 export interface ExecuteGraphParams {
   text: string;
   context?: string;
+  pendingContextProviders?: Set<AIProvider>;
   roles?: ModeRoles | Partial<Record<RoleKey, AIProvider>>;
   targets?: AIProvider[];
   checkpoints?: boolean;

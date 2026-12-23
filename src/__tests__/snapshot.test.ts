@@ -348,6 +348,53 @@ describe('workflow execution snapshots', () => {
     expect(getCurrentSnapshot()).toBeUndefined();
   });
 
+  it('delivers restored history once per successful Free provider, including mixed retries', async () => {
+    const context = 'Claude: earlier history';
+    const pendingContextProviders = new Set<AIProvider>(['chatgpt', 'claude', 'gemini']);
+    const send = (targets: AIProvider[]) => runWorkflow({
+      text: 'continue', mode: 'free', targets, context, pendingContextProviders,
+    });
+    vi.mocked(host.provider.send).mockImplementation(async (provider) => {
+      publishBridgeMessage(done(provider, 'ok'));
+    });
+    await send(['chatgpt']);
+    vi.mocked(host.provider.send).mockRejectedValueOnce(new Error('dispatch failed'));
+    await send(['claude']);
+    vi.mocked(host.provider.send).mockImplementationOnce(async (provider) => {
+      publishBridgeMessage(done(provider, '[Error: unavailable]'));
+    });
+    await send(['gemini']);
+    await send(['chatgpt', 'claude', 'gemini']);
+    await send(['claude']);
+
+    expect(vi.mocked(host.provider.send).mock.calls.map(([provider, prompt]) => [provider, prompt.includes(context)])).toEqual([
+      ['chatgpt', true], ['claude', true], ['gemini', true],
+      ['chatgpt', false], ['claude', true], ['gemini', true], ['claude', false],
+    ]);
+    expect(pendingContextProviders.size).toBe(0);
+    expect(getLastSnapshot()?.userQuestion.text).toBe('continue');
+  });
+
+  it('does not consume context at serial preflight or repeat it for multiple roles on one provider', async () => {
+    const pendingContextProviders = new Set<AIProvider>(['chatgpt', 'claude']);
+    const context = 'previous topic';
+    const params = {
+      mode: 'debate' as const, text: 'continue', roles: { ...DEFAULT_DEBATE_ROLES, judge: 'claude' as const },
+      context, pendingContextProviders,
+    };
+    vi.mocked(host.connections.get).mockResolvedValueOnce([state('chatgpt')]);
+    expect((await runWorkflow(params)).ok).toBe(false);
+    expect(pendingContextProviders.size).toBe(2);
+    vi.mocked(host.provider.send).mockImplementation(async (provider) => {
+      publishBridgeMessage(done(provider, 'ok'));
+    });
+    await runWorkflow(params);
+    expect(vi.mocked(host.provider.send).mock.calls.map(([, prompt]) => prompt.includes(context))).toEqual([
+      true, true, false, false,
+    ]);
+    expect(pendingContextProviders.size).toBe(0);
+  });
+
   it('does not persist completed snapshots when persistence is disabled', async () => {
     vi.mocked(host.provider.send).mockImplementation(async (provider) => {
       publishBridgeMessage(done(provider, `${provider}-answer`));
