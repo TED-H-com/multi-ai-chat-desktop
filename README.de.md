@@ -4,15 +4,15 @@
 
 Eine Frage genügt: Vier angemeldete KI-Websitzungen antworten, prüfen, widersprechen und verfeinern das Ergebnis gemeinsam. **ChatGPT, Claude, Gemini und Grok bleiben die Standardauswahl; Meta AI ist eine experimentelle fünfte Standby-Option in den Einstellungen.** Multi-AI Chat Desktop ist ein Workflow-Hub auf Basis von Tauri 2, nicht bloß vier nebeneinander angeordnete Chats.
 
-[**Offizielle Website öffnen →**](https://ted-h-com.github.io/multi-ai-chat-desktop/?lang=de) · [v1.9.8 herunterladen](https://github.com/TED-H-com/multi-ai-chat-desktop/releases/tag/v1.9.8) · [Alle Releases](https://github.com/TED-H-com/multi-ai-chat-desktop/releases) · MIT · keine API-Schlüssel · keine Analyse
+[**Offizielle Website öffnen →**](https://ted-h-com.github.io/multi-ai-chat-desktop/?lang=de) · [v1.9.9 herunterladen](https://github.com/TED-H-com/multi-ai-chat-desktop/releases/tag/v1.9.9) · [Alle Releases](https://github.com/TED-H-com/multi-ai-chat-desktop/releases) · MIT · keine API-Schlüssel · keine Analyse
 
 > Diese App automatisiert die Anbieter-Webseiten, die du bereits verwendest. Änderungen an deren Oberfläche können einen Adapter vorübergehend beeinträchtigen; außerdem können die Bedingungen des jeweiligen Dienstes gelten. Verwende nur Konten und Inhalte, zu deren Nutzung du berechtigt bist. Anmeldung, Abonnement, Alter, Nutzungslimits und Sicherheitsprüfungen werden weder umgangen noch automatisiert gelöst.
 
-> **Projektstatus:** Sechs Presets, fünf zugrunde liegende Workflow-Modi, Snapshot/Replay und die optionale AI-Sister-Gedenkausgabe bleiben funktionsgefroren. Dieses Desktop-Update enthält Kompatibilitätskorrekturen für ChatGPT und Claude, Reparaturen der Antwortübertragung und Sicherheitswartung.
+> **Projektstatus:** Sechs Presets, fünf zugrunde liegende Workflow-Modi, Snapshot/Replay und die optionale AI-Sister-Gedenkausgabe bleiben funktionsgefroren. Dieses Update stellt die Antworterfassung bei ChatGPT und Claude wieder her, korrigiert das Verhalten bei Stop und Zeitüberschreitungen, schützt den lokalen Verlauf und schränkt Adapter-Updates ein.
 
 ## Zuerst installieren
 
-Die aktuelle stabile Version steht auf der [**Downloadseite für v1.9.8**](https://github.com/TED-H-com/multi-ai-chat-desktop/releases/tag/v1.9.8) bereit.
+Die aktuelle stabile Version steht auf der [**Downloadseite für v1.9.9**](https://github.com/TED-H-com/multi-ai-chat-desktop/releases/tag/v1.9.9) bereit.
 
 | Plattform | Download | Hinweis zum ersten Start |
 |---|---|---|
@@ -34,15 +34,17 @@ Die Ad-hoc-Signatur schützt die Bundle-Integrität und verhindert die falsche M
 
 Portable Windows-Builds zeigen keine Update-Steuerung in der App. Aktualisiere sie manuell über [GitHub Releases](https://github.com/TED-H-com/multi-ai-chat-desktop/releases/latest). Installierte Builds können nach einer neuen Version suchen und deren Downloadseite öffnen; die App lädt oder installiert Updates jedoch nicht selbst.
 
-## Änderungen am Quellcode seit v1.9.8
+## Neuerungen in v1.9.9
 
-Für diese Korrekturen muss die Desktop-App neu gebaut werden. Ein Adapter-Update allein aktualisiert die installierte Engine nicht.
+- **Antworten von ChatGPT und Claude erfassen** Die App erfasst Antworten in den aktuellen Layouts beider Anbieter. Claude-Adapter v6 erkennt das Transkript-Layout. Die Sentinel-Prüfung bei der ChatGPT-Anmeldung bleibt im selben Bereich.
+- **Teilantworten behalten** Bei Stop oder einer Zeitüberschreitung bleibt der bisherige Text mit einem Hinweis im Verlauf. Verspätete Antworten gelangen nicht in die nächste Runde.
+- **Lokalen Verlauf schützen** Die App speichert zuerst das gesamte Gespräch und schafft erst dann bei Bedarf Platz. Bei genügend Platz sichert sie unlesbare Verlaufsdaten. Unlesbare Einstellungen sichert sie vor dem Ersetzen.
+- **Adapter-Updates begrenzen** Downloads kommen nur von der eingestellten HTTPS-Quelle, sind auf 64 KiB begrenzt und dürfen die erlaubten Navigationsziele nicht erweitern. Ein Quellenwechsel macht zwischengespeicherte Adapter der bisherigen Quelle ungültig.
+- **Seiten schneller prüfen** Nach dem erneuten Einbinden von 100 fertigen Antworten sank die Zeit für einen Prüfdurchlauf von 29,9 ms in der Vorversion auf 1,4 ms. Nach dem erneuten Einbinden von 200 älteren Claude-Antworten sank die Dauer einer Kontrollabfrage von 168,7 ms auf 2,0 ms. Die Medianwerte aus neun Chromium-Durchläufen pro Build erfassen nur die lokale Seitenverarbeitung.
 
-- **Zwei Gesprächsrunden testen.** Unter **Einstellungen** lässt sich einer der vier Anbieter durch Meta AI ersetzen. Melde dich im jeweiligen Bereich an, wähle in **Frei** zwei Anbieter aus und stelle eine Frage und eine Rückfrage. Jeder Anbieter erhält pro Runde eine Anfrage. Beim Stoppen entfallen noch ausstehende Schreibvorgänge für Entwürfe.
-- **Antworten verfolgen.** Die Sentinel-Prüfung bei der ChatGPT-Anmeldung bleibt im selben Bereich. Die Erfassung erkennt neuere Antwortlayouts von ChatGPT und Claude. Bei Meta AI wartet sie auf das Ende der Ausgabe und übernimmt auch die Erklärungen vor und nach Codeblöcken.
-- **Fehlende Bedienelemente prüfen.** Wähle **Melden** im Menü des Anbieters. Die Vorschau erkennt die Sendetaste von ChatGPT und das Eingabefeld von Grok nach denselben Regeln wie die Engine. Prüfe den Inhalt, bevor du GitHub öffnest. Die Update-Suche prüft Repository und Tag. Nach 15 Sekunden ohne Antwort kannst du es erneut versuchen.
+Installiere das Desktop-Update für die Änderungen an Engine, Bridge und Host. Bereits installierte Versionen der Reihe v1.9.x erhalten den Claude-Adapter v6 auch über das reguläre Adapter-Update. Für v1.9.9 gab es auf keiner Plattform Tests mit angemeldeten Anbieterkonten und keine manuellen Tests unter Windows oder auf Apple Silicon.
 
-In Chromium sank die Zeit zum Prüfen von 100 erneut eingebundenen Antworten von **29,3 auf 1,7 ms** (Median aus je neun Durchläufen). Gemessen wurde die lokale Seitenverarbeitung. Die [Zwei-Runden-Tests und Benchmark-Details](./docs/COMPATIBILITY.md) decken simulierte Seiten aller fünf Anbieter ab. Tests mit angemeldeten Konten unter Windows und macOS stehen noch aus.
+[v1.9.9 Release Notes](https://github.com/TED-H-com/multi-ai-chat-desktop/releases/tag/v1.9.9)
 
 ## Neuerungen in v1.9.8
 

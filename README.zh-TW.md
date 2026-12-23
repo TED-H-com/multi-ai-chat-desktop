@@ -4,15 +4,15 @@
 
 只問一次，讓四個已登入的 AI 網頁 session 互相回答、審查、質疑，再一起收斂結果。**ChatGPT、Claude、Gemini、Grok 仍是預設陣容；Meta AI 是 Settings 裡實驗性的第五家備用選項。** Multi-AI Chat Desktop 是以 Tauri 2 打造的多 AI workflow 中樞，不只是把四個聊天視窗並排。
 
-[**前往官方網站 →**](https://ted-h-com.github.io/multi-ai-chat-desktop/?lang=zh-TW) · [下載 v1.9.8](https://github.com/TED-H-com/multi-ai-chat-desktop/releases/tag/v1.9.8) · [所有版本](https://github.com/TED-H-com/multi-ai-chat-desktop/releases) · MIT · 不需 API Key · 無分析追蹤
+[**前往官方網站 →**](https://ted-h-com.github.io/multi-ai-chat-desktop/?lang=zh-TW) · [下載 v1.9.9](https://github.com/TED-H-com/multi-ai-chat-desktop/releases/tag/v1.9.9) · [所有版本](https://github.com/TED-H-com/multi-ai-chat-desktop/releases) · MIT · 不需 API Key · 無分析追蹤
 
 > 本 app 會自動操作你原本就在使用的 provider 網頁。第三方介面改版可能暫時使 adapter 失效，自動化使用也可能受各服務條款約束。請只使用你有權使用的帳號與內容；本 app 不會繞過登入、訂閱、年齡、用量或安全驗證。
 
-> **專案狀態：** 六個預設、底層五種 workflow mode、snapshot／replay，以及可選的 AI-Sister 紀念版仍維持 feature-frozen。本次桌面更新包含 ChatGPT、Claude 相容性修補、回覆傳遞修正與安全維護。
+> **專案狀態：** 六個預設、底層五種 workflow mode、snapshot／replay，以及可選的 AI-Sister 紀念版仍維持 feature-frozen。本次更新修復 ChatGPT 與 Claude 的回覆擷取，改善停止與逾時處理，保護本機對話紀錄，也限制了 adapter 的更新來源與範圍。
 
 ## 先安裝
 
-請從 [**v1.9.8 下載頁**](https://github.com/TED-H-com/multi-ai-chat-desktop/releases/tag/v1.9.8) 取得目前的穩定版。
+請從 [**v1.9.9 下載頁**](https://github.com/TED-H-com/multi-ai-chat-desktop/releases/tag/v1.9.9) 取得目前的穩定版。
 
 | 平台 | 下載檔 | 第一次啟動須知 |
 |---|---|---|
@@ -34,15 +34,17 @@ Ad-hoc 簽章可保護 bundle 完整性，也避免 `v1.0.0` 曾出現的錯誤�
 
 Windows portable 版不顯示 app 內更新控制，請自行到 [GitHub Releases](https://github.com/TED-H-com/multi-ai-chat-desktop/releases/latest) 更新。安裝版可以檢查新版本並打開下載頁，但 app 不會自行下載或安裝更新。
 
-## v1.9.8 之後的原始碼更新
+## v1.9.9 更新重點
 
-以下修正需重新建置桌面程式。單獨更新 adapter 檔案不會更新已安裝的引擎。
+- **擷取 ChatGPT 與 Claude 的回覆** 引擎能辨識兩家目前的回覆版面，Claude adapter v6 也能擷取 transcript 版面的回答。ChatGPT 的 Sentinel 登入驗證可在原窗格完成。
+- **保留部分回覆** 按下 Stop 或該輪回覆逾時後，對話紀錄會保留已收到的文字並加上標示。稍後才收到的回覆不會混入下一輪。
+- **保護本機對話紀錄** App 會先儲存整段對話，再視需要騰出空間。空間足夠時會備份無法讀取的歷史紀錄，無法讀取的設定檔也會在替換前先備份。
+- **限制 adapter 更新** 只從設定的 HTTPS 來源下載，大小上限為 64 KiB，更新不能擴大導覽範圍。變更來源後，舊來源的快取 adapter 就會失效。
+- **縮短本機掃描時間** 頁面重新掛載 100 則已完成的回覆後，單次觀察耗時從前一版的 29.9 毫秒降至 1.4 毫秒。Claude 重新掛載 200 則舊回覆後，單次備援輪詢耗時從 168.7 毫秒降至 2.0 毫秒。數據為各版在 Chromium 量測九次的中位數，只計算本機網頁處理時間。
 
-- **試跑兩輪對話。** 可在「設定」將四家服務中的一家換成 Meta AI。在各自的窗格登入後，進入 **自由分送** 選兩家提問，再追問一次。每輪只對各目標送出一次，按下停止也會取消還沒寫入的草稿。
-- **查看回覆。** ChatGPT 可在原窗格繼續完成 Sentinel 登入驗證。引擎能辨識新版 ChatGPT 與 Claude 回覆區塊，也會等 Meta AI 生成完畢，保留程式碼前後的說明。
-- **找出缺少的控制項。** 在窗格選單按「回報」，預覽會依引擎實際使用的條件檢查 ChatGPT 送出按鈕與 Grok 輸入框。先檢視內容，再決定是否開啟 GitHub。檢查更新時會核對儲存庫與版本標籤，逾時 15 秒後可重試。
+請更新桌面 app 才能取得引擎、橋接與主機端的修正。已安裝的 v1.9.x 也會透過例行的 adapter 更新取得 Claude adapter v6。v1.9.9 在任何平台都沒有使用已登入的 provider 帳號實測，也沒有在 Windows 或 Apple Silicon 上進行人工測試。
 
-Chromium 重新掛載 100 則回覆後，單次掃描中位數由 **29.3 毫秒降至 1.7 毫秒**。每版各量測九次，數據只涵蓋本機網頁處理。[雙輪測試與量測方法](./docs/COMPATIBILITY.md)涵蓋五家服務的模擬頁面，Windows 與 macOS 仍待實際登入驗證。
+[v1.9.9 發布說明](https://github.com/TED-H-com/multi-ai-chat-desktop/releases/tag/v1.9.9)
 
 ## v1.9.8 更新重點
 

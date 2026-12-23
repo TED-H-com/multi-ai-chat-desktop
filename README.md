@@ -4,15 +4,15 @@
 
 Ask once. Let four signed-in AI web sessions answer, review, challenge, and refine one another. **ChatGPT, Claude, Gemini, and Grok remain the default lineup; Meta AI is an experimental fifth standby option in Settings.** Multi-AI Chat Desktop is a Tauri 2 workflow hub, not four chat windows placed side by side.
 
-[**Visit the official website →**](https://ted-h-com.github.io/multi-ai-chat-desktop/?lang=en) · [Download v1.9.8](https://github.com/TED-H-com/multi-ai-chat-desktop/releases/tag/v1.9.8) · [All releases](https://github.com/TED-H-com/multi-ai-chat-desktop/releases) · MIT · no API keys · no analytics
+[**Visit the official website →**](https://ted-h-com.github.io/multi-ai-chat-desktop/?lang=en) · [Download v1.9.9](https://github.com/TED-H-com/multi-ai-chat-desktop/releases/tag/v1.9.9) · [All releases](https://github.com/TED-H-com/multi-ai-chat-desktop/releases) · MIT · no API keys · no analytics
 
 > This app automates provider web pages you already use. Provider UI changes can temporarily break an adapter, and automated use may be subject to each provider's terms. Use only accounts and content you are authorized to use. The app never bypasses login, subscription, age, rate-limit, or security checks.
 
-> **Project status:** six presets, five underlying workflow modes, snapshot/replay tools, and the optional AI-Sister Commemorative Edition remain feature-frozen. ChatGPT and Claude compatibility repairs, safer reply delivery, and security maintenance are included in this desktop update.
+> **Project status:** six presets, five underlying workflow modes, snapshot/replay tools, and the optional AI-Sister Commemorative Edition remain feature-frozen. This update restores reply capture on ChatGPT and Claude, fixes Stop and timeouts, protects local history, and tightens adapter updates.
 
 ## Install first
 
-Get the current stable release from the [**v1.9.8 download page**](https://github.com/TED-H-com/multi-ai-chat-desktop/releases/tag/v1.9.8).
+Get the current stable release from the [**v1.9.9 download page**](https://github.com/TED-H-com/multi-ai-chat-desktop/releases/tag/v1.9.9).
 
 | Platform | Download | First-launch note |
 |---|---|---|
@@ -34,15 +34,17 @@ The ad-hoc signature protects bundle integrity and avoids the false “app is da
 
 Portable Windows builds do not show in-app update controls. Update them manually from [GitHub Releases](https://github.com/TED-H-com/multi-ai-chat-desktop/releases/latest). Installed builds can check for a newer release and open its download page, but the app does not download or install updates itself.
 
-## In source since v1.9.8
+## What's new in v1.9.9
 
-These changes require a new desktop build. Updating the adapter files alone leaves the installed engine unchanged.
+- **Capture ChatGPT and Claude replies** The app reads replies on both providers' current layouts. Claude adapter v6 recognizes transcript replies. ChatGPT's Sentinel sign-in step stays in the pane.
+- **Keep partial replies** After Stop or a timeout, the transcript keeps the partial reply with a label. Late replies cannot spill into the next turn.
+- **Protect local history** The app saves the whole conversation before making room. It backs up unreadable history when space allows and preserves unreadable settings before replacing them.
+- **Limit adapter updates** Downloads use only the configured HTTPS source, are capped at 64 KiB, and cannot expand navigation scopes. Changing the source revokes cached adapters from the old source.
+- **Scan replies faster** After the page remounted 100 completed replies, the time for one observer pass fell from 29.9 ms to 1.4 ms. After Claude remounted 200 earlier replies, the time for one backup poll fell from 168.7 ms to 2.0 ms. These medians compare the previous release with v1.9.9 over nine Chromium runs per build and measure only local page processing.
 
-- **Try a two-turn conversation.** In **Settings**, optionally swap one of the four providers for Meta AI. Sign in inside each pane. In **Free**, select two providers and ask a follow-up. Each target receives one send per turn. Stopping a turn cancels pending draft writes.
-- **Watch the replies.** ChatGPT sign-in can continue through Sentinel inside its pane. Capture recognizes newer ChatGPT and Claude layouts. Meta AI waits for generation to finish and keeps the explanation around code blocks.
-- **Check a missing control.** Choose **Report** in the pane menu. The preview uses the same ChatGPT and Grok controls as the engine. Review it before opening GitHub. Update checks validate the repository and tag, and let you retry after a 15-second timeout.
+Install the desktop update for the engine, bridge, and host changes. Installed v1.9.x apps also receive Claude adapter v6 through the regular adapter refresh. For v1.9.9, no signed-in provider session was tested on any platform, and no manual tests ran on Windows or Apple Silicon.
 
-In Chromium, scanning 100 remounted replies took **1.7 ms** per sample, down from **29.3 ms** (median of nine runs per build). This measures local page processing. [Two-turn tests and benchmark details](./docs/COMPATIBILITY.md) cover simulated pages for all five providers. Signed-in Windows and macOS checks are still pending.
+[v1.9.9 release notes](https://github.com/TED-H-com/multi-ai-chat-desktop/releases/tag/v1.9.9)
 
 ## What's new in v1.9.8
 
