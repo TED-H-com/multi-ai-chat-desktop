@@ -1336,33 +1336,30 @@ class InactiveSendOperationError extends Error {
     }
   }
 
-  // querySelectorAll visits each subtree contiguously, parent first. Keep the path of
-  // matched ancestors common to all its leaves. After a fork the path can only shrink.
-  // Each match is pushed and popped at most once, even for a long transcript.
+  // querySelectorAll visits each subtree contiguously, parent first. Keep every
+  // match in the group so a remount can be recognized at any matching depth.
   function responseGroups(matches: NodeListOf<Element>, exclude?: Set<Element>): Element[][] {
     const groups: Element[][] = [];
-    let path: Element[] = [];
-    let branched = false;
+    let group: Element[] | undefined;
     for (const match of matches) {
       // A new body can appear inside a placeholder or a reused history wrapper.
       if (exclude?.has(match)) continue;
-      if (!path.length || !path[0].contains(match)) {
-        path = [match];
-        groups.push(path);
-        branched = false;
-        continue;
+      if (!group || !group[0].contains(match)) {
+        group = [];
+        groups.push(group);
       }
-      while (path.length > 1 && !path[path.length - 1].contains(match)) {
-        path.pop();
-        branched = true;
-      }
-      if (!branched) path.push(match);
+      group.push(match);
     }
     return groups;
   }
 
   function readResponseGroup(group: Element[]): ResponseCandidate | null {
-    for (let index = group.length - 1; index >= 0; index -= 1) {
+    // The common path ends just before the first match that excludes the
+    // last one. Reading any deeper would drop a sibling after a fork.
+    const last = group[group.length - 1];
+    let deepest = 0;
+    while (deepest + 1 < group.length && group[deepest + 1].contains(last)) deepest += 1;
+    for (let index = deepest; index >= 0; index -= 1) {
       const element = group[index];
       if (isUserMessageElement(element)) continue;
       const text = extractResponseText(element);
@@ -2182,10 +2179,13 @@ class InactiveSendOperationError extends Error {
   function countResponseTextKeys(groups: Element[][]): Map<string, number> {
     const counts = new Map<string, number>();
     for (const group of groups) {
-      const text = readResponseGroup(group)?.text;
-      if (!text) continue;
-      const key = compactVisibleText(text);
-      counts.set(key, (counts.get(key) ?? 0) + 1);
+      const keys = new Set<string>();
+      for (const element of group) {
+        if (isUserMessageElement(element)) continue;
+        const text = extractResponseText(element);
+        if (text) keys.add(compactVisibleText(text));
+      }
+      for (const key of keys) counts.set(key, (counts.get(key) ?? 0) + 1);
     }
     return counts;
   }

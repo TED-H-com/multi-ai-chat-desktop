@@ -2739,6 +2739,64 @@ describe('injected engine input hardening', () => {
     expect(env.emitted.filter(m => m.action === 'RESPONSE_DONE').map(m => m.payload)).toEqual(['Same answer']);
   });
 
+  it.each(['outer', 'fork'] as const)('remembers the distinct %s text when Gemini history remounts', async (layout) => {
+    vi.useFakeTimers();
+    const env = createEnv({ inputKind: 'textarea' });
+    const answer = (beforeSend: boolean) => {
+      const outer = new ReplyElement(env.document, 'div');
+      outer.appendChild(new ReplyElement(env.document, 'p', 'Introduction'));
+      const body = new ReplyElement(env.document, 'div', 'Body');
+      outer.appendChild(body);
+      if (layout === 'outer') return beforeSend ? [outer, body] : [outer];
+      const second = new ReplyElement(env.document, 'div', 'Body');
+      outer.appendChild(second);
+      return beforeSend ? [outer, body, second] : [outer, body];
+    };
+    env.responses = answer(true);
+    const handler = await installEngine(env);
+    dispatchAdapter(handler, {
+      provider: 'gemini',
+      timing: { doneDelayMs: 50, chunkDebounceMs: 0, statusIntervalMs: 10000, backupPollMs: 50 },
+    });
+    send(handler, 'another question', 'gemini');
+    await vi.advanceTimersByTimeAsync(PRE_SEND_DELAY_MS);
+    expect(env.sendButton?.clickCount).toBe(1);
+    env.input.setVisibleText('');
+    // Same visible prose, but the last body no longer matches the adapter.
+    env.responses = answer(false);
+    await vi.advanceTimersByTimeAsync(150);
+    expect(env.emitted.filter(m => m.action.startsWith('RESPONSE_'))).toEqual([]);
+    env.responses.push(...answer(false));
+    await vi.advanceTimersByTimeAsync(150);
+    const expected = layout === 'outer' ? 'Introduction\n\nBody' : 'Body';
+    expect(env.emitted.filter(m => m.action.startsWith('RESPONSE_'))).toEqual([
+      { v: 1, action: 'RESPONSE_CHUNK', provider: 'gemini', payload: expected },
+      { v: 1, action: 'RESPONSE_DONE', provider: 'gemini', payload: expected },
+    ]);
+  });
+
+  it('includes unchanged history when a fresh reply repeats a fragment of an earlier answer', async () => {
+    vi.useFakeTimers();
+    const env = createEnv({ inputKind: 'textarea' });
+    const outer = new ReplyElement(env.document, 'div');
+    const first = new ReplyElement(env.document, 'div', 'First');
+    const second = new ReplyElement(env.document, 'div', 'Second');
+    outer.appendChild(first);
+    outer.appendChild(second);
+    env.responses = [outer, first, second];
+    const handler = await installEngine(env);
+    dispatchAdapter(handler, {
+      timing: { doneDelayMs: 50, chunkDebounceMs: 0, statusIntervalMs: 10000, backupPollMs: 50 },
+    });
+    fill(handler, 'repeat the first part');
+    await vi.advanceTimersByTimeAsync(100);
+    expect(env.emitted.filter(m => m.action.startsWith('RESPONSE_'))).toEqual([]);
+    env.input.setVisibleText('');
+    env.responses.push(new ReplyElement(env.document, 'div', 'First'));
+    await vi.advanceTimersByTimeAsync(150);
+    expect(env.emitted.filter(m => m.action === 'RESPONSE_DONE').map(m => m.payload)).toEqual(['First']);
+  });
+
   it('accepts an identical new answer only when it exceeds the remounted history count', async () => {
     vi.useFakeTimers();
     const env = createEnv({ inputKind: 'textarea' });
