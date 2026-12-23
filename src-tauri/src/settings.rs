@@ -1,3 +1,4 @@
+use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard, OnceLock};
@@ -7,6 +8,7 @@ use tauri::{AppHandle, Manager};
 use tauri_plugin_opener::OpenerExt;
 
 static TMP_SEQ: AtomicU64 = AtomicU64::new(0);
+const SETTINGS_CAP: usize = 1024 * 1024;
 static PROVIDER_LIFECYCLE_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
 const DEFAULT_LANGUAGE: &str = "system";
 const LANGUAGES: &[&str] = &["system", "en", "zh-TW", "ja", "de"];
@@ -46,8 +48,38 @@ fn portable_marker_exists() -> bool {
         .is_some_and(|path| path.exists())
 }
 
+fn size_error() -> io::Error {
+    io::Error::new(
+        io::ErrorKind::InvalidData,
+        "local JSON file exceeds size limit",
+    )
+}
+
+pub(crate) fn read_bounded(path: &Path, limit: usize) -> io::Result<String> {
+    let metadata = std::fs::metadata(path)?;
+    if !metadata.is_file() || metadata.len() > limit as u64 {
+        return Err(size_error());
+    }
+    // Metadata alone cannot bound a file that grows or is replaced during the read.
+    let mut text = String::new();
+    std::fs::File::open(path)?
+        .take(limit as u64 + 1)
+        .read_to_string(&mut text)?;
+    if text.len() > limit {
+        return Err(size_error());
+    }
+    Ok(text)
+}
+
+pub(crate) fn check_write_size(bytes: &[u8], limit: usize) -> Result<(), String> {
+    if bytes.len() > limit {
+        return Err(size_error().to_string());
+    }
+    Ok(())
+}
+
 pub fn read_settings(path: &Path) -> Result<Value, String> {
-    match std::fs::read_to_string(path) {
+    match read_bounded(path, SETTINGS_CAP) {
         Ok(content) if content.trim().is_empty() => Ok(Value::Object(Map::new())),
         Ok(content) => serde_json::from_str(&content).map_err(|error| error.to_string()),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(Value::Object(Map::new())),
@@ -67,7 +99,9 @@ fn serialized_settings(settings: &Value) -> Result<Vec<u8>, String> {
         map.remove("portable");
     }
 
-    serde_json::to_vec_pretty(&persisted).map_err(|error| error.to_string())
+    let bytes = serde_json::to_vec_pretty(&persisted).map_err(|error| error.to_string())?;
+    check_write_size(&bytes, SETTINGS_CAP)?;
+    Ok(bytes)
 }
 
 pub fn normalize_settings_value(settings: Value) -> Value {
@@ -480,6 +514,17 @@ mod tests {
         );
 
         let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn oversized_settings_are_rejected_before_replacement() {
+        let path = unique_path("oversized");
+        let settings = json!({"extra":"x".repeat(super::SETTINGS_CAP)});
+        std::fs::write(&path, settings.to_string()).unwrap();
+        let result = read_settings(&path);
+        std::fs::remove_file(&path).unwrap();
+        assert!(result.is_err());
+        assert!(super::serialized_settings(&settings).is_err());
     }
 
     #[test]

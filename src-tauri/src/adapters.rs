@@ -89,6 +89,8 @@ static BROKEN_ADAPTERS: OnceLock<HashSet<String>> = OnceLock::new();
 static OVERRIDES: OnceLock<RwLock<Overrides>> = OnceLock::new();
 
 const ADAPTER_FETCH_CAP: usize = 64 * 1024;
+// Includes the local source and bundle metadata and reserialized fields.
+const ADAPTER_CACHE_CAP: usize = 2 * ADAPTER_FETCH_CAP;
 const DEFAULT_ADAPTER_BASE: &str =
     "https://raw.githubusercontent.com/TED-H-com/multi-ai-chat-desktop/main/adapters";
 
@@ -715,10 +717,7 @@ fn hydrate_from_cache(app: &tauri::AppHandle, provider: &str, source: &AdapterSo
     let Ok(path) = cache_path(app, provider) else {
         return;
     };
-    let Ok(text) = std::fs::read_to_string(&path) else {
-        return;
-    };
-    let Some(adapter) = cached_adapter(provider, source, &text) else {
+    let Some(adapter) = read_cached_adapter(&path, provider, source) else {
         return;
     };
     let mut state = overrides().write().unwrap();
@@ -734,6 +733,15 @@ fn hydrate_from_cache(app: &tauri::AppHandle, provider: &str, source: &AdapterSo
     if push_live(app, provider).is_err() {
         emit_notice(app, provider, "push-failed", None);
     }
+}
+
+fn read_cached_adapter(
+    path: &std::path::Path,
+    provider: &str,
+    source: &AdapterSource,
+) -> Option<Adapter> {
+    let text = settings::read_bounded(path, ADAPTER_CACHE_CAP).ok()?;
+    cached_adapter(provider, source, &text)
 }
 
 fn push_live(app: &tauri::AppHandle, provider: &str) -> Result<(), String> {
@@ -857,6 +865,7 @@ async fn refresh_one(
         |entry| {
             let path = cache_path(app, provider)?;
             let bytes = serde_json::to_vec(entry).map_err(|error| error.to_string())?;
+            settings::check_write_size(&bytes, ADAPTER_CACHE_CAP)?;
             settings::write_atomic(&path, &bytes)
         },
         |adapter| {
@@ -1385,6 +1394,24 @@ mod tests {
             let url = tauri::Url::parse(value).unwrap();
             assert!(!url_allowed_for_provider("meta", &url).unwrap(), "{value}");
         }
+    }
+
+    #[test]
+    fn oversized_adapter_cache_is_ignored_even_when_valid() {
+        let source = AdapterSource::from_settings(&serde_json::json!({}));
+        let entry = CacheEntry {
+            source: source.clone(),
+            bundled_version: bundled_version("claude"),
+            adapter: adapters()["claude"].clone(),
+        };
+        let path =
+            std::env::temp_dir().join(format!("multi-ai-chat-cache-{}.json", std::process::id()));
+        let mut bytes = serde_json::to_vec(&entry).unwrap();
+        bytes.resize(ADAPTER_CACHE_CAP + 1, b' ');
+        settings::write_atomic(&path, &bytes).unwrap();
+        let result = read_cached_adapter(&path, "claude", &source);
+        std::fs::remove_file(path).unwrap();
+        assert!(result.is_none());
     }
 
     #[test]
