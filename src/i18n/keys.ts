@@ -331,6 +331,7 @@ export const I18N_KEYS = [
   'replay.missingRecipients',
   'replay.busy',
   'sessionCheckpoint.noMatch',
+  'replay.wrongConversation',
   'replay.snapshotNotFound',
   'replay.snapshotGraphUnavailable',
   'replay.blocked',

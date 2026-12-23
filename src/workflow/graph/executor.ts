@@ -83,6 +83,7 @@ type RenderedPromptArg = string | number | HistoryItem[] | undefined;
 
 export interface ExecuteGraphOptions {
   appVersion?: string;
+  onSnapshotStart?: (snapshot: ExecutionSnapshot) => void;
   onSnapshotComplete?: (snapshot: ExecutionSnapshot) => void | Promise<void>;
 }
 
@@ -95,7 +96,7 @@ export async function executeGraph(graph: WorkflowGraph, params: ExecuteGraphPar
     mode: checkpointMode(graph),
     question: context.question,
   });
-  beginSnapshot({
+  const startedSnapshot = beginSnapshot({
     graph,
     question: context.question,
     roleMap: snapshotRoleMap(context),
@@ -105,6 +106,7 @@ export async function executeGraph(graph: WorkflowGraph, params: ExecuteGraphPar
   const abortAware = graph.preflight.kind !== 'free';
   let completedCleanly = false;
   try {
+    options.onSnapshotStart?.(startedSnapshot);
     addReady(context, graph.start);
     addParallelSiblings(context, graph.start);
 

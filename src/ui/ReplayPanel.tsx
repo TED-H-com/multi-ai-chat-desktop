@@ -9,6 +9,7 @@ import { getLastSnapshot } from '../workflow/snapshot/recorder';
 import { isInactiveStandbyProvider } from '../workflow/graph/preflight';
 import {
   replaySnapshot,
+  type PrepareReplay,
   type ReplayBlockReason,
   type ReplayPlan,
   type ReplayResult,
@@ -44,6 +45,8 @@ export interface ReplayPanelProps {
   responseLanguagePolicy?: ResponseLanguagePolicy;
   activeProviders?: readonly AIProvider[];
   processing?: boolean;
+  prepareReplay?: PrepareReplay;
+  onSnapshotStart?: (snapshot: ExecutionSnapshot) => void;
   onReplayWillRun?: (plan: ReplayPlan) => void;
   onReplaySettled?: () => void;
   onSnapshotComplete?: (snapshot: ExecutionSnapshot) => void | Promise<void>;
@@ -114,6 +117,8 @@ export class ReplayPanel extends Component<ReplayPanelProps, ReplayPanelState> {
     try {
       const result = await replaySnapshot(this.inputForSource(source, question), {
         replayWithCurrentGraph: options.replayWithCurrentGraph,
+        prepareReplay: this.props.prepareReplay,
+        onSnapshotStart: this.props.onSnapshotStart,
         onReplayWillRun: this.props.onReplayWillRun,
         onReplaySettled: this.props.onReplaySettled,
         onSnapshotComplete: this.props.onSnapshotComplete,
@@ -410,6 +415,14 @@ export class ReplayPanel extends Component<ReplayPanelProps, ReplayPanelState> {
           ) : null}
           {aliased.length > 0 ? <div className="mt-2 text-amber-800 dark:text-amber-200">{this.t('replay.aliasedRoles')} {aliased.map(providerName).join(', ')}</div> : null}
         </section>
+      );
+    }
+
+    if (block.reason === 'wrong-conversation' || block.reason === 'reset-failed') {
+      return (
+        <div role="alert" className="mt-3 text-xs text-red-800 dark:text-red-200">
+          {this.t(block.reason === 'wrong-conversation' ? 'replay.wrongConversation' : 'input.sessionResetFailed')}
+        </div>
       );
     }
 

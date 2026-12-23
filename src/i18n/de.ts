@@ -353,6 +353,7 @@ export const de: Record<I18nKey, string> = {
   'replay.missingRecipients': 'Dieser Snapshot enthält keine Empfänger. Wähle die Anbieter aus und starte einen neuen Lauf.',
   'replay.busy': 'Warte vor der Wiederholung, bis der aktuelle Workflow abgeschlossen ist.',
   'sessionCheckpoint.noMatch': 'Wiederholung nicht möglich. Snapshot und Frage konnten diesem Lauf nicht eindeutig zugeordnet werden.',
+  'replay.wrongConversation': 'Dieser Lauf lässt sich der aktuellen Unterhaltung nicht zuordnen. Öffne die ursprüngliche Unterhaltung und versuche es erneut.',
   'replay.snapshotNotFound': 'Snapshot nicht gefunden.',
   'replay.snapshotGraphUnavailable': 'Snapshot-Graph ist nicht verfügbar',
   'replay.blocked': 'Wiederholung blockiert:',

@@ -14,7 +14,7 @@ import type { ResponseLanguagePolicy } from './responseLanguage';
 import { isProviderPageReloadedError } from './providerResponse';
 import { isSendable } from './sendability';
 import { persistSnapshotIfEnabled } from './snapshot/persistence';
-import type { SnapshotRedactionTier } from './snapshot/types';
+import type { ExecutionSnapshot, SnapshotRedactionTier } from './snapshot/types';
 import { tearDownWaiters } from './teardown';
 import { cancelPendingStepTimeoutAction } from './stepTimeout';
 
@@ -28,6 +28,7 @@ export interface RunWorkflowParams {
   activeProviders?: readonly AIProvider[];
   checkpoints?: boolean;
   locale?: Locale;
+  onSnapshotStart?: (snapshot: ExecutionSnapshot) => void;
   snapshotPersistence?: boolean;
   snapshotRedactionTier?: SnapshotRedactionTier;
   onSnapshotRecorded?: (snapshotId: string) => void;
@@ -69,6 +70,7 @@ async function runPreparedWorkflow({
   activeProviders,
   checkpoints,
   locale,
+  onSnapshotStart,
   snapshotPersistence,
   snapshotRedactionTier,
   onSnapshotRecorded,
@@ -82,6 +84,7 @@ async function runPreparedWorkflow({
     const appVersion = await getRuntimeAppVersion();
     checkAborted();
     const graphOptions = {
+      onSnapshotStart,
       onSnapshotComplete: (snapshot: Parameters<typeof persistSnapshotIfEnabled>[0]) => {
         onSnapshotRecorded?.(snapshot.snapshotId);
         return persistSnapshotIfEnabled(snapshot, snapshotOptions);

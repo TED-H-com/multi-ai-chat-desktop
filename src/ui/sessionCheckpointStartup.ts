@@ -38,7 +38,7 @@ async function matchingSnapshot(checkpoint: SessionCheckpoint): Promise<StoredSn
       const json = await host.snapshot.load(info.id);
       if (!json) continue;
       const snapshot = parseStoredSnapshot(json);
-      if (snapshot.snapshotId !== info.id || !await matchesCheckpoint(snapshot, checkpoint)) continue;
+      if (snapshot.snapshotId !== info.id || !(await matchesCheckpoint(snapshot, checkpoint))) continue;
       if (match) return undefined;
       match = info;
     }

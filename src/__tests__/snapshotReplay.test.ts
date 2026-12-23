@@ -336,6 +336,7 @@ describe('snapshot replay', () => {
       graphId: 'free',
       graphVersion: 2,
       redactionTier: 'hashes',
+      userQuestion: hashRef(await sha256Hex('caller hashes question')),
       roleMap: {},
       steps: [
         step('fanout:0', { provider: 'chatgpt', input: hashRef(HASH), output: hashRef(HASH) }),
@@ -343,6 +344,10 @@ describe('snapshot replay', () => {
       ],
     });
 
+    await expect(replaySnapshot({ snapshot, question: 'another question' })).resolves.toMatchObject({
+      blocked: 'wrong-conversation',
+    });
+    expect(host.provider.send).not.toHaveBeenCalled();
     await expect(replaySnapshot({ snapshot, question: 'caller hashes question' }, {})).resolves.toMatchObject({ ok: true });
 
     expect(executeGraph).toHaveBeenCalledWith(
@@ -691,6 +696,37 @@ describe('snapshot replay', () => {
     await expect(replaySnapshot({ ...input, question: 'A' })).resolves.toMatchObject({ blocked: 'checkpoint-mismatch' });
     expect(host.provider.send).not.toHaveBeenCalled();
     await expect(replaySnapshot({ ...input, question: 'B' })).resolves.toMatchObject({ ok: true });
+  });
+
+  it('prepares only recorded, available replay participants before adding the question and sending', async () => {
+    const snapshot = buildSnapshot({ graphId: 'free', graphVersion: 2, roleMap: {}, steps: [
+      step('fanout:0', { provider: 'claude' }), step('fanout:1', { provider: 'gemini' }),
+    ] });
+    vi.mocked(host.connections.get).mockResolvedValue([state('chatgpt'), state('claude'), state('gemini', false)]);
+    const prepareReplay = vi.fn(async () => undefined);
+    const onSnapshotStart = vi.fn();
+    await replaySnapshot({ snapshot }, { prepareReplay, onSnapshotStart });
+    expect(prepareReplay).toHaveBeenCalledWith(snapshot, 'clean replay question', ['claude']);
+    expect(prepareReplay).toHaveBeenCalledBefore(onSnapshotStart);
+    expect(onSnapshotStart).toHaveBeenCalledWith(getLastSnapshot());
+    expect(onSnapshotStart).toHaveBeenCalledBefore(vi.mocked(host.provider.send));
+    expect(host.provider.send).toHaveBeenCalledExactlyOnceWith('claude', 'clean replay question');
+  });
+
+  it.each(['wrong-conversation', 'reset-failed'] as const)('does not run or append a question after %s', async (reason) => {
+    const snapshot = buildSnapshot();
+    const prepareReplay = vi.fn(async () => reason);
+    const onSnapshotStart = vi.fn();
+    await expect(replaySnapshot({ snapshot }, { prepareReplay, onSnapshotStart })).resolves.toMatchObject({ blocked: reason });
+    expect(prepareReplay).toHaveBeenCalledWith(snapshot, 'clean replay question', expect.arrayContaining(Object.values(snapshot.roleMap)));
+    expect(onSnapshotStart).not.toHaveBeenCalled();
+    expect(host.provider.send).not.toHaveBeenCalled();
+  });
+
+  it('refuses missing serial recipients instead of sending to graph defaults', async () => {
+    const snapshot = buildSnapshot({ roleMap: { pro: 'claude' } });
+    await expect(replaySnapshot({ snapshot })).resolves.toMatchObject({ blocked: 'missing-recipients' });
+    expect(host.provider.send).not.toHaveBeenCalled();
   });
 
   it('honors CANCEL_WORKFLOW during replay before any prior workflow run', async () => {

@@ -3,7 +3,7 @@ import type { AIProvider } from '../../../shared/types';
 import { getRuntimeAppVersion } from '../../appVersion';
 import { host } from '../../host';
 import type { Locale } from '../../i18n/resolve';
-import { executeGraph, preflightGraph, workflowGraphs } from '../graph';
+import { executeGraph, preflightGraph, resolveRequiredRoles, workflowGraphs } from '../graph';
 import type { WorkflowGraph } from '../graph';
 import type { PreflightResult } from '../preflight';
 import { beginWorkflowRun } from '../index';
@@ -32,6 +32,8 @@ export type ReplayBlockReason =
   | 'graph-version-mismatch'
   | 'question-required'
   | 'checkpoint-mismatch'
+  | 'wrong-conversation'
+  | 'reset-failed'
   | 'busy'
   | 'missing-recipients'
   | 'preflight'
@@ -55,7 +57,15 @@ export type ReplayResult =
   | { ok: true; plan: ReplayPlan; newSnapshotId?: string }
   | { ok: false; blocked: ReplayBlockReason; preflight?: PreflightResult; detail?: unknown };
 
+export type PrepareReplay = (
+  snapshot: ExecutionSnapshot,
+  question: string,
+  participants: AIProvider[],
+) => Promise<'wrong-conversation' | 'reset-failed' | undefined>;
+
 interface ReplayOptions {
+  prepareReplay?: PrepareReplay;
+  onSnapshotStart?: (snapshot: ExecutionSnapshot) => void;
   replayWithCurrentGraph?: boolean;
   onReplayWillRun?: (plan: ReplayPlan) => void;
   onReplaySettled?: () => void;
@@ -120,7 +130,7 @@ export function planReplay(snapshot: ExecutionSnapshot, opts: { replayWithCurren
   };
 
   const liveGraph = (workflowGraphs as Partial<Record<string, WorkflowGraph>>)[snapshot.graphId];
-  if (!liveGraph) {
+  if (!liveGraph || !Object.prototype.hasOwnProperty.call(workflowGraphs, snapshot.graphId)) {
     return { ...basePlan, blocked: 'unknown-graph', detail: { graphId: snapshot.graphId } };
   }
 
@@ -135,6 +145,10 @@ export function planReplay(snapshot: ExecutionSnapshot, opts: { replayWithCurren
       blocked: 'graph-version-mismatch',
       detail: { snapshotVersion: snapshot.graphVersion, currentVersion },
     };
+  }
+
+  if (liveGraph.preflight.kind !== 'free' && resolveRequiredRoles(liveGraph).some((role) => !roles[role])) {
+    return { ...basePlan, blocked: 'missing-recipients' };
   }
 
   return {
@@ -160,7 +174,7 @@ async function replayPreparedSnapshot(input: ReplayInput, options: ReplayOptions
   if (!snapshot) return { ok: false, blocked: 'not-found' };
 
   if ('snapshotId' in input && input.checkpoint) {
-    if (input.snapshotId !== snapshot.snapshotId || !await matchesCheckpoint(snapshot, input.checkpoint, input.question)) {
+    if (input.snapshotId !== snapshot.snapshotId || !(await matchesCheckpoint(snapshot, input.checkpoint, input.question))) {
       return { ok: false, blocked: 'checkpoint-mismatch' };
     }
   }
@@ -171,6 +185,10 @@ async function replayPreparedSnapshot(input: ReplayInput, options: ReplayOptions
   const question = plan.question ?? input.question;
   if (plan.needsQuestion && !input.question) return { ok: false, blocked: 'question-required' };
   if (!question) return { ok: false, blocked: 'question-required' };
+  if (snapshot.userQuestion.kind === 'hash' && await sha256Hex(question) !== snapshot.userQuestion.sha256) {
+    return { ok: false, blocked: 'wrong-conversation' };
+  }
+  if ('snapshotId' in input && input.snapshotId !== snapshot.snapshotId) return { ok: false, blocked: 'not-found' };
 
   checkAborted();
 
@@ -185,6 +203,12 @@ async function replayPreparedSnapshot(input: ReplayInput, options: ReplayOptions
   const responseLanguagePolicy = plan.responseLanguagePolicy ?? options.responseLanguagePolicy;
 
   checkAborted();
+  if (options.prepareReplay) {
+    const participants = targets ?? [...new Set(resolveRequiredRoles(plan.graph!).map((role) => plan.roles[role]!))];
+    const blocked = await options.prepareReplay(snapshot, question, participants);
+    if (blocked) return { ok: false, blocked };
+    checkAborted();
+  }
   try {
     options.onReplayWillRun?.({ ...plan, question, targets });
     await executeGraph(
@@ -197,6 +221,7 @@ async function replayPreparedSnapshot(input: ReplayInput, options: ReplayOptions
         ...(responseLanguagePolicy ? { responseLanguagePolicy } : {}),
       },
       {
+        onSnapshotStart: options.onSnapshotStart,
         onSnapshotComplete: options.onSnapshotComplete,
         ...(appVersion ? { appVersion } : {}),
       },

@@ -353,6 +353,7 @@ export const ja: Record<I18nKey, string> = {
   'replay.missingRecipients': 'このスナップショットには送信先が記録されていません。プロバイダーを選んで新しく実行してください。',
   'replay.busy': '現在のワークフローが終了してから再実行してください。',
   'sessionCheckpoint.noMatch': 'この実行のスナップショットと質問を確認できないため、再実行できません。',
+  'replay.wrongConversation': '現在の会話でこの実行を確認できません。元の会話を開いてもう一度お試しください。',
   'replay.snapshotNotFound': 'スナップショットが見つかりません。',
   'replay.snapshotGraphUnavailable': 'スナップショットのグラフを利用できません',
   'replay.blocked': '再実行がブロックされました：',

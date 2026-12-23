@@ -44,7 +44,6 @@ import {
 import {
   buildConversationReplayContext,
   createActiveProviderResponse,
-  createConversationMessageId,
   ensureFreshProviderSessions,
   pendingProviderSessionResets,
   ProviderSessionResetError,
@@ -123,7 +122,8 @@ import { buildMarkdown, exportFilename, matchingSnapshotForConversation, type Sn
 import { formatReportBody, parseReportDigest, type AdapterNotice, type ReportDigest } from './ui/reportBroken';
 import { persistSnapshotIfEnabled } from './workflow/snapshot/persistence';
 import { getLastSnapshot } from './workflow/snapshot/recorder';
-import type { ReplayPlan } from './workflow/snapshot/replay';
+import { matchesReplayConversation, snapshotQuestionMessage } from './workflow/snapshot/conversation';
+import type { PrepareReplay, ReplayPlan } from './workflow/snapshot/replay';
 import type { ExecutionSnapshot } from './workflow/snapshot/types';
 import {
   eventFromAdapterNotice,
@@ -1460,6 +1460,11 @@ export default function App() {
     if (centeredProvider && centerSurfaceRef.current === 'native') void driveCenteredProviderToStage(centeredProvider);
   }, [overlayGuardOpen, centeredProvider, driveCenteredProviderToStage]);
 
+  const appendWorkflowQuestion = useCallback((snapshot: ExecutionSnapshot) => {
+    const message = snapshotQuestionMessage(snapshot);
+    setMessages((current) => [...current, message]);
+  }, []);
+
   const executeSend = async (trimmed: string, preparedWorkflowTargets?: AIProvider[]) => {
     if (!trimmed) return;
     const brainstorm = presetId === 'brainstorm';
@@ -1482,11 +1487,6 @@ export default function App() {
       }
       const replayContext =
         replayContextSessionRef.current === activeSessionId ? buildConversationReplayContext(messages) : undefined;
-      const messageId = createConversationMessageId('user');
-      setMessages((current) => [
-        ...current,
-        { id: messageId, role: 'user', content: trimmed, final: true },
-      ]);
       setIsProcessing(processingAfterSend());
       setProcessTrace(createProcessTrace(mode, workflowTargets ?? [], localeRef.current, presetId));
       const workflowStartedAt = Date.now();
@@ -1502,8 +1502,9 @@ export default function App() {
         targets: workflowTargets,
         activeProviders: activeProvidersForStandby(snapshotSettings.standbyProvider),
         locale: localeRef.current,
+        onSnapshotStart: appendWorkflowQuestion,
         onSnapshotRecorded: (snapshotId) => {
-          snapshotOriginRef.current = { snapshotId, sessionId: activeSessionId, messageId };
+          snapshotOriginRef.current = { snapshotId, sessionId: activeSessionId, messageId: `user-${snapshotId}` };
         },
         snapshotPersistence: snapshotSettings.snapshotPersistence,
         snapshotRedactionTier: snapshotSettings.snapshotRedactionTier,
@@ -1530,20 +1531,7 @@ export default function App() {
     }
   };
 
-  const send = async (trimmed: string): Promise<boolean> => {
-    if (!trimmed) return false;
-    const brainstorm = presetId === 'brainstorm';
-    const serialMode = isSerialMode(mode) ? mode as Exclude<ChatMode, 'free'> : undefined;
-    const modeRoles = settingsRef.current.modeRoles;
-    const workflowRoles = brainstorm
-      ? defaultRolesForPreset(mode, presetId, modeRoles)
-      : serialMode
-        ? defaultRolesForPreset(serialMode, undefined, modeRoles)
-        : undefined;
-    const participants = workflowRoles
-      ? [...new Set(Object.values(workflowRoles))]
-      : freeModeTargets(targets, statesRef.current);
-
+  const prepareProviderSessions = async (participants: AIProvider[]): Promise<boolean> => {
     const providersToFreshen = pendingProviderSessionResets(
       pendingProviderResetRef.current,
       participants,
@@ -1590,6 +1578,25 @@ export default function App() {
         return false;
       }
     }
+
+    return true;
+  };
+
+  const send = async (trimmed: string): Promise<boolean> => {
+    if (!trimmed) return false;
+    const brainstorm = presetId === 'brainstorm';
+    const serialMode = isSerialMode(mode) ? mode as Exclude<ChatMode, 'free'> : undefined;
+    const modeRoles = settingsRef.current.modeRoles;
+    const workflowRoles = brainstorm
+      ? defaultRolesForPreset(mode, presetId, modeRoles)
+      : serialMode
+        ? defaultRolesForPreset(serialMode, undefined, modeRoles)
+        : undefined;
+    const participants = workflowRoles
+      ? [...new Set(Object.values(workflowRoles))]
+      : freeModeTargets(targets, statesRef.current);
+
+    if (!(await prepareProviderSessions(participants))) return false;
 
     const serialGraph = brainstorm ? workflowGraphs.brainstorm : serialMode ? workflowGraphs[serialMode] : undefined;
     if (serialGraph) {
@@ -1916,6 +1923,19 @@ export default function App() {
     });
   }, []);
 
+  const prepareReplay: PrepareReplay = async (snapshot, question, participants) => {
+    const matches = await matchesReplayConversation(snapshot, question, activeSessionId, messages, sessions);
+    if (!matches || transcriptSessionRef.current !== activeSessionId) return 'wrong-conversation';
+    if (!(await prepareProviderSessions(participants))) return 'reset-failed';
+    if (transcriptSessionRef.current !== activeSessionId) return 'wrong-conversation';
+    if (participants.some((provider) => !isSendable(statesRef.current[provider]))) {
+      setIsProcessing(false);
+      return 'reset-failed';
+    }
+    activeResponses.current.clear();
+    return undefined;
+  };
+
   const prepareReplayTrace = useCallback((plan: ReplayPlan) => {
     const replayMode = modeFromReplayPlan(plan);
     if (!replayMode) return;
@@ -2158,6 +2178,8 @@ export default function App() {
               responseLanguagePolicy={createResponseLanguagePolicy(appSettings.responseLanguage, locale)}
               activeProviders={activeProviders}
               processing={isProcessing}
+              prepareReplay={prepareReplay}
+              onSnapshotStart={appendWorkflowQuestion}
               onReplayWillRun={prepareReplayTrace}
               onReplaySettled={settleReplayTrace}
               onSnapshotComplete={persistReplaySnapshot}

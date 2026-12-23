@@ -10,6 +10,36 @@ import {
   type ProviderSessionResetHost,
 } from '../ui/conversationContinuity';
 
+import { matchesReplayConversation, snapshotQuestionMessage } from '../workflow/snapshot/conversation';
+import { createConversationSession } from '../ui/conversationSessions';
+
+describe('replay conversation identity', () => {
+  const snapshot = {
+    snapshotId: 'snapshot-original', createdAt: new Date(100).toISOString(), graphId: 'free',
+    steps: [{ status: 'done' as const, provider: 'claude' as const, outputRef: { kind: 'inline' as const, text: 'A reply', tier: 'full-local' as const } }],
+  };
+  const reply = { id: 'ai', role: 'ai' as const, provider: 'claude', content: 'A reply' };
+
+  it('requires the original turn even if another conversation repeats the question', async () => {
+    const message = snapshotQuestionMessage({ ...snapshot, userQuestion: { text: 'Continue' } });
+    const first = createConversationSession({ id: 'a', messages: [message] });
+    const second = createConversationSession({ id: 'b', messages: [{ ...message, id: 'user-other' }] });
+    const sessions = [first, second];
+    expect(await matchesReplayConversation(snapshot, 'Continue', 'b', second.messages, sessions)).toBe(false);
+    expect(await matchesReplayConversation(snapshot, 'Continue', 'a', first.messages, sessions)).toBe(true);
+    expect(await matchesReplayConversation(snapshot, 'other', 'a', first.messages, sessions)).toBe(false);
+  });
+
+  it('requires unique corroborating history for snapshots predating linked IDs', async () => {
+    const messages = [{ id: 'user-old', role: 'user' as const, content: 'Continue' }, reply];
+    const session = { ...createConversationSession({ id: 'a', now: 1, messages }), updatedAt: 150 };
+    expect(await matchesReplayConversation(snapshot, 'Continue', 'a', messages, [session])).toBe(true);
+    expect(await matchesReplayConversation(snapshot, 'Continue', 'a', messages, [session, { ...session, id: 'b' }])).toBe(false);
+    expect(await matchesReplayConversation(snapshot, 'Continue', 'a', [messages[0]], [session])).toBe(false);
+    expect(await matchesReplayConversation(snapshot, 'Continue', 'a', messages, [{ ...session, updatedAt: 90 }])).toBe(false);
+  });
+});
+
 describe('conversation continuity', () => {
   it('creates fresh persistent identities independently of workflow turn numbers', () => {
     const first = createActiveProviderResponse('claude', 'Reviewer');
