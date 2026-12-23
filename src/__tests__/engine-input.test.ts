@@ -2465,6 +2465,46 @@ describe('injected engine input hardening', () => {
     });
   });
 
+  it.each(['label', 'media'])('ignores Grok v8 thinking %s during a long pause before the answer', async (kind) => {
+    vi.useFakeTimers();
+    const env = createEnv({ inputKind: 'textarea' });
+    env.input.setAttribute('aria-label', 'Ask Grok anything');
+    env.sendButton?.setAttribute('data-testid', 'chat-submit');
+    const handler = await installEngine(env);
+    dispatchAdapter(handler, bundledGrokAdapter());
+    send(handler, 'slow answer');
+    await vi.advanceTimersByTimeAsync(PRE_SEND_DELAY_MS);
+    expect(env.sendButton?.clickCount).toBe(1);
+    env.input.setVisibleText('');
+    const wrapper = new ReplyElement(env.document, 'div');
+    wrapper.setAttribute('data-testid', 'assistant-message');
+    const thinking = new ReplyElement(env.document, 'div', 'Thinking...');
+    thinking.setAttribute('class', 'thinking-container');
+    if (kind === 'media') thinking.appendChild(new FakeImageElement(env.document, 'Spinner'));
+    wrapper.appendChild(thinking);
+    const body = new ReplyElement(env.document, 'div');
+    body.setAttribute('class', 'response-content-markdown');
+    wrapper.appendChild(body);
+    env.document.body.appendChild(wrapper);
+    const { backupPollMs, doneDelayMs } = grokAdapterSeed.timing;
+    await vi.advanceTimersByTimeAsync(backupPollMs);
+    thinking.setVisibleText('Thought for 12s');
+    FakeMutationObserver.notify();
+    await vi.advanceTimersByTimeAsync(doneDelayMs + backupPollMs);
+    expect(env.emitted.filter(m => m.action.startsWith('RESPONSE_'))).toEqual([]);
+
+    body.setVisibleText('First');
+    const more = new ReplyElement(env.document, 'div', 'Second');
+    more.setAttribute('class', 'response-content-markdown');
+    wrapper.appendChild(more);
+    FakeMutationObserver.notify();
+    await vi.advanceTimersByTimeAsync(doneDelayMs - 1);
+    expect(env.emitted.filter(m => m.action === 'RESPONSE_DONE')).toEqual([]);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(env.emitted.filter(m => m.action.startsWith('RESPONSE_')).map(m => m.payload))
+      .toEqual(['First\n\nSecond', 'First\n\nSecond']);
+  });
+
   it('does not start the Grok completion delay on thinking alone', async () => {
     vi.useFakeTimers();
     const env = createEnv({ inputKind: 'textarea' });

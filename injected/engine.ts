@@ -1452,8 +1452,9 @@ class InactiveSendOperationError extends Error {
     const meta = adapter?.provider === 'meta';
     const chatGpt = adapter?.provider === 'chatgpt';
     const omitSelector = meta ? `.hidden, [hidden], ${META_THINKING_STATUS}`
-      : chatGpt ? CHATGPT_REPLY_OMISSIONS : undefined;
-    if (meta && omitSelector && response.closest(omitSelector)) return null;
+      : chatGpt ? CHATGPT_REPLY_OMISSIONS
+      : adapter?.provider === 'grok' ? '.thinking-container' : undefined;
+    if (!chatGpt && omitSelector && response.closest(omitSelector)) return null;
     if (chatGpt && response.closest(CHATGPT_ACTIONS_AND_THINKING)) return null;
     // A live region can wrap the entire answer. Filter its internal status rows only.
     const text = serializeResponseText(response, omitSelector, chatGpt ? isChatGptCopyControl : undefined);
@@ -1484,6 +1485,7 @@ class InactiveSendOperationError extends Error {
     if (first && !candidates.includes(first)) candidates.push(first);
     // A completed image can coexist with an empty status row and its spinner.
     if (!omitSelector) return candidates;
+    if (adapter?.provider === 'grok') return candidates.filter(media => !media.closest(omitSelector));
     // Prefer standalone assets to control icons, but a zoom button can be the
     // only container for a generated image. Use the same order for completion.
     const standalone: Element[] = [];
