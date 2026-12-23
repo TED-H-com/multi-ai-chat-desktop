@@ -70,8 +70,7 @@ const CANDIDATE_PROBES: Record<string, string[]> = {
 export const DIGEST_CAP_BYTES = 10 * 1024;
 
 export function buildReportDigest(adapter: AdapterLike, env: ReportEnv): ReportDigest {
-  const path = safePath(env.href);
-  const pageContext = classifyPageContext(adapter.provider, path);
+  const { path, pageContext } = reportLocation(adapter.provider, readPath(env.href));
   const composer = queryFirst(adapter.inputSelectors ?? [], env);
   const composerHasText = Boolean(elementText(composer).trim());
   const fieldDefs: Array<[string, string[]]> = [
@@ -186,7 +185,7 @@ function summarize(el: ReportElement): CandidateSummary {
   return { tag: el.tagName.toLowerCase(), attrs, textLength: (el.textContent ?? '').length };
 }
 
-function safePath(href: string): string {
+function readPath(href: string): string {
   try {
     return new URL(href).pathname.slice(0, 200);
   } catch {
@@ -194,7 +193,9 @@ function safePath(href: string): string {
   }
 }
 
-function classifyPageContext(provider: string, path: string): ReportDigest['pageContext'] {
+// Only fixed routes may leave the page. Slugs, account names and opaque IDs
+// can all occur in path segments, including on otherwise familiar routes.
+export function reportLocation(provider: string, path: string): Pick<ReportDigest, 'path' | 'pageContext'> {
   const normalized = path.length > 1 ? path.replace(/\/+$/, '') : path;
   const newSessionPaths: Record<string, string[]> = {
     chatgpt: ['/', '/new'],
@@ -203,15 +204,16 @@ function classifyPageContext(provider: string, path: string): ReportDigest['page
     grok: ['/'],
     meta: ['/'],
   };
-  if (newSessionPaths[provider]?.includes(normalized)) return 'new-session';
+  if (newSessionPaths[provider]?.includes(normalized)) return { path: normalized, pageContext: 'new-session' };
   const conversationPrefixes: Record<string, string[]> = {
     chatgpt: ['/c/', '/g/'],
     claude: ['/chat/'],
     gemini: ['/app/'],
     grok: ['/c/'],
   };
-  if (conversationPrefixes[provider]?.some((prefix) => normalized.startsWith(prefix))) return 'conversation';
-  return 'unknown';
+  const prefix = conversationPrefixes[provider]?.find((prefix) => normalized.startsWith(prefix));
+  if (prefix) return { path: prefix + '…', pageContext: 'conversation' };
+  return { path: '', pageContext: 'unknown' };
 }
 
 function queryFirst(selectors: string[], env: ReportEnv): ReportElement | undefined {

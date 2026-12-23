@@ -1,4 +1,4 @@
-import { CANDIDATE_ATTRS, CANDIDATE_TAGS, DIGEST_CAP_BYTES, type ReportDigest } from '../../injected/reportDigest';
+import { CANDIDATE_ATTRS, CANDIDATE_TAGS, DIGEST_CAP_BYTES, reportLocation, type ReportDigest } from '../../injected/reportDigest';
 
 export type { ReportDigest } from '../../injected/reportDigest';
 
@@ -20,8 +20,7 @@ export function parseReportDigest(raw: string, provider: string): ReportDigest {
     report?.provider !== provider ||
     typeof report.displayName !== 'string' || typeof report.appVersion !== 'string' ||
     !Number.isSafeInteger(report.adapterVersion) ||
-    typeof report.path !== 'string' || /[?#]/.test(report.path) ||
-    !['unknown', 'new-session', 'conversation'].includes(report.pageContext) ||
+    typeof report.path !== 'string' ||
     typeof report.composerHasText !== 'boolean' ||
     (report.firstMissingField !== undefined && !fields.includes(report.firstMissingField)) ||
     !Array.isArray(report.fields) || !report.fields.every(field =>
@@ -39,6 +38,8 @@ export function parseReportDigest(raw: string, provider: string): ReportDigest {
       )
     )
   ) throw new Error('Malformed diagnostic report');
+  const location = reportLocation(provider, report.path);
+  if (location.path !== report.path || location.pageContext !== report.pageContext) throw new Error('Malformed diagnostic report');
   return report;
 }
 

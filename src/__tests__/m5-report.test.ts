@@ -188,10 +188,30 @@ describe('M5 report diagnostics', () => {
     expect(body).not.toContain('unmatched fallback: `#legacy-prompt`');
   });
 
-  it('stores only the URL path', () => {
-    const digest = buildReportDigest(baseAdapter, fakeEnv({ '#prompt': [fakeElement('TEXTAREA', {}, '')] }, 'https://chatgpt.com/c/abc?token=secret#frag'));
+  it.each([
+    ['chatgpt', '/c/abc', '/c/…', 'conversation'],
+    ['chatgpt', '/g/custom-name/c/abc', '/g/…', 'conversation'],
+    ['grok', '/c/alice%40example.org', '/c/…', 'conversation'],
+    ['claude', '/chat/alice/private-prompt', '/chat/…', 'conversation'],
+    ['gemini', '/app/abc', '/app/…', 'conversation'],
+    ['gemini', '/app/', '/app', 'new-session'],
+    ['claude', '/new', '/new', 'new-session'],
+    ['meta', '/profile/alice', '', 'unknown'],
+    ['chatgpt', '/accounts/alice%40example.org', '', 'unknown'],
+  ])('keeps only the route pattern for %s %s', (provider, route, path, pageContext) => {
+    const digest = buildReportDigest({ ...baseAdapter, provider }, fakeEnv({},
+      'https://example.org' + route + '?token=secret#frag'));
+    expect(digest).toMatchObject({ path, pageContext });
+    const serialized = JSON.stringify(digest);
+    expect(serialized + formatReportBody(digest)).not.toMatch(/example.org|abc|alice|private-prompt|custom-name|secret|frag/);
+    expect(parseReportDigest(serialized, provider)).toEqual(digest);
+  });
 
-    expect(digest.path).toBe('/c/abc');
+  it('rejects arbitrary or inconsistent paths supplied by the page', () => {
+    const valid = buildReportDigest(baseAdapter, fakeEnv({}));
+    for (const path of ['/c/abc', '/chat/…', '/profile/alice', '/', '/c/…?token=secret']) {
+      expect(() => parseReportDigest(JSON.stringify({ ...valid, path }), 'chatgpt')).toThrow();
+    }
   });
 
   it('summarizes attribute presence without serializing labels, values or content', () => {
@@ -368,7 +388,8 @@ describe('M5 report diagnostics', () => {
 
     expect(body).toContain('**Provider:** ChatGPT (chatgpt)');
     expect(body).toContain('**Adapter version:** 3');
-    expect(body).toContain('**Path:** /c/abc');
+    expect(body).toContain('**Path:** /c/…');
+    expect(body).not.toContain('abc');
     expect(body).toContain('unmatched fallback: `#missing`');
     expect(body).toContain('Selector-structural diagnostics only');
     expect(body).not.toContain(pageText);
