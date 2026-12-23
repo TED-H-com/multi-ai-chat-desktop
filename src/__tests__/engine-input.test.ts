@@ -4289,6 +4289,65 @@ describe('injected engine input hardening', () => {
     expect(payloads.every(message => ['Partial answer', 'Complete answer'].includes(String(message.payload)))).toBe(true);
   });
 
+  it.each([5, 6])('keeps unmarked siblings beside one Claude v%s reply-text fragment', async (version) => {
+    vi.useFakeTimers();
+    const env = createEnv({ inputKind: 'contenteditable' });
+    mountProseMirrorComposer(env);
+    env.sendButton?.setAttribute('aria-label', 'Send message');
+    const handler = await installEngine(env);
+    const adapter = { ...claudeAdapterSeed, provider: 'claude', inputStrategy: 'prosemirror-paste', sendStrategy: 'click' } as const;
+    dispatchAdapter(handler, adapter);
+    if (version === 5) {
+      dispatchAdapter(handler, {
+        ...adapter, adapterVersion: 5, hostRevision: 1,
+        responseSelectors: adapter.responseSelectors.filter(selector => !selector.includes('data-transcript-engine-root')),
+      } as Partial<TestAdapter>);
+    }
+    expect((window as unknown as { __MAC_ENGINE__: { adapterVersion: number } }).__MAC_ENGINE__.adapterVersion).toBe(version);
+    send(handler, 'show an example', 'claude');
+    await vi.advanceTimersByTimeAsync(PRE_SEND_DELAY_MS);
+    expect(env.sendButton?.clickCount).toBe(1);
+    env.input.replaceChildren();
+    const turn = new ReplyElement(env.document, 'div');
+    turn.setAttribute('data-testid', 'assistant-message');
+    turn.appendChild(new ReplyElement(env.document, 'span', 'Outside the answer'));
+    const root = new ReplyElement(env.document, 'div');
+    root.setAttribute('data-transcript-engine-root', '');
+    const fragment = new ReplyElement(env.document, 'p', 'Opening');
+    fragment.setAttribute('data-perf-reply-text', '');
+    root.appendChild(fragment);
+    root.appendChild(new ReplyElement(env.document, 'pre', 'return 42;'));
+    root.appendChild(new ReplyElement(env.document, 'p', 'Closing'));
+    turn.appendChild(root);
+    env.document.body.appendChild(turn);
+    await vi.advanceTimersByTimeAsync(10_000);
+    const expected = 'Opening\n\n```\nreturn 42;\n```\n\nClosing';
+    expect(env.emitted.filter(m => m.action.startsWith('RESPONSE_'))).toEqual([
+      { v: 1, action: 'RESPONSE_CHUNK', provider: 'claude', payload: expected },
+      { v: 1, action: 'RESPONSE_DONE', provider: 'claude', payload: expected },
+    ]);
+  });
+
+  it('keeps wrapper labels out of a single legacy Claude body inside a transcript', async () => {
+    vi.useFakeTimers();
+    const env = createEnv({ inputKind: 'contenteditable' });
+    mountProseMirrorComposer(env);
+    env.sendButton?.setAttribute('aria-label', 'Send message');
+    const handler = await installEngine(env);
+    dispatchAdapter(handler, { ...claudeAdapterSeed, provider: 'claude', inputStrategy: 'prosemirror-paste', sendStrategy: 'click' });
+    send(handler, 'another question', 'claude');
+    await vi.advanceTimersByTimeAsync(PRE_SEND_DELAY_MS);
+    env.input.replaceChildren();
+    const { text } = appendClaudeReply(env, 'transcript', '');
+    text.appendChild(new ReplyElement(env.document, 'span', 'Wrapper only'));
+    const legacy = new ReplyElement(env.document, 'div', 'Legacy answer');
+    legacy.setAttribute('class', 'font-claude-response');
+    text.appendChild(legacy);
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(env.emitted.filter(m => m.action.startsWith('RESPONSE_')).map(m => m.payload))
+      .toEqual(['Legacy answer', 'Legacy answer']);
+  });
+
   it('does not treat Claude user prose or tool status as an assistant reply', async () => {
     vi.useFakeTimers();
     const env = createEnv({ inputKind: 'contenteditable' });

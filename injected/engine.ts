@@ -87,7 +87,7 @@ function effectiveAdapter(config: AdapterConfig): AdapterConfig {
   }
   // Adapter v6 names the transcript body but not the bare reply-text body: the v1.9.8 engine reads
   // the last match, so that selector would cut a transcript reply down to its last fragment there.
-  // This engine reads each reply from its outermost match, so it can add both.
+  // Here a transcript root takes precedence over its nested reply-text fragments.
   if (config.provider === 'claude' && [5, 6].includes(config.adapterVersion)) {
     const bodies = [
       '[data-testid="assistant-message"] [data-transcript-engine-root]',
@@ -1360,6 +1360,14 @@ class InactiveSendOperationError extends Error {
     const last = group[group.length - 1];
     let deepest = 0;
     while (deepest + 1 < group.length && group[deepest + 1].contains(last)) deepest += 1;
+    // A reply-text fragment can leave code or prose unmarked beside it. Keep
+    // the narrower legacy font body when there are no such fragments.
+    if (adapter?.provider === 'claude' && [5, 6].includes(adapter.adapterVersion)) {
+      const transcript = group.findIndex(element => element.hasAttribute('data-transcript-engine-root'));
+      if (transcript >= 0 && transcript < deepest && group.some(element => element.hasAttribute('data-perf-reply-text'))) {
+        deepest = transcript;
+      }
+    }
     // A fork needs the common ancestor for text, but an action inside that
     // ancestor can precede the final body. Skip empty trailing placeholders.
     let tail: Element | undefined;
