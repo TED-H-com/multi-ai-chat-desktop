@@ -407,7 +407,7 @@ fn save_settings(
         }
         Ok(())
     })?;
-    let changed = adapter_source_changed(&previous, &settings);
+    let changed = !repair && adapter_source_changed(&previous, &settings);
     if repair || changed {
         refresh(
             crate::adapters::AdapterSource::from_settings(&settings),
@@ -632,6 +632,34 @@ mod tests {
                 crate::adapters::AdapterSource::from_settings(&json!({})),
                 false
             )]
+        );
+        std::fs::remove_file(path.with_extension("json.unreadable-1")).unwrap();
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn repairing_settings_with_a_custom_mirror_is_not_a_verified_source_change() {
+        use crate::adapters::AdapterSource;
+
+        let path = unique_path("repair-mirror");
+        std::fs::write(&path, "{broken").unwrap();
+        let mirror = json!({"adapterBaseUrl":"https://mirror.test/adapters"});
+        let mut refreshes = Vec::new();
+        for settings in [mirror.clone(), mirror.clone(), json!({})] {
+            super::save_settings(
+                &path,
+                settings,
+                |_| Ok(()),
+                |source, allow_downgrade| refreshes.push((source, allow_downgrade)),
+            )
+            .unwrap();
+        }
+        assert_eq!(
+            refreshes,
+            [
+                (AdapterSource::from_settings(&mirror), false),
+                (AdapterSource::from_settings(&json!({})), true)
+            ]
         );
         std::fs::remove_file(path.with_extension("json.unreadable-1")).unwrap();
         std::fs::remove_file(path).unwrap();
