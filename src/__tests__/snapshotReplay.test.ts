@@ -750,6 +750,62 @@ describe('snapshot replay', () => {
     expect(await matchesReplayConversation(linked, 'private question', 'a', [question, question], [session])).toBe(false);
   });
 
+  it('matches a unique v1.9.8 turn after a later mode change, including hashed replies', async () => {
+    const snapshot = buildSnapshot({
+      graphId: 'free', graphVersion: 2, roleMap: {}, redactionTier: 'hashes',
+      userQuestion: hashRef(await sha256Hex('original')),
+      steps: [step('fanout:0', { provider: 'claude', output: hashRef(await sha256Hex('answer')) })],
+    });
+    const messages = [
+      { id: 'user-old', role: 'user' as const, content: 'original' },
+      { id: 'ai', role: 'ai' as const, provider: 'claude', content: 'answer', final: true },
+      { id: 'user-next', role: 'user' as const, content: 'later debate' },
+    ];
+    const session = { ...createConversationSession({ id: 'a', mode: 'debate', messages, now: 1 }), updatedAt: Date.parse('2026-07-07') };
+    expect(await matchesReplayConversation(snapshot, 'original', 'a', messages, [session])).toBe(true);
+    expect(await matchesReplayConversation(snapshot, 'original', 'a', messages, [session, { ...session, id: 'b' }])).toBe(false);
+    messages[1].content = 'different';
+    expect(await matchesReplayConversation(snapshot, 'original', 'a', messages, [session])).toBe(false);
+  });
+
+  it('verifies successful legacy replies separately from matching errors, rejecting unexplained replies', async () => {
+    const failure = '[Error: adapter not installed]';
+    const snapshot = buildSnapshot({
+      graphId: 'free', graphVersion: 2, roleMap: {}, userQuestion: inlineRef('original'),
+      steps: [
+        step('fanout:0', { provider: 'claude', output: inlineRef('answer') }),
+        { ...step('fanout:1', { provider: 'grok', output: inlineRef(failure) }), status: 'error' },
+      ],
+    });
+    const user = { id: 'user-old', role: 'user' as const, content: 'original' };
+    const answer = { id: 'ai', role: 'ai' as const, provider: 'claude', content: 'answer', final: true };
+    const error = { ...answer, id: 'ai-2', provider: 'grok', content: failure };
+    const session = { ...createConversationSession({ id: 'a', now: 1 }), updatedAt: Date.parse('2026-07-07') };
+    const matches = (...replies: typeof answer[]) => matchesReplayConversation(snapshot, 'original', 'a', [user, ...replies], [session]);
+    expect(await matches(error, answer)).toBe(true);
+    expect(await matches(answer)).toBe(true);
+    expect(await matches(error)).toBe(false);
+    expect(await matches({ ...answer, content: 'different' }, error)).toBe(false);
+    expect(await matches(answer, { ...error, content: '[Error: different]' })).toBe(false);
+    expect(await matches(answer, { ...error, provider: 'gemini' })).toBe(false);
+    expect(await matches(answer, error, answer)).toBe(false);
+  });
+
+  it('accepts legacy first-step and later serial failures with a verifiable question and system error', async () => {
+    const error = { ...step('failed', { provider: 'grok', output: inlineRef('[Error: stopped]') }), status: 'error' as const };
+    const snapshot = buildSnapshot({ userQuestion: inlineRef('original'), steps: [error] });
+    const user = { id: 'user-old', role: 'user' as const, content: 'original' };
+    const system = { id: 'system', role: 'ai' as const, provider: 'system', content: 'Error: stopped', final: true };
+    const session = { ...createConversationSession({ id: 'a', mode: 'debate', now: 1 }), updatedAt: Date.parse('2026-07-07') };
+    expect(await matchesReplayConversation(snapshot, 'original', 'a', [user, system], [session])).toBe(true);
+    expect(await matchesReplayConversation({ ...snapshot, steps: [] }, 'original', 'a', [user, system], [session])).toBe(true);
+    expect(await matchesReplayConversation(snapshot, 'other', 'a', [{ ...user, content: 'other' }, system], [session])).toBe(false);
+    snapshot.steps.unshift(step('pro', { provider: 'claude', output: inlineRef('answer') }));
+    const answer = { ...system, id: 'ai', provider: 'claude', content: 'answer' };
+    expect(await matchesReplayConversation(snapshot, 'original', 'a', [user, answer, system], [session])).toBe(true);
+    expect(await matchesReplayConversation(snapshot, 'original', 'a', [user, system], [session])).toBe(false);
+  });
+
   it('prepares only recorded, available replay participants before adding the question and sending', async () => {
     const snapshot = buildSnapshot({ graphId: 'free', graphVersion: 2, roleMap: {}, steps: [
       step('fanout:0', { provider: 'claude' }), step('fanout:1', { provider: 'gemini' }),

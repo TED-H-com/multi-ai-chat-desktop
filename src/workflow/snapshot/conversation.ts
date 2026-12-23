@@ -1,7 +1,7 @@
 import type { ConversationSession, ConversationSessionMessage } from '../../ui/conversationSessions';
 import { createUniqueSuffix } from '../../ui/uniqueId';
 import { sha256Hex } from '../sessionCheckpoint';
-import type { ExecutionSnapshot, ExecutionSnapshotStep } from './types';
+import type { ExecutionSnapshot, ExecutionSnapshotStep, RedactedValueRef } from './types';
 
 const LINKED_PREFIX = 'snapshot-linked-';
 
@@ -58,7 +58,8 @@ export async function matchesReplayConversation(
       if (message.content !== question || message.id.startsWith('user-snapshot-')) continue;
       if (!(session.createdAt <= createdAt && createdAt <= session.updatedAt)) continue;
       candidates++;
-      if (active && (session.presetId ?? session.mode) === snapshot.graphId) legacyIndex = index;
+      // The saved mode and preset describe the latest turn only.
+      if (active) legacyIndex = index;
     }
   }
 
@@ -70,15 +71,30 @@ export async function matchesReplayConversation(
     if (message.role === 'user') break;
     if (message.final !== false) replies.push(message);
   }
-  const completed = snapshot.steps.filter((step) => step.status === 'done');
-  if (!completed.length || completed.length !== replies.length) return false;
-  for (const { provider, outputRef } of completed) {
-    if (outputRef.kind !== 'inline' && outputRef.kind !== 'hash') return false;
+  // A first-step failure may have no provider bubble. In that case the
+  // snapshot itself must corroborate the unique question.
+  if (!snapshot.steps.some((step) => step.status === 'done') && !snapshot.userQuestion) return false;
+  if (snapshot.userQuestion && !(await matchesRef(snapshot.userQuestion, question))) return false;
+  let failed = snapshot.steps.length === 0;
+  for (const { provider, outputRef, status } of snapshot.steps) {
+    if (status !== 'done' && status !== 'error' && status !== 'cancelled') continue;
     const index = replies.findIndex((reply) => reply.provider === provider);
+    if (status !== 'done') {
+      failed = true;
+      // A rejected send has no DONE. An adapter error can have a final
+      // bubble, in which case it must match this provider and output.
+      if (index < 0 || !/^(?:\[Error:|Error:)/.test(replies[index].content)) continue;
+    }
     if (index < 0) return false;
     const [reply] = replies.splice(index, 1);
-    if (outputRef.kind === 'inline' && reply.content !== outputRef.text) return false;
-    if (outputRef.kind === 'hash' && await sha256Hex(reply.content) !== outputRef.sha256) return false;
+    if (!(await matchesRef(outputRef, reply.content))) return false;
   }
-  return true;
+  // Serial failures also emit a single terminal system error.
+  return replies.length === 0 || (failed && replies.length === 1
+    && replies[0].provider === 'system' && replies[0].content.startsWith('Error:'));
+}
+
+async function matchesRef(ref: RedactedValueRef, text: string): Promise<boolean> {
+  if (ref.kind === 'inline') return ref.text === text;
+  return ref.kind === 'hash' && await sha256Hex(text) === ref.sha256;
 }
