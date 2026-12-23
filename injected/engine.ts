@@ -1897,6 +1897,14 @@ class InactiveSendOperationError extends Error {
     );
   }
 
+  // textContent also returns a label the page has hidden.
+  function hasDisplayedText(element: Element): boolean {
+    return Array.from(element.childNodes).some(node =>
+      node.nodeType === 3
+        ? Boolean(node.textContent?.trim())
+        : node.nodeType === 1 && !(node as Element).matches(META_HIDDEN) && hasDisplayedText(node as Element));
+  }
+
   function lastTurnIncomplete(): boolean {
     if (!waitingForResponse || !adapter || !lastResponseText) return false;
     if (adapter.provider === 'meta') {
@@ -1909,7 +1917,7 @@ class InactiveSendOperationError extends Error {
         if (element !== row) {
           if (element.closest(META_HIDDEN)) return false;
           const status = element.closest(META_THINKING_STATUS);
-          if (status && (status !== element || !isElementVisible(status) || !status.textContent?.trim())) return false;
+          if (status && (status !== element || !isElementVisible(status) || !hasDisplayedText(status))) return false;
         }
         const state = element.getAttribute('data-streaming-state');
         return Boolean(state && state !== 'DONE');

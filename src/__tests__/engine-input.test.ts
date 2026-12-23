@@ -665,12 +665,18 @@ describe('injected engine input hardening', () => {
     const live = new ReplyElement(env.document, 'div');
     live.setAttribute('data-streaming-state', 'STREAMING');
     row.appendChild(live);
-    for (const kind of ['empty', 'invisible', 'hidden']) {
+    for (const kind of ['empty', 'invisible', 'hidden', 'hidden-label']) {
       const status = new ReplyElement(env.document, 'div', kind === 'empty' ? '  ' : 'Thinking…');
       status.setAttribute('data-testid', 'thinking-status');
       status.setAttribute('data-streaming-state', 'STREAMING');
       if (kind === 'invisible') Object.assign(status, { getClientRects: () => [] });
       if (kind === 'hidden') status.setAttribute('class', 'hidden');
+      if (kind === 'hidden-label') {
+        // The wrapper keeps its box, but the page no longer shows its label.
+        const label = new ReplyElement(env.document, 'span', 'Thinking…');
+        label.setAttribute('hidden', '');
+        status.appendChild(label);
+      }
       row.appendChild(status);
     }
     for (const [key, value] of [['hidden', ''], ['class', 'hidden'], ['aria-hidden', 'true'], ['data-testid', 'thinking-status']]) {
