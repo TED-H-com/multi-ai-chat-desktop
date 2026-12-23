@@ -44,9 +44,11 @@ mod imp {
 
         fn size_allocate(&self, allocation: &gtk::Allocation) {
             // GtkFixed reads each request during allocation. Size the control pane
-            // first so it follows the window in this very layout pass.
-            if let Some(control) = self.control.upgrade() {
-                control.set_size_request(allocation.width(), allocation.height());
+            // first so it follows the window in this very layout pass. Like upstream,
+            // skip the 1x1 allocation GTK gives a widget it has not laid out yet.
+            let (width, height) = (allocation.width(), allocation.height());
+            if let Some(control) = self.control.upgrade().filter(|_| width > 1 && height > 1) {
+                control.set_size_request(width, height);
             }
             self.parent_size_allocate(allocation);
         }
@@ -58,10 +60,15 @@ glib::wrapper! {
         @extends gtk::Fixed, gtk::Container, gtk::Widget;
 }
 
-pub(super) fn setup(app: &tauri::App) -> tauri::Result<()> {
-    app.get_webview("main")
-        .ok_or(tauri::Error::WebviewNotFound)?
-        .with_webview(|view| install(&view.inner().upcast()))
+pub(super) fn setup(app: &tauri::App) {
+    let installed = app
+        .get_webview("main")
+        .ok_or(tauri::Error::WebviewNotFound)
+        .and_then(|main| main.with_webview(|view| install(&view.inner().upcast())));
+    if let Err(error) = installed {
+        // Not fatal: provider panes then stack in the window instead of following their bounds.
+        eprintln!("[MAC linux] provider pane layout unavailable: {error}");
+    }
 }
 
 fn install(control: &gtk::Widget) {
@@ -70,7 +77,7 @@ fn install(control: &gtk::Widget) {
         return;
     };
     let container: WebviewContainer = glib::Object::new();
-    container.set_has_window(true); // Clip parked webviews and their input.
+    container.set_has_window(true); // Clip parked webviews: nothing drawn, no pointer input.
     container.imp().control.set(Some(control));
     let focused = control.is_focus();
     vbox.remove(control);
@@ -151,6 +158,10 @@ fn place(widget: &gtk::Widget, (x, y, width, height): (i32, i32, i32, i32)) {
         else {
             return;
         };
+        // Wry focuses a new webview while it is still in the vbox, and removing the focused
+        // widget clears the window's focus. Hand it back after the move, so a new pane keeps
+        // keyboard focus as it does on Windows and macOS.
+        let focused = widget.is_focus();
         vbox.remove(widget);
         widget.connect_map(|widget| {
             // Keep providers above the control on the initial map and after hide/show.
@@ -163,6 +174,9 @@ fn place(widget: &gtk::Widget, (x, y, width, height): (i32, i32, i32, i32)) {
             widget.queue_resize();
         });
         container.put(widget, x, y);
+        if focused {
+            widget.grab_focus();
+        }
     }
     widget.set_size_request(width, height);
 }
@@ -218,21 +232,27 @@ mod tests {
         window.set_default_size(1280, 800);
         let vbox = gtk::Box::new(gtk::Orientation::Vertical, 0);
         let control = gtk::DrawingArea::new().upcast::<gtk::Widget>();
+        control.set_can_focus(true);
         vbox.pack_start(&control, true, true, 0);
         window.add(&vbox);
         window.show_all();
         settle();
+        control.grab_focus();
         install(&control);
         install(&control);
         let container = control.parent().and_downcast::<WebviewContainer>().unwrap();
         assert!(container.has_window());
         assert_eq!(vbox.children().len(), 1);
+        assert!(control.is_focus(), "the moved control pane keeps focus");
 
         for _ in 0..2 {
             let provider = gtk::DrawingArea::new().upcast::<gtk::Widget>();
+            provider.set_can_focus(true);
             vbox.pack_start(&provider, true, true, 0);
             provider.show();
+            provider.grab_focus(); // As Wry does for a new webview.
             place(&provider, (200, 80, 900, 700));
+            assert!(provider.is_focus(), "a moved new provider keeps focus");
             assert_eq!(container.preferred_width(), (0, 0));
             assert_eq!(container.preferred_height(), (0, 0));
             assert_eq!(vbox.children().len(), 1);
@@ -255,6 +275,10 @@ mod tests {
             unsafe { provider.destroy() };
             assert_eq!(container.children().len(), 1);
         }
+        // A 1x1 allocation must not shrink the control pane.
+        let (w, h) = control.size_request();
+        container.size_allocate(&gtk::Allocation::new(0, 0, 1, 1));
+        assert_eq!(control.size_request(), (w, h));
         window.close();
     }
 }

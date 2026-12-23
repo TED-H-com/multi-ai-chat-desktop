@@ -14,7 +14,7 @@ pub fn run() {
         // The feature-frozen edition intentionally uses GitHub Releases instead of a self-updater.
         .setup(|app| {
             #[cfg(target_os = "linux")]
-            linux_webviews::setup(app)?;
+            linux_webviews::setup(app);
 
             // SPEC §5 hot-update: refresh adapters at startup and every 6h (best-effort, off the UI thread).
             let handle = app.handle().clone();
