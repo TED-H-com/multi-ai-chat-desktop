@@ -89,6 +89,7 @@ static BROKEN_ADAPTERS: OnceLock<HashSet<String>> = OnceLock::new();
 static OVERRIDES: OnceLock<RwLock<Overrides>> = OnceLock::new();
 
 const ADAPTER_FETCH_CAP: usize = 64 * 1024;
+const REPORT_CAP: usize = 10 * 1024;
 // Includes the local source and bundle metadata and reserialized fields.
 const ADAPTER_CACHE_CAP: usize = 2 * ADAPTER_FETCH_CAP;
 const DEFAULT_ADAPTER_BASE: &str =
@@ -223,12 +224,30 @@ pub async fn report_broken(
     let adapter_json = serde_json::to_string(&adapter).map_err(|error| error.to_string())?;
     let app_version = serde_json::to_string(&app.package_info().version.to_string())
         .map_err(|error| error.to_string())?;
-    let js = format!(
-        "window.__MAC_REPORT__ ? window.__MAC_REPORT__.collect({adapter_json}, {app_version}) : null"
-    );
+    let js = report_script(&adapter_json, &app_version);
     let raw =
         crate::webviews::eval_provider_with_callback_from_control(&app, &provider, &js).await?;
-    if raw.trim() == "null" {
+    checked_report(raw)
+}
+
+fn report_script(adapter_json: &str, app_version: &str) -> String {
+    // Return a snapshot of the checked object, never the original (possibly mutable)
+    // collector result. The callback transport serializes this value itself.
+    format!(
+        r#"(() => {{
+            try {{
+                const report = window.__MAC_REPORT__?.collect({adapter_json}, {app_version});
+                const text = JSON.stringify(report);
+                if (!text || text.length > {REPORT_CAP} ||
+                    new TextEncoder().encode(text).byteLength > {REPORT_CAP}) return null;
+                return JSON.parse(text);
+            }} catch {{ return null; }}
+        }})()"#
+    )
+}
+
+fn checked_report(raw: String) -> Result<String, String> {
+    if raw.len() > REPORT_CAP || raw.trim() == "null" {
         return Err("diagnostics unavailable - open the provider and try again".to_string());
     }
     Ok(ReportReply {
@@ -993,6 +1012,47 @@ fn login_url_matches(login: &str, url: &tauri::Url) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn report_receive_limit_counts_bytes_before_ipc() {
+        assert!(checked_report("null".into()).is_err());
+        let exact = format!(r#""{}""#, "a".repeat(REPORT_CAP - 2));
+        assert_eq!(exact.len(), REPORT_CAP);
+        assert!(checked_report(exact).is_ok());
+        assert!(checked_report("界".repeat(REPORT_CAP / 3 + 1)).is_err());
+        assert!(checked_report(" ".repeat(2 * 1024 * 1024)).is_err());
+    }
+
+    #[test]
+    fn report_collector_is_bounded_before_webview_serialization() {
+        let script = report_script("{}", r#""1.0""#);
+        let test = format!(
+            r#"
+            const window = {{}};
+            function run(collect) {{
+                window.__MAC_REPORT__ = {{ collect }};
+                return {script};
+            }}
+            if (run(() => ({{ok: true}}))?.ok !== true) throw Error('lost valid report');
+            if (run(() => ({{data: 'x'.repeat(2 * 1024 * 1024)}})) !== null) throw Error('too large');
+            if (run(() => ({{data: '界'.repeat(4000)}})) !== null) throw Error('multibyte');
+            let calls = 0;
+            const result = run(() => ({{toJSON: () => ++calls === 1 ? {{ok: true}} : 'x'.repeat(20000)}}));
+            if (JSON.stringify(result) !== '{{"ok":true}}' || calls !== 1) throw Error('mutable result');
+            if (run(() => {{throw Error('broken')}}) !== null) throw Error('collector failure');
+        "#
+        );
+        let output = std::process::Command::new("node")
+            .arg("-e")
+            .arg(test)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
 
     #[test]
     fn bundled_adapters_validate() {
