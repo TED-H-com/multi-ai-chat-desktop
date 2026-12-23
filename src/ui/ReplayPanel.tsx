@@ -46,6 +46,7 @@ export interface ReplayPanelProps {
   responseLanguagePolicy?: ResponseLanguagePolicy;
   activeProviders?: readonly AIProvider[];
   processing?: boolean;
+  onReplayPreparing?: () => () => void;
   prepareReplay?: PrepareReplay;
   onSnapshotStart?: (snapshot: ExecutionSnapshot) => void;
   onReplayWillRun?: (plan: ReplayPlan) => void;
@@ -118,6 +119,7 @@ export class ReplayPanel extends Component<ReplayPanelProps, ReplayPanelState> {
     try {
       const result = await replaySnapshot(this.inputForSource(source, question), {
         replayWithCurrentGraph: options.replayWithCurrentGraph,
+        onReplayPreparing: this.props.onReplayPreparing,
         prepareReplay: this.props.prepareReplay,
         onSnapshotStart: this.props.onSnapshotStart,
         onReplayWillRun: this.props.onReplayWillRun,

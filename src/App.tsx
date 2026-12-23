@@ -1990,12 +1990,20 @@ export default function App() {
     });
   }, [activeSessionId, onSnapshotSaveFailed]);
 
+  const startReplayPreparation = useCallback(() => {
+    const generation = ++workflowExecutionGenerationRef.current;
+    setIsProcessing(processingAfterSend());
+    return () => {
+      // A validated replay takes its own generation at graph start.
+      if (generation === workflowExecutionGenerationRef.current) setIsProcessing(processingAfterSettle());
+    };
+  }, []);
+
   const prepareReplay: PrepareReplay = async (snapshot, question, participants) => {
     const generation = workflowExecutionGenerationRef.current;
     const isCurrent = () => generation === workflowExecutionGenerationRef.current && currentSessionRef.current === activeSessionId;
     const matches = await matchesReplayConversation(snapshot, question, activeSessionId, messages, sessions);
     if (!matches || !isCurrent()) return 'wrong-conversation';
-    setIsProcessing(processingAfterSend());
     if (!(await prepareProviderSessions(participants, isCurrent))) return 'reset-failed';
     if (!isCurrent()) return 'wrong-conversation';
     if (participants.some((provider) => !isSendable(statesRef.current[provider]))) {
@@ -2255,6 +2263,7 @@ export default function App() {
               responseLanguagePolicy={createResponseLanguagePolicy(appSettings.responseLanguage, locale)}
               activeProviders={activeProviders}
               processing={isProcessing}
+              onReplayPreparing={startReplayPreparation}
               prepareReplay={prepareReplay}
               onSnapshotStart={appendWorkflowQuestion}
               onReplayWillRun={prepareReplayTrace}

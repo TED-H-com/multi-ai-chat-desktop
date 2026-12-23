@@ -68,6 +68,7 @@ export type PrepareReplay = (
 ) => Promise<'wrong-conversation' | 'reset-failed' | undefined>;
 
 interface ReplayOptions {
+  onReplayPreparing?: () => () => void;
   prepareReplay?: PrepareReplay;
   onSnapshotStart?: (snapshot: ExecutionSnapshot) => void;
   replayWithCurrentGraph?: boolean;
@@ -166,10 +167,13 @@ export function planReplay(snapshot: ExecutionSnapshot, opts: { replayWithCurren
 export async function replaySnapshot(input: ReplayInput, options: ReplayOptions = {}): Promise<ReplayResult> {
   const run = await beginWorkflowRun('refuse');
   if (!run) return { ok: false, blocked: 'busy' };
+  let releasePreparation: (() => void) | undefined;
   try {
+    releasePreparation = options.onReplayPreparing?.();
     return await replayPreparedSnapshot(input, options);
   } finally {
     run.finish();
+    releasePreparation?.();
   }
 }
 
@@ -197,9 +201,11 @@ async function replayPreparedSnapshot(input: ReplayInput, options: ReplayOptions
   checkAborted();
 
   const preflight = await preflightGraph(plan.graph!, plan.roles, options.activeProviders);
+  checkAborted();
   if (!preflight.ok) return { ok: false, blocked: 'preflight', preflight };
 
   const targets = await replayTargets(plan, options.activeProviders);
+  checkAborted();
   if (targets?.length === 0) {
     return { ok: false, blocked: 'preflight', preflight: { ok: false, unavailable: plan.targets ?? [], aliased: [] } };
   }

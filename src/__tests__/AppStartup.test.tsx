@@ -225,6 +225,31 @@ async function mountReadyApp() {
   return app;
 }
 
+it.each(['stop', 'blocked', 'error'] as const)('offers Stop throughout replay preflight and releases it on %s', async (outcome) => {
+  const app = await mountReadyApp();
+  const current = app.render();
+  const panel = new ReplayPanel(current.replay);
+  let finish!: () => void;
+  vi.mocked(host.connections.get).mockReturnValueOnce(new Promise((resolve, reject) => {
+    finish = () => {
+      if (outcome === 'error') reject(new Error('preflight unavailable'));
+      else resolve(outcome === 'blocked' ? [] : [current.focus.states.claude]);
+    };
+  }));
+  const replay = panel.startReplay({ kind: 'last', snapshot: getLastSnapshot()! });
+  await vi.advanceTimersByTimeAsync(0);
+  const duringPreflight = app.render();
+  if (outcome === 'stop') duringPreflight.input.onCancel();
+  finish();
+  await replay;
+  expect(duringPreflight.input.isProcessing).toBe(true);
+  expect(duringPreflight.messages).toEqual(current.messages);
+  expect(app.render().input.isProcessing).toBe(false);
+  expect(app.render().messages).toEqual(current.messages);
+  expect(host.provider.send).toHaveBeenCalledTimes(1);
+  app.unmount();
+});
+
 it('exports the new snapshot after replay only in the originating conversation', async () => {
   const app = await mountReadyApp();
   const original = getLastSnapshot()!;
