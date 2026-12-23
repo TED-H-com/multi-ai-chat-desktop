@@ -81,12 +81,15 @@ describe('pull lifecycle races', () => {
     setProviderAwaiting('chatgpt', true);
     vi.mocked(host.provider.evalWithCallback).mockRejectedValueOnce(new Error('failed'));
     const oldPull = pullProvider('chatgpt');
-    await vi.advanceTimersByTimeAsync(1);
+    // Put the old retry deadline before the replacement's first independent poll.
+    await vi.advanceTimersByTimeAsync(900);
     setProviderAwaiting('chatgpt', false);
     setProviderAwaiting('chatgpt', true);
-    await vi.advanceTimersByTimeAsync(999);
+    await vi.advanceTimersByTimeAsync(100);
     await oldPull;
     expect(host.provider.evalWithCallback).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(POLL_PULL_MS - 100);
+    expect(host.provider.evalWithCallback).toHaveBeenCalledTimes(2);
   });
 
   it('keeps polling a new turn when the previous DONE acknowledgement completes late', async () => {
@@ -189,6 +192,50 @@ describe('pull lifecycle races', () => {
     title('boot-a', { bulkReady: 1, doneReady: true });
     await vi.advanceTimersByTimeAsync(100);
     expect(host.provider.stop).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not reuse the old forced peek for the replacement DONE deadline', async () => {
+    const callback = deferred<string>();
+    const replies: unknown[] = [];
+    onBridgeMessage((message) => { if (message.action === 'RESPONSE_DONE') replies.push(message.payload); });
+    title();
+    setProviderAwaiting('chatgpt', true);
+    // Offset the watchdog so it does not coincide with the ordinary 500 ms poll.
+    await vi.advanceTimersByTimeAsync(1);
+    title('boot-a', { bulkReady: 1, doneReady: true });
+    await vi.advanceTimersByTimeAsync(DONE_WATCHDOG_MS - 1);
+    vi.mocked(host.provider.evalWithCallback).mockReturnValueOnce(callback.promise);
+    await vi.advanceTimersByTimeAsync(1);
+    setProviderAwaiting('chatgpt', false);
+    setProviderAwaiting('chatgpt', true);
+    title('boot-a', { bulkReady: 1, doneReady: true });
+    await vi.advanceTimersByTimeAsync(DONE_WATCHDOG_MS - 1);
+    vi.mocked(host.provider.evalWithCallback).mockResolvedValueOnce(JSON.stringify([done('boot-a', 2)]));
+    await vi.advanceTimersByTimeAsync(1);
+    callback.resolve('[]');
+    await vi.advanceTimersByTimeAsync(0);
+    expect(replies).toEqual(['answer']);
+    expect(host.provider.stop).not.toHaveBeenCalled();
+  });
+
+  it('runs the replacement watchdog even while the previous synthetic stop is pending', async () => {
+    const stop = deferred<void>();
+    vi.mocked(host.provider.stop).mockReturnValueOnce(stop.promise);
+    const replies: unknown[] = [];
+    onBridgeMessage((message) => { if (message.action === 'RESPONSE_DONE') replies.push(message.payload); });
+    title();
+    setProviderAwaiting('chatgpt', true);
+    title('boot-a', { bulkReady: 1, doneReady: true });
+    await vi.advanceTimersByTimeAsync(DONE_WATCHDOG_MS);
+    expect(host.provider.stop).toHaveBeenCalledTimes(1);
+    setProviderAwaiting('chatgpt', false);
+    setProviderAwaiting('chatgpt', true);
+    title('boot-a', { bulkReady: 1, doneReady: true });
+    await vi.advanceTimersByTimeAsync(DONE_WATCHDOG_MS);
+    expect(replies).toEqual(['[Error: bridge degraded]']);
+    stop.resolve();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(replies).toHaveLength(1);
   });
 
   it('does not let an old DONE watchdog stop a new turn while its forced pull finishes', async () => {

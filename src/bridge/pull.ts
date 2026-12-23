@@ -150,6 +150,10 @@ export function setProviderAwaiting(provider: AIProvider, awaiting: boolean): vo
   awaitingEpoch.set(provider, (awaitingEpoch.get(provider) ?? 0) + 1);
   clearDoneWatchdog(provider);
   if (awaiting) {
+    // Coalesce work within this attempt only. Old completions check their
+    // epoch and promise/token before publishing or clearing the new work.
+    pullInflight.delete(provider);
+    synthesizeInflight.delete(provider);
     pending.add(provider);
     ensurePoll(provider);
     return;
