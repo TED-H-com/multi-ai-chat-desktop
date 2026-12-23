@@ -219,6 +219,9 @@ async function pullProviderInner(provider: AIProvider, options: { force?: boolea
     if (options.drainAfter !== undefined) throw new ProviderPageReloadedError(provider);
     return;
   }
+  // A delayed peek may have run after the next dispatch. Leave that batch
+  // untouched for the new turn. Idle pulls and explicit drains still discard.
+  if (options.drainAfter === undefined && turn !== awaitingEpoch.get(provider) && pending.has(provider)) return;
   if (!batch) {
     if (turn === awaitingEpoch.get(provider)) markDegraded(provider, 'pull_failed');
     if (options.drainAfter !== undefined) throw new Error('bridge degraded');

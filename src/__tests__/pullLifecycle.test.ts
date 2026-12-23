@@ -52,7 +52,7 @@ describe('pull lifecycle races', () => {
     vi.useRealTimers();
   });
 
-  it('acks a cancelled batch without delivering it to the next turn on the same boot', async () => {
+  it('leaves the replacement turn’s DONE for its own pull when an older peek runs late', async () => {
     const callback = deferred<string>();
     const messages: BridgeMessage[] = [];
     onBridgeMessage((message) => { if (message.transport === 'pull') messages.push(message); });
@@ -62,12 +62,35 @@ describe('pull lifecycle races', () => {
     const oldPull = pullProvider('chatgpt');
     setProviderAwaiting('chatgpt', false);
     setProviderAwaiting('chatgpt', true);
+    // The old eval executes after the replacement has already queued its answer.
+    const batch = JSON.stringify([done()]);
+    callback.resolve(batch);
+    await oldPull;
+    expect(messages).toEqual([]);
+    expect(host.provider.eval).not.toHaveBeenCalled();
+
+    vi.mocked(host.provider.evalWithCallback).mockResolvedValueOnce(batch);
+    await vi.advanceTimersByTimeAsync(POLL_PULL_MS);
+    expect(messages).toEqual([{ ...done(), transport: 'pull' }]);
+    expect(host.provider.eval).toHaveBeenCalledExactlyOnceWith('chatgpt', expect.stringContaining('ackBulk(1)'));
+  });
+
+  it('acks a cancelled batch while idle without delivering it to the next turn on the same boot', async () => {
+    const callback = deferred<string>();
+    const messages: BridgeMessage[] = [];
+    onBridgeMessage((message) => { if (message.transport === 'pull') messages.push(message); });
+    title();
+    setProviderAwaiting('chatgpt', true);
+    vi.mocked(host.provider.evalWithCallback).mockReturnValueOnce(callback.promise);
+    const oldPull = pullProvider('chatgpt');
+    setProviderAwaiting('chatgpt', false);
     const stale = [{ ...done(), action: 'RESPONSE_CHUNK' }, done('boot-a', 2)];
     callback.resolve(JSON.stringify(stale));
     await oldPull;
     expect(messages).toEqual([]);
     expect(host.provider.eval).toHaveBeenCalledWith('chatgpt', expect.stringContaining('ackBulk(2)'));
 
+    setProviderAwaiting('chatgpt', true);
     vi.mocked(host.provider.evalWithCallback).mockResolvedValueOnce(JSON.stringify([
       ...stale, done('boot-a', 3), { ...done('boot-a', 4), action: 'RESPONSE_CHUNK' },
     ]));
