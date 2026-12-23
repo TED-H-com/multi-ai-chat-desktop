@@ -196,14 +196,13 @@ const CHATGPT_STRONG_ACTIVITY_SELECTORS = [
   '[class*="loading-shimmer"]',
 ];
 const CHATGPT_PROGRESS_SELECTORS = ['[role="progressbar"]', 'progress'];
-const CHATGPT_REPLY_OMISSIONS = [
+const REPLY_ACTIONS = '.turn-action-controls, [data-testid$="-action-button"]';
+const CHATGPT_ACTIONS_AND_THINKING = [
   '[data-markdown-text-tone="tertiary"]',
-  '[role="status"]',
   '[data-testid="thinking-status"]',
-  '.turn-action-controls',
-  'button',
-  '[role="button"]',
+  REPLY_ACTIONS,
 ].join(', ');
+const CHATGPT_REPLY_OMISSIONS = `${CHATGPT_ACTIONS_AND_THINKING}, [role="status"]`;
 const CHATGPT_EXTERNAL_STATUS_SELECTORS = ['[role="status"]'];
 const CHATGPT_EXTERNAL_LIVE_REGION_SELECTORS = ['[aria-live]'];
 const CHATGPT_VERIFIED_SIDECAR_SELECTORS = ['[data-testid*="thinking"]', '[data-testid*="reasoning"]'];
@@ -1439,15 +1438,22 @@ class InactiveSendOperationError extends Error {
     // Serialize the whole row. Meta can interleave plain prose, markdown and
     // code blocks, with a hidden preview alongside the expanded code.
     const meta = adapter?.provider === 'meta';
+    const chatGpt = adapter?.provider === 'chatgpt';
     const omitSelector = meta ? '.hidden, [hidden], [data-testid="thinking-status"]'
-      : adapter?.provider === 'chatgpt' ? CHATGPT_REPLY_OMISSIONS : undefined;
-    if (omitSelector && response.closest(omitSelector)) return null;
-    const text = serializeResponseText(response, omitSelector);
+      : chatGpt ? CHATGPT_REPLY_OMISSIONS : undefined;
+    if (meta && omitSelector && response.closest(omitSelector)) return null;
+    if (chatGpt && response.closest(CHATGPT_ACTIONS_AND_THINKING)) return null;
+    // A live region can wrap the entire answer. Filter its internal status rows only.
+    const text = serializeResponseText(response, omitSelector, chatGpt ? isChatGptCopyControl : undefined);
     if (text) return text;
     const asset = responseMedia(response, omitSelector)[0];
     if (!asset) return null;
     const alt = asset instanceof HTMLImageElement ? asset.alt.trim() : '';
     return alt ? `[Image generated: ${alt}]` : '[Image generated]';
+  }
+
+  function isChatGptCopyControl(element: Element): boolean {
+    return element.matches?.('div[role="button"]') && element.textContent?.trim() === 'Copy';
   }
 
   function responseMedia(response: Element, omitSelector?: string): Element[] {
@@ -1460,8 +1466,19 @@ class InactiveSendOperationError extends Error {
     if (first && !candidates.includes(first)) candidates.push(first);
     // A completed image can coexist with an empty status row and its spinner.
     if (!omitSelector) return candidates;
-    const excluded = `${omitSelector}, button, [role="button"], [aria-hidden="true"], [hidden]`;
-    return candidates.filter(media => !media.closest(excluded));
+    // Prefer standalone assets to control icons, but a zoom button can be the
+    // only container for a generated image. Use the same order for completion.
+    const standalone: Element[] = [];
+    const clickable: Element[] = [];
+    for (const media of candidates) {
+      if (media.closest('[aria-hidden="true"], [hidden]')) continue;
+      const omitted = media.closest(`${omitSelector}, ${REPLY_ACTIONS}, [role="status"]`);
+      if (omitted && response.contains(omitted)) continue;
+      const button = media.closest('button, [role="button"]');
+      if (button && adapter?.provider === 'chatgpt' && isChatGptCopyControl(button)) continue;
+      (button ? clickable : standalone).push(media);
+    }
+    return [...standalone, ...clickable];
   }
 
   function loadedGeneratedMedia(response: Element): Element | null {

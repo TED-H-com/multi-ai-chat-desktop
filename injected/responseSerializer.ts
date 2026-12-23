@@ -25,6 +25,7 @@ const TABLE_SECTION_TAGS = new Set(['TBODY', 'TFOOT', 'THEAD']);
 interface SerializationContext {
   protectedBlocks: string[];
   omitSelector?: string;
+  omitElement?: (element: Element) => boolean;
 }
 
 // The finish-time DOM read is authoritative even when the provider revised or shortened its
@@ -33,8 +34,8 @@ export function finalResponseText(cached: string, fresh: string | null): string 
   return fresh ?? cached;
 }
 
-export function serializeResponseText(root: Element, omitSelector?: string): string {
-  const context: SerializationContext = { protectedBlocks: [], omitSelector };
+export function serializeResponseText(root: Element, omitSelector?: string, omitElement?: (element: Element) => boolean): string {
+  const context: SerializationContext = { protectedBlocks: [], omitSelector, omitElement };
   const serialized = normalizeDocument(serializeNode(root, context));
   // A replacer function, not a replacement string: $&, $', $` and $$ inside a code block are
   // expanded by String.replace substitution rules and would rewrite the block with other content.
@@ -45,7 +46,8 @@ export function serializeResponseText(root: Element, omitSelector?: string): str
 }
 
 function omitted(element: Element, context: SerializationContext): boolean {
-  return OMITTED_TAGS.has(tagName(element)) || Boolean(context.omitSelector && element.matches?.(context.omitSelector));
+  return OMITTED_TAGS.has(tagName(element)) || Boolean(context.omitSelector && element.matches?.(context.omitSelector))
+    || Boolean(context.omitElement?.(element));
 }
 
 // Specialized formats need literal text, including indentation. Reading textContent

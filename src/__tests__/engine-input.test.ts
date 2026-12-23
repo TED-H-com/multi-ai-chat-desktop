@@ -682,6 +682,27 @@ describe('injected engine input hardening', () => {
       .toEqual([expected, expected]);
   });
 
+  it.each(['button', 'div'])('captures a Meta image in a %s zoom control', async (tag) => {
+    vi.useFakeTimers();
+    const env = createEnv({ inputKind: 'textarea' });
+    const handler = await installEngine(env);
+    dispatchAdapter(handler, {
+      provider: 'meta',
+      timing: { doneDelayMs: 50, chunkDebounceMs: 0, backupPollMs: 100, statusIntervalMs: 10000 },
+    });
+    send(handler, 'draw a beach', 'meta');
+    await vi.advanceTimersByTimeAsync(PRE_SEND_DELAY_MS);
+    env.input.setVisibleText('');
+    const row = new ReplyElement(env.document, 'div');
+    const zoom = new ReplyElement(env.document, tag);
+    if (tag === 'div') zoom.setAttribute('role', 'button');
+    zoom.appendChild(new FakeImageElement(env.document, 'Beach'));
+    row.appendChild(zoom);
+    env.responses = [row];
+    await vi.advanceTimersByTimeAsync(300);
+    expect(env.emitted.filter(m => m.action === 'RESPONSE_DONE').map(m => m.payload)).toEqual(['[Image generated: Beach]']);
+  });
+
   it('finds Meta image-only replies outside hidden previews and thinking controls', async () => {
     vi.useFakeTimers();
     const env = createEnv({ inputKind: 'textarea' });
@@ -705,6 +726,7 @@ describe('injected engine input hardening', () => {
     hidden.appendChild(new FakeImageElement(env.document, 'Preview'));
     row.appendChild(hidden);
     const action = new ReplyElement(env.document, 'button');
+    action.setAttribute('class', 'turn-action-controls');
     action.appendChild(new FakeImageElement(env.document, 'Action icon'));
     row.appendChild(action);
     env.responses = [row];
@@ -4500,6 +4522,55 @@ describe('injected engine input hardening', () => {
     expect(grok.fields.find(f => f.field === 'inputSelectors')?.state).toBe('available');
     const chat = report.collect(chatgptAdapterSeed, 'test');
     expect(chat.fields.find(f => f.field === 'sendButtonSelectors')?.matched).toContain(CHATGPT_COMPOSER_SUBMIT_SELECTOR);
+  });
+
+  it.each(['inline', 'live region', 'button', 'role button'])('keeps ChatGPT reply content in a %s layout', async (kind) => {
+    vi.useFakeTimers();
+    const env = createEnv({ inputKind: 'textarea' });
+    const handler = await installEngine(env);
+    dispatchAdapter(handler, bundledChatGptAdapter({
+      inputSelectors: ['#editor'], sendButtonSelectors: ['button.send'], inputStrategy: 'default',
+    }));
+    send(handler, CHAT_WORK_PROMPT, 'chatgpt');
+    await vi.advanceTimersByTimeAsync(PRE_SEND_DELAY_MS);
+    env.input.setVisibleText('');
+    env.userMessages = [new FakeElement(env.document, 'div', CHAT_WORK_PROMPT)];
+    const turn = new ReplyElement(env.document, 'article');
+    turn.setAttribute('data-testid', 'conversation-turn-5');
+    if (kind === 'live region') turn.setAttribute('role', 'status');
+    const wrapper = new ReplyElement(env.document, 'div');
+    wrapper.setAttribute('data-testid', 'assistant-message');
+    turn.appendChild(wrapper);
+    const status = new ReplyElement(env.document, 'div', 'Thought for 10s');
+    status.setAttribute('role', 'status');
+    wrapper.appendChild(status);
+    const image = kind === 'button' || kind === 'role button';
+    if (image) {
+      for (const [key, value] of [['role', 'status'], ['aria-hidden', 'true'], ['class', 'turn-action-controls']]) {
+        const icon = new ReplyElement(env.document, 'button');
+        icon.setAttribute(key, value);
+        icon.appendChild(new FakeImageElement(env.document, 'Icon'));
+        wrapper.appendChild(icon);
+      }
+      const zoom = new ReplyElement(env.document, kind === 'button' ? 'button' : 'div');
+      if (kind === 'role button') zoom.setAttribute('role', 'button');
+      zoom.appendChild(new FakeImageElement(env.document, 'Sunrise'));
+      wrapper.appendChild(zoom);
+    } else {
+      const place = new ReplyElement(env.document, 'span', 'Kyoto ');
+      place.setAttribute('role', 'button');
+      const link = new ReplyElement(env.document, 'a', 'Source');
+      link.setAttribute('role', 'button');
+      link.setAttribute('href', 'https://example.org/');
+      wrapper.appendChild(place);
+      wrapper.appendChild(link);
+      const copy = new ReplyElement(env.document, 'button', 'Copy');
+      copy.setAttribute('data-testid', CHATGPT_COPY_BUTTON_TEST_ID);
+      turn.appendChild(copy);
+    }
+    env.document.body.appendChild(turn);
+    await vi.advanceTimersByTimeAsync(2000);
+    expectChatWorkCaptured(env, image ? '[Image generated: Sunrise]' : 'Kyoto [Source](https://example.org/)');
   });
 
   it.each(['text', 'image'])('omits ChatGPT status and controls from a nested %s reply', async (kind) => {
