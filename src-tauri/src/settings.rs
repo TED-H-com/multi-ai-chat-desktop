@@ -457,15 +457,12 @@ fn preserve_settings_with(
             return;
         }
         // On volumes without links, reserve a free name first. A file that just passed the
-        // bounded read is copied, so a failed save still finds it in place. An unreadable
-        // one is moved without being read.
+        // bounded read is copied, so a failed save still finds it in place. A file that
+        // cannot be read, or that there is no room to copy, is moved instead.
         if std::fs::File::create_new(&dest).is_ok() {
-            let kept = if readable {
-                std::fs::copy(path, &dest).is_ok()
-            } else {
-                std::fs::rename(path, &dest).is_ok()
-            };
-            if kept {
+            if (readable && std::fs::copy(path, &dest).is_ok())
+                || std::fs::rename(path, &dest).is_ok()
+            {
                 return;
             }
             let _ = std::fs::remove_file(&dest);
@@ -733,11 +730,33 @@ mod tests {
         std::fs::remove_dir_all(dir).unwrap();
     }
 
+    fn no_links(_: &std::path::Path, _: &std::path::Path) -> std::io::Result<()> {
+        Err(std::io::ErrorKind::Unsupported.into())
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn recovered_settings_are_moved_when_they_cannot_be_copied() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = unique_path("no-copy");
+        std::fs::create_dir(&dir).unwrap();
+        let path = dir.join("settings.json");
+        let recovered = br#"{"language":"ja"}"#;
+        std::fs::write(&path, recovered).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o000)).unwrap();
+        // Root ignores file modes, so the copy cannot be made to fail there.
+        if std::fs::read(&path).is_err() {
+            super::preserve_settings_with(&path, true, no_links);
+            assert!(!path.exists());
+            let backup = path.with_extension("json.unreadable-1");
+            std::fs::set_permissions(&backup, std::fs::Permissions::from_mode(0o600)).unwrap();
+            assert_eq!(std::fs::read(backup).unwrap(), recovered);
+        }
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
     #[test]
     fn recovered_settings_stay_in_place_on_a_volume_without_hard_links() {
-        fn no_links(_: &std::path::Path, _: &std::path::Path) -> std::io::Result<()> {
-            Err(std::io::ErrorKind::Unsupported.into())
-        }
         let dir = unique_path("no-links");
         std::fs::create_dir(&dir).unwrap();
         let path = dir.join("settings.json");
