@@ -1611,10 +1611,22 @@ async fn eval_control_callback(
 }
 
 fn bounded_callback_result(result: String, limit: usize) -> Result<String, String> {
-    if result.len() > limit {
-        return Err("provider callback exceeded the size limit".into());
+    if result.len() <= limit {
+        return Ok(result);
     }
-    Ok(result)
+    // Native JSON writers can turn '/' into '\/' and '<' into '\u003C'.
+    // Bound the transport before parsing, then forward only compact JSON
+    // within the original page budget (also checked by diagnostics).
+    let too_large = "provider callback exceeded the size limit";
+    if result.len() > 6 * limit + 16 {
+        return Err(too_large.into());
+    }
+    let value: serde_json::Value = serde_json::from_str(&result).map_err(|_| too_large)?;
+    let compact = serde_json::to_string(&value).map_err(|_| too_large)?;
+    if compact.len() > limit {
+        return Err(too_large.into());
+    }
+    Ok(compact)
 }
 
 fn bounded_callback_script(js: &str, limit: usize) -> String {
@@ -2702,6 +2714,29 @@ mod tests {
             "x".repeat(1024)
         ))
         .is_none());
+    }
+
+    #[test]
+    fn native_escaping_does_not_reduce_the_page_callback_budget() {
+        for limit in [
+            super::PULL_MAX_BYTES,
+            super::DIAGNOSTIC_MAX_BYTES,
+            super::SIGNAL_MAX_BYTES,
+        ] {
+            for (plain, escaped) in [("/", r"\/"), ("<", r"\u003C")] {
+                let page = format!(r#"["{}"]"#, plain.repeat(limit - 4));
+                let native = format!(r#"["{}"]"#, escaped.repeat(limit - 4));
+                assert_eq!(page.len(), limit);
+                assert!(native.len() > limit);
+                assert_eq!(super::bounded_callback_result(native, limit).unwrap(), page);
+                let oversized = format!(r#"["{}x"]"#, escaped.repeat(limit - 4));
+                assert!(super::bounded_callback_result(oversized, limit).is_err());
+            }
+            let oversized = format!(r#"["{}"]"#, "x".repeat(limit - 3));
+            assert!(super::bounded_callback_result(oversized, limit).is_err());
+            let excessive = format!("{}[]", " ".repeat(6 * limit + 64));
+            assert!(super::bounded_callback_result(excessive, limit).is_err());
+        }
     }
 
     #[test]
