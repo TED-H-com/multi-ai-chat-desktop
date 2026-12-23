@@ -145,9 +145,20 @@ struct Overrides {
     refresh: Option<tokio::sync::watch::Sender<()>>,
     revision: u64,
     entries: HashMap<String, Adapter>,
+    pending_live: HashMap<String, u64>,
 }
 
 impl Overrides {
+    fn record_push(&mut self, adapter: &Adapter) {
+        if self
+            .pending_live
+            .get(&adapter.provider)
+            .is_some_and(|revision| *revision <= adapter.host_revision)
+        {
+            self.pending_live.remove(&adapter.provider);
+        }
+    }
+
     fn select(&mut self, source: AdapterSource) -> (Arc<AdapterSource>, HashMap<String, Adapter>) {
         if let Some(current) = &self.source {
             if **current == source {
@@ -158,6 +169,9 @@ impl Overrides {
         self.source = Some(source.clone());
         self.refresh = None;
         self.revision += 1;
+        for provider in self.entries.keys() {
+            self.pending_live.insert(provider.clone(), self.revision);
+        }
         (source, std::mem::take(&mut self.entries))
     }
 
@@ -170,6 +184,8 @@ impl Overrides {
 
     fn install(&mut self, adapter: Adapter) {
         self.revision += 1;
+        self.pending_live
+            .insert(adapter.provider.clone(), self.revision);
         self.entries.insert(adapter.provider.clone(), adapter);
     }
 
@@ -807,11 +823,27 @@ fn read_cached_adapter(
 }
 
 fn push_live(app: &tauri::AppHandle, provider: &str) -> Result<(), String> {
-    // Closed and standby providers receive the active adapter on their next HELLO.
     if app.get_webview(&format!("ai-{provider}")).is_none() {
         return Ok(());
     }
-    crate::webviews::push_engine_and_adapter(app, provider)
+    crate::webviews::push_adapter(app, provider, true)
+}
+
+pub(crate) fn record_adapter_push(adapter: &Adapter) {
+    overrides().write().unwrap().record_push(adapter);
+}
+
+// A blocked page can recover without a fresh HELLO. Fetch the current adapter
+// at delivery time, even if a delayed Grok driver adopted an older revision.
+pub(crate) fn retry_pending_live(app: &tauri::AppHandle, provider: &str) {
+    let pending = overrides()
+        .read()
+        .unwrap()
+        .pending_live
+        .contains_key(provider);
+    if pending && push_live(app, provider).is_err() {
+        emit_notice(app, provider, "push-failed", None);
+    }
 }
 
 fn adapter_client() -> Result<reqwest::Client, String> {
@@ -1660,6 +1692,28 @@ mod tests {
         let result = apply_download(entry(), |_| Ok(()), |_| Err("eval failed".into()));
         assert_eq!(result, Err("push-failed"));
         assert!(apply_download(entry(), |_| Ok(()), |_| Ok(())).is_ok());
+    }
+
+    #[test]
+    fn source_revocation_stays_pending_while_grok_cannot_receive_a_push() {
+        let mut state = Overrides::default();
+        state.select(AdapterSource::from_settings(
+            &serde_json::json!({"adapterBaseUrl":"https://old.test"}),
+        ));
+        let mut old = adapters()["grok"].clone();
+        old.adapter_version += 1;
+        state.install(old);
+        let in_flight = state.get("grok").unwrap();
+
+        state.select(AdapterSource::from_settings(&serde_json::json!({})));
+        // A late submission from before adoption cannot satisfy the pending replacement.
+        state.record_push(&in_flight);
+        assert!(state.pending_live.contains_key("grok"));
+        let next = state.get("grok").unwrap();
+        assert_eq!(next.adapter_version, bundled_version("grok"));
+        assert!(next.host_revision > in_flight.host_revision);
+        state.record_push(&next);
+        assert!(!state.pending_live.contains_key("grok"));
     }
 
     #[test]

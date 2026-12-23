@@ -980,6 +980,16 @@ fn provider_document_allows_generic_eval(
         && state.login != "blocked"
 }
 
+fn live_adapter_target<T>(
+    state: &ProviderState,
+    resolve: impl FnOnce() -> Result<T, String>,
+) -> Option<T> {
+    if !provider_state_allows_control_eval(state) {
+        return None;
+    }
+    resolve().ok()
+}
+
 fn provider_state_allows_control_eval(state: &ProviderState) -> bool {
     state.webview == "loaded" && state.dom == "ready" && state.login != "blocked"
 }
@@ -2062,8 +2072,12 @@ fn ingest_provider_title(app: &AppHandle, provider: &str, epoch: u64, msg: Bridg
         let result = if retry {
             // Navigation can race the native URL check. Never replay setup in
             // the replacement document, which has its own HELLO.
-            let script = boot_guarded_script(&boot, &engine_and_adapter_script(&provider)?)?;
-            eval_provider(&app, &provider, &script)
+            let (adapter, js) = engine_and_adapter(&provider)?;
+            let result = eval_provider(&app, &provider, &boot_guarded_script(&boot, &js)?);
+            if result.is_ok() {
+                adapters::record_adapter_push(&adapter);
+            }
+            result
         } else {
             push_engine_and_adapter(&app, &provider)
         };
@@ -2158,10 +2172,30 @@ fn bridge_resets_on_boot_rotation(
 }
 
 pub(crate) fn push_engine_and_adapter(app: &AppHandle, provider: &str) -> Result<(), String> {
-    eval_provider(app, provider, &engine_and_adapter_script(provider)?)
+    push_adapter(app, provider, false)
 }
 
-fn engine_and_adapter_script(provider: &str) -> Result<String, String> {
+pub(crate) fn push_adapter(app: &AppHandle, provider: &str, live_only: bool) -> Result<(), String> {
+    let (adapter, js) = engine_and_adapter(provider)?;
+    let resolve = || get_provider_webview_for_generic_eval(app, provider);
+    let webview = if live_only {
+        let Some(target) = live_adapter_target(&current_state(provider), resolve) else {
+            return Ok(());
+        };
+        target
+    } else {
+        resolve()?
+    };
+    let result = webview.eval(js).map_err(|error| error.to_string());
+    // A genuine live submission error gets one reload notice. Do not repeat it
+    // on every status heartbeat. HELLO retries have their own lifecycle.
+    if live_only || result.is_ok() {
+        adapters::record_adapter_push(&adapter);
+    }
+    result
+}
+
+fn engine_and_adapter(provider: &str) -> Result<(adapters::Adapter, String), String> {
     let adapter = adapters::get_adapter(provider)?;
     let dispatch_adapter = serde_json::json!({
         "v": 1,
@@ -2180,7 +2214,7 @@ fn engine_and_adapter_script(provider: &str) -> Result<String, String> {
         adapter_msg = serde_json::to_string(&dispatch_adapter).map_err(|error| error.to_string())?,
         check_msg = serde_json::to_string(&dispatch_check).map_err(|error| error.to_string())?,
     );
-    Ok(js)
+    Ok((adapter, js))
 }
 
 fn delayed_grok_bridge_script(provider: &str) -> Result<String, String> {
@@ -2455,6 +2489,9 @@ fn current_state(provider: &str) -> ProviderState {
 fn set_state(app: &AppHandle, state: ProviderState) {
     if let Ok(mut guard) = runtime().lock() {
         guard.states.insert(state.provider.clone(), state.clone());
+    }
+    if provider_state_allows_control_eval(&state) {
+        adapters::retry_pending_live(app, &state.provider);
     }
     let _ = app.emit_to("main", "connections://update", &state);
 }
@@ -3754,6 +3791,20 @@ mod tests {
         assert!(!provider_document_allows_generic_eval(
             "chatgpt", false, None, 0, None, None, false
         ));
+    }
+
+    #[test]
+    fn live_updates_skip_ineligible_documents_and_only_submit_to_ready_panes() {
+        let ready = state_with("claude", "loaded", "ready", "logged_in", false);
+        let loading = state_with("claude", "creating", "unknown", "unknown", false);
+        let blocked = state_with("grok", "loaded", "ready", "blocked", false);
+        for state in [&ready, &loading, &blocked] {
+            // Generic eval rejects about:blank, SSO and unadopted Grok boots.
+            assert!(super::live_adapter_target::<()>(state, || Err("ineligible".into())).is_none());
+        }
+        assert_eq!(super::live_adapter_target(&loading, || Ok(1)), None);
+        assert_eq!(super::live_adapter_target(&blocked, || Ok(1)), None);
+        assert_eq!(super::live_adapter_target(&ready, || Ok(1)), Some(1));
     }
 
     #[test]
