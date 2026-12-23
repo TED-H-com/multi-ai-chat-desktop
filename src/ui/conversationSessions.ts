@@ -304,12 +304,13 @@ export function saveConversationSessionsWithQuotaRecovery(
       try {
         previous = JSON.parse(stored);
       } catch {
-        previous = undefined;
+        previous = stored;
       }
       if (!Array.isArray(previous)) {
-        // Keep one verbatim backup. A failed backup must leave the original
-        // key untouched, even if the failure is a quota error.
-        target.setItem(CONVERSATION_SESSIONS_STORAGE_KEY + ':corrupt', stored);
+        // Never replace a recoverable fragment with a blank or a JSON placeholder.
+        if ((typeof previous === 'string' && previous.trim()) || (isRecord(previous) && Object.keys(previous).length)) {
+          target.setItem(CONVERSATION_SESSIONS_STORAGE_KEY + ':corrupt', stored);
+        }
         previous = [];
       }
     }

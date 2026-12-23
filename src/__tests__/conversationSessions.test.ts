@@ -435,7 +435,8 @@ describe('conversation sessions', () => {
       },
     };
     const first = session('first', 10, { messages: [{ id: 'user', role: 'user', content: 'saved' }] });
-    for (const raw of ['{broken', 'null', '{}', '  "not an array"  ', '']) {
+    const fragment = '[{"messages":[{"content":"recoverable answer"}';
+    for (const raw of ['{broken', '{"unexpected":"data"}', '  "not an array"  ', fragment]) {
       data.set(key, raw);
       writes.length = 0;
       expect(loadConversationSessions(storage)).toEqual([]);
@@ -448,6 +449,23 @@ describe('conversation sessions', () => {
       expect(writes).toEqual([backup, key, key]);
       expect(data.size).toBe(2);
     }
+    for (const placeholder of ['', '  \n', 'null', 'false', 'true', '42', '""', '"  "', ' { } ']) {
+      data.set(key, placeholder);
+      writes.length = 0;
+      expect(saveConversationSessions([first], storage)).toBe(true);
+      expect(writes).toEqual([key]);
+      expect(data.get(backup)).toBe(fragment);
+      expect(loadConversationSessions(storage)).toEqual([first]);
+    }
+    data.set(key, 'null');
+    expect(saveConversationSessions([first], {
+      getItem: storage.getItem,
+      setItem: (name, value) => {
+        if (name === key) throw new Error('write failed');
+        storage.setItem(name, value);
+      },
+    })).toBe(false);
+    expect(data.get(backup)).toBe(fragment);
   });
 
   it('does not overwrite unreadable history with a fresh conversation if the backup fails', () => {
