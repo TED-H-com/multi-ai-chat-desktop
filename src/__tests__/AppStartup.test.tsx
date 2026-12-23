@@ -1,0 +1,100 @@
+import { Children, isValidElement, useEffect, useRef, useState, type ComponentProps, type ReactNode } from 'react';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import App from '../App';
+import { host } from '../host';
+import { t } from '../i18n/t';
+import { FocusPane } from '../ui/FocusPane';
+import { defaultSettings } from '../ui/settingsModel';
+
+vi.mock('react', async (importOriginal) => ({
+  ...await importOriginal<typeof import('react')>(),
+  useCallback: (fn: unknown) => fn,
+  useMemo: (fn: () => unknown) => fn(),
+  useEffect: vi.fn(),
+  useRef: vi.fn(),
+  useState: vi.fn(),
+}));
+vi.mock('../i18n/context', () => ({
+  useI18n: () => ({ t: (key: Parameters<typeof t>[0]) => t(key, 'en'), setLanguage: vi.fn(), locale: 'en' }),
+}));
+vi.mock('../bridge/pull', async (importOriginal) => ({
+  ...await importOriginal<typeof import('../bridge/pull')>(), startBridgePull: async () => vi.fn(),
+}));
+
+beforeEach(() => {
+  vi.useFakeTimers();
+  vi.stubGlobal('window', {
+    innerWidth: 1280, setTimeout, clearTimeout, setInterval, clearInterval,
+    addEventListener: vi.fn(), removeEventListener: vi.fn(),
+  });
+  vi.stubGlobal('requestAnimationFrame', vi.fn());
+  vi.stubGlobal('document', { documentElement: { classList: { toggle: vi.fn() }, style: {} } });
+  vi.spyOn(host.settings, 'get').mockResolvedValue(defaultSettings());
+  vi.spyOn(host.settings, 'set').mockResolvedValue(undefined);
+  vi.spyOn(host.connections, 'get').mockResolvedValue([]);
+  vi.spyOn(host.connections, 'onUpdate').mockResolvedValue(vi.fn());
+  vi.spyOn(host, 'onNavBlocked').mockResolvedValue(vi.fn());
+  vi.spyOn(host.adapter, 'onNotice').mockResolvedValue(vi.fn());
+  vi.spyOn(host.dev, 'log').mockResolvedValue(undefined);
+  vi.spyOn(host.sessionCheckpoint, 'load').mockResolvedValue(null);
+  vi.spyOn(host.provider, 'open').mockResolvedValue({
+    provider: 'chatgpt', webview: 'loaded', dom: 'unknown', login: 'unknown', thinking: false, lastStatusAt: 0,
+  });
+  vi.spyOn(host.provider, 'park').mockResolvedValue(undefined);
+});
+
+afterEach(() => {
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
+
+// Run mount effects once, then inspect the next render before passive effects run.
+function mountApp() {
+  const states: unknown[] = [];
+  const refs: { current: unknown }[] = [];
+  const effects: Parameters<typeof useEffect>[0][] = [];
+  const render = () => {
+    let index = 0;
+    let refIndex = 0;
+    vi.mocked(useState).mockImplementation((initial?: unknown) => {
+      const i = index++;
+      if (!(i in states)) states[i] = typeof initial === 'function' ? initial() : initial;
+      return [states[i], (next: unknown) => {
+        states[i] = typeof next === 'function' ? next(states[i]) : next;
+      }];
+    });
+    vi.mocked(useRef).mockImplementation((initial) => refs[refIndex++] ?? (refs[refIndex - 1] = { current: initial }));
+    return App();
+  };
+  vi.mocked(useEffect).mockImplementation((effect) => { effects.push(effect); });
+  render();
+  vi.mocked(useEffect).mockImplementation(() => {});
+  const cleanup = effects.map((effect) => effect());
+  return {
+    unmount: () => cleanup.forEach((fn) => fn?.()),
+    render: () => {
+      const alerts: ReactNode[] = [];
+      let focus!: ComponentProps<typeof FocusPane>;
+      function visit(node: ReactNode) {
+        if (!isValidElement<{ children?: ReactNode; role?: string }>(node)) return;
+        if (node.type === FocusPane) focus = node.props as ComponentProps<typeof FocusPane>;
+        if (node.props.role === 'alert') alerts.push(node.props.children);
+        Children.forEach(node.props.children, visit);
+      }
+      visit(render());
+      return { focus, alerts };
+    },
+  };
+}
+
+it('keeps opening an unopened provider and warns if its presentation cannot be saved', async () => {
+  vi.mocked(host.settings.set).mockRejectedValue(new Error('disk full'));
+  const app = mountApp();
+  await vi.advanceTimersByTimeAsync(0);
+  await app.render().focus.changeProviderPresentation('chatgpt', 'center');
+  expect(host.provider.open).toHaveBeenCalledWith('chatgpt', expect.anything());
+  expect(app.render().focus.centeredProvider).toBe('chatgpt');
+  expect(app.render().alerts).toContain(t('settings.saveFailed', 'en'));
+  app.unmount();
+});

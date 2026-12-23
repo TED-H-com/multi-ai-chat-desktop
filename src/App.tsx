@@ -620,13 +620,21 @@ export default function App() {
     };
   }, []);
 
+  const writeSettings = useCallback(async (settings: AppSettings) => {
+    try {
+      await host.settings.set(settings);
+    } catch {
+      setShareNotice({ kind: 'error', text: translateKey('settings.saveFailed', localeRef.current) });
+    }
+  }, []);
+
   const persistSettingsPatch = useCallback(async (patch: Partial<AppSettings>) => {
     const next = mergeSettings(settingsRef.current, patch);
     settingsRef.current = next;
     setAppSettings(next);
     setLanguage(next.language);
-    await host.settings.set(next);
-  }, [setLanguage]);
+    await writeSettings(next);
+  }, [setLanguage, writeSettings]);
 
   useEffect(() => {
     setTargetSelection((current) => {
@@ -1074,10 +1082,10 @@ export default function App() {
       setPresentation(next);
       await persistSettingsPatch({ presentation: next });
       if (presentationRef.current !== next) {
-        await host.settings.set(settingsRef.current);
+        await writeSettings(settingsRef.current);
       }
     },
-    [persistSettingsPatch],
+    [persistSettingsPatch, writeSettings],
   );
 
   const hideCenterSiblingsForTransition = useCallback(
