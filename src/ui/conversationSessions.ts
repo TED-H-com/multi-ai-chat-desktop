@@ -309,7 +309,11 @@ export function saveConversationSessionsWithQuotaRecovery(
       if (!Array.isArray(previous)) {
         // Never replace a recoverable fragment with a blank or a JSON placeholder.
         if ((typeof previous === 'string' && previous.trim()) || (isRecord(previous) && Object.keys(previous).length)) {
-          target.setItem(CONVERSATION_SESSIONS_STORAGE_KEY + ':corrupt', stored);
+          try {
+            target.setItem(CONVERSATION_SESSIONS_STORAGE_KEY + ':corrupt', stored);
+          } catch {
+            // Replacing damaged history can still succeed when duplicating it fails.
+          }
         }
         previous = [];
       }

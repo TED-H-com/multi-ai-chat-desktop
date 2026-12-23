@@ -468,22 +468,38 @@ describe('conversation sessions', () => {
     expect(data.get(backup)).toBe(fragment);
   });
 
-  it('does not overwrite unreadable history with a fresh conversation if the backup fails', () => {
-    const storage = memoryStorage('{broken');
+  it.each(['quota', 'permission'])('saves fresh messages when backing up damaged history fails (%s)', (failure) => {
+    const storage = memoryStorage('[{"content":"' + 'x'.repeat(700));
     const attempts: string[] = [];
     const limited = {
       getItem: (key: string) => storage.getItem(key),
       setItem: (key: string, value: string) => {
         attempts.push(key);
-        if (key !== CONVERSATION_SESSIONS_STORAGE_KEY) throw new DOMException('full', 'QuotaExceededError');
+        const backup = key !== CONVERSATION_SESSIONS_STORAGE_KEY;
+        if (backup && failure === 'permission') throw new Error('backup denied');
+        if (value.length + (backup ? storage.value!.length : 0) > 1000) throw new DOMException('full', 'QuotaExceededError');
         storage.setItem(key, value);
       },
     };
-    expect(saveConversationSessionsWithQuotaRecovery([session('empty', 10)], limited)).toMatchObject({
-      saved: false, reason: 'quota', evictedSessionIds: [],
+    const fresh = session('fresh', 10, { messages: [{ id: 'q', role: 'user', content: 'save me' }] });
+    expect(saveConversationSessionsWithQuotaRecovery([fresh], limited)).toEqual({
+      saved: true, sessions: [fresh], evictedSessionIds: [],
     });
-    expect(attempts).toEqual([CONVERSATION_SESSIONS_STORAGE_KEY + ':corrupt']);
-    expect(storage.value).toBe('{broken');
+    expect(attempts).toEqual([CONVERSATION_SESSIONS_STORAGE_KEY + ':corrupt', CONVERSATION_SESSIONS_STORAGE_KEY]);
+    expect(loadConversationSessions(storage)).toEqual([fresh]);
+  });
+
+  it('reports the live write error when both the backup and the save fail', () => {
+    const storage = {
+      getItem: () => '{broken',
+      setItem: (key: string) => {
+        if (key !== CONVERSATION_SESSIONS_STORAGE_KEY) throw new DOMException('full', 'QuotaExceededError');
+        throw new Error('write denied');
+      },
+    };
+    expect(saveConversationSessionsWithQuotaRecovery([session('empty', 10)], storage)).toMatchObject({
+      saved: false, reason: 'write-error', evictedSessionIds: [],
+    });
   });
 
   it('does not evict history for non-quota storage failures', () => {
