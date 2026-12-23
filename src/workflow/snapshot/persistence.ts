@@ -7,6 +7,7 @@ import { isSnapshotRedactionTier, type ExecutionSnapshot, type SnapshotRedaction
 export interface SnapshotPersistenceOptions {
   enabled?: boolean;
   tier?: SnapshotRedactionTier;
+  context?: string;
 }
 
 export async function persistSnapshotIfEnabled(
@@ -16,7 +17,7 @@ export async function persistSnapshotIfEnabled(
   if (options?.enabled !== true) return;
   const tier = isSnapshotRedactionTier(options.tier) ? options.tier : 'metadata-only';
   try {
-    const redacted = await redactSnapshot(snapshot, tier);
+    const redacted = await redactSnapshot(snapshot, tier, options.context);
     await host.snapshot.save(redacted.snapshotId, JSON.stringify(redacted));
   } catch (reason) {
     recordEventLog(eventFromSnapshotPersistenceFailure(snapshot.snapshotId, reason));

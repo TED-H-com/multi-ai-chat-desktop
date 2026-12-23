@@ -79,6 +79,7 @@ async function runPreparedWorkflow({
   const snapshotOptions = {
     enabled: snapshotPersistence,
     tier: snapshotRedactionTier,
+    context,
   };
   try {
     const appVersion = await getRuntimeAppVersion();

@@ -82,6 +82,38 @@ describe('snapshot redaction transform', () => {
     expect(snapshot).toEqual(original);
   });
 
+  it('removes overlapping provider quotes from step inputs and both checkpoint drafts while keeping edits', async () => {
+    const snapshot = buildFullLocalSnapshot();
+    const reply = 'sensitive answer';
+    const draft = 'Review: ' + reply + ' and ' + reply + ' continued';
+    const edited = draft + '\nHuman addition';
+    snapshot.steps[0].outputRef = inlineRef(reply);
+    snapshot.steps[1].outputRef = inlineRef(reply + ' continued');
+    snapshot.steps.push({ ...snapshot.steps[1], inputRef: inlineRef(edited), outputRef: inlineRef('last') });
+    snapshot.humanEdits[0].beforeRef = inlineRef(draft);
+    snapshot.humanEdits[0].afterRef = inlineRef(edited);
+    const redacted = await redactSnapshot(snapshot, 'prompt-text');
+    expect(JSON.stringify(redacted)).not.toContain(reply);
+    expect(JSON.stringify(redacted)).not.toContain('continued');
+    expect(redacted.humanEdits[0].afterRef.text).toContain('Human addition');
+    expect(redacted.steps[2].inputRef.byteLength).toBe(byteLength(redacted.steps[2].inputRef.text!));
+    expect(snapshot.steps[2].inputRef.text).toBe(edited);
+  });
+
+  it('keeps human changes if an edit splits a quoted answer', async () => {
+    const snapshot = buildFullLocalSnapshot();
+    const before = 'Quote: secret start and secret end';
+    const after = 'Quote: secret start my correction secret end';
+    snapshot.steps[0].outputRef = inlineRef('secret start and secret end');
+    snapshot.steps[1].outputRef = inlineRef('en');
+    snapshot.steps[1].inputRef = inlineRef(after);
+    snapshot.humanEdits[0].beforeRef = inlineRef(before);
+    snapshot.humanEdits[0].afterRef = inlineRef(after);
+    const redacted = await redactSnapshot(snapshot, 'prompt-text');
+    expect(JSON.stringify(redacted)).not.toContain('secret');
+    expect(redacted.humanEdits[0].afterRef.text).toContain('my correction');
+  });
+
   it('keeps all available text inline at full-local', async () => {
     const snapshot = buildFullLocalSnapshot();
     const original = structuredClone(snapshot);

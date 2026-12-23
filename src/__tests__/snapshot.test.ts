@@ -8,6 +8,8 @@ import { resetCancelState } from '../workflow/cancel';
 import { resetWorkflowRuntimeForTests, runWorkflow } from '../workflow';
 import { debateGraph, executeGraph } from '../workflow/graph';
 import { flushSessionCheckpointForTests, resetSessionCheckpointForTests } from '../workflow/sessionCheckpoint';
+import { createResponseLanguagePolicy } from '../workflow/responseLanguage';
+import { parseStoredSnapshot, planReplay } from '../workflow/snapshot/replay';
 import { resetAdapterVersionsForTests } from '../workflow/snapshot/adapterVersions';
 import { resetWorkflowStateForTests, SKIP_RESPONSE } from '../workflow/state';
 import { chooseStepTimeoutAction, resetStepTimeoutForTests } from '../workflow/stepTimeout';
@@ -383,6 +385,28 @@ describe('workflow execution snapshots', () => {
     expect(json).not.toMatch(/private question|private reply/);
     expect(getLastSnapshot()?.userQuestion).toMatchObject({ kind: 'inline', text: 'private question' });
   });
+
+  it.each(['free', 'debate', 'coding', 'consult', 'roundtable', 'brainstorm'] as const)(
+    'does not persist provider replies inside prompt-text inputs for %s',
+    async (presetId) => {
+      vi.mocked(host.provider.send).mockImplementation(async (provider) => {
+        publishBridgeMessage(done(provider, `private reply from ${provider}\nwith more details`));
+      });
+      const responseLanguagePolicy = createResponseLanguagePolicy('ja', 'de');
+      await runWorkflow({
+        text: 'private question', context: 'Claude:\nrestored reply', mode: presetId === 'brainstorm' ? 'free' : presetId,
+        presetId, responseLanguagePolicy, snapshotPersistence: true, snapshotRedactionTier: 'prompt-text',
+      });
+      const [, json] = vi.mocked(host.snapshot.save).mock.calls[0];
+      expect(json.includes('private reply')).toBe(false);
+      expect(json.includes('restored reply')).toBe(false);
+      const saved = parseStoredSnapshot(json);
+      expect(planReplay(saved)).toMatchObject({ question: 'private question', responseLanguagePolicy });
+      expect(saved.steps.every((step) => step.outputRef.kind === 'hash')).toBe(true);
+      expect(getLastSnapshot()?.steps[0].inputRef.text).toContain('restored reply');
+      if (presetId !== 'free') expect(getLastSnapshot()?.steps.slice(-1)[0]?.inputRef.text).toContain('private reply');
+    },
+  );
 
   it('persists redacted completed snapshots when explicitly enabled', async () => {
     vi.mocked(host.provider.send).mockImplementation(async (provider) => {
