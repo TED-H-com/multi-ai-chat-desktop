@@ -2353,6 +2353,63 @@ describe('injected engine input hardening', () => {
     expect(errorDone(env)).toBeUndefined();
   });
 
+  it.each(['grok', 'claude', 'gemini', 'meta'] as const)('rejects a new %s send only while a passively cancelled turn is busy', async (provider) => {
+    vi.useFakeTimers();
+    const env = createEnv({ inputKind: 'textarea' });
+    const handler = await installEngine(env);
+    dispatchAdapter(handler, { provider, thinkingDetectors: ['.thinking'] });
+    send(handler, 'first', provider);
+    await vi.advanceTimersByTimeAsync(PRE_SEND_DELAY_MS);
+    env.input.setVisibleText('');
+    env.thinking = true;
+    handler({ v: 1, action: 'CANCEL_WORKFLOW', provider });
+    for (const prompt of ['next', 'retry']) {
+      const beforeSend = env.emitted.length;
+      send(handler, prompt, provider);
+      expect(env.emitted).toHaveLength(beforeSend + 1);
+      expect(env.emitted.at(-1)).toMatchObject({
+        action: 'RESPONSE_DONE', provider, payload: `[Error: ${provider} send rejected: provider is still generating]`,
+      });
+      await vi.advanceTimersByTimeAsync(PRE_SEND_DELAY_MS);
+      expect(env.input.textContent).toBe('');
+      expect(env.sendButton?.clickCount).toBe(1);
+    }
+    env.thinking = false;
+    handler({ v: 1, action: 'CHECK_STATUS', provider });
+    // An unrelated stale detector after an observed idle sample must not block sends.
+    env.thinking = true;
+    send(handler, 'after idle', provider);
+    await vi.advanceTimersByTimeAsync(PRE_SEND_DELAY_MS);
+    expect(env.input.textContent).toBe('after idle');
+    expect(env.sendButton?.clickCount).toBe(2);
+  });
+
+  it('forgets passive cancellation on a successful Stop click only', async () => {
+    vi.useFakeTimers();
+    const env = createEnv({ inputKind: 'textarea' });
+    const handler = await installEngine(env);
+    dispatchAdapter(handler);
+    send(handler, 'first');
+    await vi.advanceTimersByTimeAsync(PRE_SEND_DELAY_MS);
+    env.input.setVisibleText('');
+    const stopButton = new FakeElement(env.document, 'button');
+    env.detectorElements.set(GROK_CHAT_STOP_BUTTON_SELECTOR, [stopButton]);
+    handler({ v: 1, action: 'CANCEL_WORKFLOW', provider: 'grok' });
+    const engine = (window as unknown as { __MAC_ENGINE__: { stop(): void } }).__MAC_ENGINE__;
+    stopButton.clickThrows = true;
+    engine.stop();
+    send(handler, 'still busy');
+    expect(errorDone(env)?.payload).toBe('[Error: grok send rejected: provider is still generating]');
+    await flushMicrotasks();
+    stopButton.clickThrows = false;
+    engine.stop();
+    expect(stopButton.clickCount).toBe(2);
+    send(handler, 'after stop');
+    await vi.advanceTimersByTimeAsync(PRE_SEND_DELAY_MS);
+    expect(env.input.textContent).toBe('after stop');
+    expect(env.sendButton?.clickCount).toBe(2);
+  });
+
   it('releases the page-side response lock when the host stops a timed-out provider', async () => {
     vi.useFakeTimers();
     const env = createEnv({ inputKind: 'textarea' });

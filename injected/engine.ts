@@ -366,6 +366,7 @@ class InactiveSendOperationError extends Error {
   let responseBaselineEls = new Set<Element>();
   let responseBaselineTextCounts = new Map<string, number>();
   let waitingForResponse = false;
+  let passivelyCancelled = false;
   let responseGeneration = 0;
   let activeResponseGeneration = 0;
   let nextSendOperation = 0;
@@ -459,6 +460,7 @@ class InactiveSendOperationError extends Error {
     }
     if (message.action === 'CANCEL_WORKFLOW' && (!adapter || !message.provider || message.provider === adapter.provider)) {
       // Timeout/Skip abandons capture only. Explicit Stop uses the separate stop() click path.
+      if (waitingForResponse) passivelyCancelled = true;
       cancelResponseWait();
       activeSendOperation = undefined;
       return;
@@ -620,7 +622,10 @@ class InactiveSendOperationError extends Error {
         const liveGrokButton =
           usesGrokLiveControls(adapter) ? queryFirstVisible([GROK_LIVE_STOP_BUTTON_SELECTOR]) : null;
         const button = liveGrokButton ?? queryFirstVisible(adapter.stopButtonSelectors ?? []);
-        (button as HTMLElement | null)?.click?.();
+        if (button && typeof (button as HTMLElement).click === 'function') {
+          (button as HTMLElement).click();
+          passivelyCancelled = false;
+        }
       }
     } catch {
       // best effort
@@ -1809,9 +1814,11 @@ class InactiveSendOperationError extends Error {
   }
 
   function providerStillGeneratingBeforeSend(providerHint?: AIProvider): boolean {
-    if (!adapter || adapter.provider !== 'chatgpt') return false;
+    if (!adapter) return false;
     if (providerHint && providerHint !== adapter.provider) return false;
-    return chatGptHasStrongActivity();
+    // Activity left by an abandoned wait could falsely confirm the new send.
+    if (passivelyCancelled && isThinking()) return true;
+    return adapter.provider === 'chatgpt' && chatGptHasStrongActivity();
   }
 
   function rejectSendWhileProviderGenerating(providerHint: AIProvider | undefined, sendOperation: number): boolean {
@@ -1868,8 +1875,10 @@ class InactiveSendOperationError extends Error {
   }
 
   function isThinking(): boolean {
-    if (hasDetector(adapter?.thinkingDetectors)) return true;
-    return Boolean(adapter && usesGrokLiveControls(adapter) && queryFirstVisible([GROK_LIVE_STOP_BUTTON_SELECTOR]));
+    const thinking = hasDetector(adapter?.thinkingDetectors)
+      || Boolean(adapter && usesGrokLiveControls(adapter) && queryFirstVisible([GROK_LIVE_STOP_BUTTON_SELECTOR]));
+    if (!thinking) passivelyCancelled = false;
+    return thinking;
   }
 
   // Response completion asks this instead of isThinking(). The split is deliberate: sendStarted()
