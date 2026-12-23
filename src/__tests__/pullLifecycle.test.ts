@@ -52,6 +52,43 @@ describe('pull lifecycle races', () => {
     vi.useRealTimers();
   });
 
+  it('acks a cancelled batch without delivering it to the next turn on the same boot', async () => {
+    const callback = deferred<string>();
+    const messages: BridgeMessage[] = [];
+    onBridgeMessage((message) => { if (message.transport === 'pull') messages.push(message); });
+    title();
+    setProviderAwaiting('chatgpt', true);
+    vi.mocked(host.provider.evalWithCallback).mockReturnValueOnce(callback.promise);
+    const oldPull = pullProvider('chatgpt');
+    setProviderAwaiting('chatgpt', false);
+    setProviderAwaiting('chatgpt', true);
+    const stale = [{ ...done(), action: 'RESPONSE_CHUNK' }, done('boot-a', 2)];
+    callback.resolve(JSON.stringify(stale));
+    await oldPull;
+    expect(messages).toEqual([]);
+    expect(host.provider.eval).toHaveBeenCalledWith('chatgpt', expect.stringContaining('ackBulk(2)'));
+
+    vi.mocked(host.provider.evalWithCallback).mockResolvedValueOnce(JSON.stringify([
+      ...stale, done('boot-a', 3), { ...done('boot-a', 4), action: 'RESPONSE_CHUNK' },
+    ]));
+    await vi.advanceTimersByTimeAsync(POLL_PULL_MS);
+    expect(messages.map((message) => message.mid)).toEqual([3]);
+    expect(host.provider.eval).toHaveBeenCalledWith('chatgpt', expect.stringContaining('ackBulk(4)'));
+  });
+
+  it('does not retry a failed peek for a cancelled turn against its replacement', async () => {
+    title();
+    setProviderAwaiting('chatgpt', true);
+    vi.mocked(host.provider.evalWithCallback).mockRejectedValueOnce(new Error('failed'));
+    const oldPull = pullProvider('chatgpt');
+    await vi.advanceTimersByTimeAsync(1);
+    setProviderAwaiting('chatgpt', false);
+    setProviderAwaiting('chatgpt', true);
+    await vi.advanceTimersByTimeAsync(999);
+    await oldPull;
+    expect(host.provider.evalWithCallback).toHaveBeenCalledTimes(1);
+  });
+
   it('keeps polling a new turn when the previous DONE acknowledgement completes late', async () => {
     const ack = deferred<void>();
     vi.mocked(host.provider.eval).mockReturnValueOnce(ack.promise);

@@ -1,9 +1,9 @@
 import type { AIProvider } from '../../shared/types';
-import { setProviderAwaiting } from '../bridge/pull';
+import { drainAbandonedResponses, setProviderAwaiting } from '../bridge/pull';
 import { host } from '../host';
 import { eventFromProviderSend } from '../diagnostics/eventLog';
 import { recordEventLog } from '../diagnostics/eventLogStore';
-import { clearInFlight, markInFlight } from './cancel';
+import { checkAborted, clearInFlight, markInFlight } from './cancel';
 import { activateTurn, reserveTurn } from './state';
 import { rejectWaiter, waitForResponse } from './waitForResponse';
 
@@ -12,6 +12,11 @@ export function reserveProviderTurn(provider: AIProvider): number {
 }
 
 export async function sendAndWait(provider: AIProvider, text: string, reservedTurn?: number): Promise<{ response: string; turn: number }> {
+  const drain = drainAbandonedResponses(provider);
+  if (drain) {
+    await drain;
+    checkAborted();
+  }
   const turn = reservedTurn ?? reserveTurn(provider);
   const responsePromise = waitForResponse(provider, turn);
   activateTurn(provider, turn);

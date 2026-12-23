@@ -1,6 +1,7 @@
 import { POLL_PULL_MS } from '../../shared/constants';
 import type { AIProvider, BridgeMessage } from '../../shared/types';
 import { host } from '../host';
+import { ProviderPageReloadedError } from '../workflow/providerResponse';
 import { publishBridgeMessage } from './bus';
 
 export const DONE_WATCHDOG_MS = 5000;
@@ -9,6 +10,7 @@ export const AWAITING_ABSOLUTE_MAX_MS = 60 * 60 * 1000;
 
 const lastConsumed = new Map<string, { bootId: string; mid: number }>();
 const pending = new Set<AIProvider>();
+const abandoned = new Set<AIProvider>();
 const degraded = new Set<AIProvider>();
 const pollTimers = new Map<AIProvider, ReturnType<typeof globalThis.setInterval>>();
 const pullInflight = new Map<AIProvider, { promise: Promise<void>; force: boolean }>();
@@ -79,7 +81,10 @@ export function handleTitleMessage(message: BridgeMessage): void {
       lastSeenBoot.set(message.provider, message.bootId);
       lastConsumed.delete(message.provider);
       recoverProvider(message.provider);
-      if (rotated) notifyProviderBootRotation(message.provider);
+      if (rotated) {
+        abandoned.delete(message.provider);
+        notifyProviderBootRotation(message.provider);
+      }
     }
   }
   publish(message);
@@ -114,6 +119,21 @@ export function resetProviderBootState(provider: AIProvider): void {
   activeBoot.delete(provider);
   lastConsumed.delete(provider);
   recoverProvider(provider);
+}
+
+export function abandonProviderResponse(provider: AIProvider): void {
+  abandoned.add(provider);
+  setProviderAwaiting(provider, false);
+}
+
+// A stopped page can still have unacknowledged replies, including batches beyond
+// the first 1 MB. Drain before registering a replacement, even on legacy pages.
+export function drainAbandonedResponses(provider: AIProvider): Promise<void> | undefined {
+  if (!abandoned.has(provider)) return;
+  return pullProviderInner(provider, { force: true, drainAfter: 0 }).then(() => {
+    abandoned.delete(provider);
+    recoverProvider(provider);
+  });
 }
 
 export function setProviderAwaiting(provider: AIProvider, awaiting: boolean): void {
@@ -162,11 +182,12 @@ function clearDoneWatchdog(provider: AIProvider): void {
 
 export async function pullProvider(provider: AIProvider, options: { force?: boolean } = {}): Promise<void> {
   if (degraded.has(provider) && !options.force) return;
+  const turn = awaitingEpoch.get(provider);
   const existing = pullInflight.get(provider);
   if (existing) {
     if (!options.force || existing.force) return existing.promise;
     await existing.promise;
-    if (!pending.has(provider)) return;
+    if (!pending.has(provider) || awaitingEpoch.get(provider) !== turn) return;
     return pullProvider(provider, options);
   }
   const started = pullProviderInner(provider, options).finally(() => {
@@ -176,14 +197,19 @@ export async function pullProvider(provider: AIProvider, options: { force?: bool
   return started;
 }
 
-async function pullProviderInner(provider: AIProvider, options: { force?: boolean }): Promise<void> {
+async function pullProviderInner(provider: AIProvider, options: { force?: boolean; drainAfter?: number }): Promise<void> {
   if (degraded.has(provider) && !options.force) return;
   const epoch = bootEpoch.get(provider);
+  const turn = awaitingEpoch.get(provider);
   const batch = await pullWithRetry(provider);
   // A callback from a closed/reloaded document cannot change the new document's state.
-  if (bootEpoch.get(provider) !== epoch) return;
+  if (bootEpoch.get(provider) !== epoch) {
+    if (options.drainAfter !== undefined) throw new ProviderPageReloadedError(provider);
+    return;
+  }
   if (!batch) {
-    markDegraded(provider, 'pull_failed');
+    if (turn === awaitingEpoch.get(provider)) markDegraded(provider, 'pull_failed');
+    if (options.drainAfter !== undefined) throw new Error('bridge degraded');
     return;
   }
   let maxMid = 0;
@@ -201,8 +227,13 @@ async function pullProviderInner(provider: AIProvider, options: { force?: boolea
     const current = lastConsumed.get(provider);
     if (current && message.mid <= current.mid) continue;
     lastConsumed.set(provider, { bootId: message.bootId, mid: message.mid });
+    // Consume and ACK stale responses without publishing them to either UI or waiter.
+    if (message.action !== 'REPORT_BROKEN' && (
+      options.drainAfter !== undefined || turn !== awaitingEpoch.get(provider) ||
+      (turn !== undefined && !pending.has(provider))
+    )) continue;
     // Complete this turn before publishing: subscribers may immediately start another turn.
-    if (message.action === 'RESPONSE_DONE') setProviderAwaiting(provider, false);
+    if (message.action === 'RESPONSE_DONE' && pending.has(provider)) setProviderAwaiting(provider, false);
     publish({ ...message, provider, transport: 'pull' });
   }
   if (maxMid > 0 && bootEpoch.get(provider) === epoch) {
@@ -211,6 +242,14 @@ async function pullProviderInner(provider: AIProvider, options: { force?: boolea
       await host.provider.eval(provider, `window.__MAC_BRIDGE__ && window.__MAC_BRIDGE__.bootId === ${JSON.stringify(providerBoot)} && window.__MAC_BRIDGE__.ackBulk(${maxMid});`);
     } catch {
       // Keep the consumption high-water mark. The next pull retries ACK without redelivery.
+    }
+    if (options.drainAfter !== undefined) {
+      if (bootEpoch.get(provider) !== epoch) throw new ProviderPageReloadedError(provider);
+      if (maxMid <= options.drainAfter) {
+        markDegraded(provider, 'pull_failed');
+        throw new Error('bridge degraded');
+      }
+      return pullProviderInner(provider, { ...options, drainAfter: maxMid });
     }
   }
 }
@@ -275,7 +314,9 @@ function publish(message: BridgeMessage): void {
 }
 
 export async function pullWithRetry(provider: AIProvider): Promise<BridgeMessage[] | null> {
+  const turn = awaitingEpoch.get(provider);
   for (let attempt = 0; attempt < 2; attempt += 1) {
+    if (turn !== awaitingEpoch.get(provider)) return null;
     try {
       const raw = await host.provider.evalWithCallback(
         provider,
@@ -303,6 +344,7 @@ function sleep(ms: number): Promise<void> {
 export function resetBridgePullForTests(): void {
   lastConsumed.clear();
   pending.clear();
+  abandoned.clear();
   degraded.clear();
   activeBoot.clear();
   bootEpoch.clear();

@@ -850,6 +850,31 @@ describe('workflow engine', () => {
     expect(hasWaiter('gemini', 1)).toBe(false);
   });
 
+  it('discards queued replies before a stopped provider is reused on the same page', async () => {
+    const replies: unknown[] = [];
+    onBridgeMessage((message) => { if (message.transport === 'pull') replies.push(message.payload); });
+    handleTitleMessage({ v: 1, provider: 'claude', action: 'STATUS_REPORT', bootId: 'same', transport: 'title' });
+    const first = runWorkflow({ mode: 'free', targets: ['claude'], text: 'old' });
+    await vi.advanceTimersByTimeAsync(0);
+    publishBridgeMessage({ v: 1, action: 'CANCEL_WORKFLOW', transport: 'local' });
+    await first;
+
+    const batch = (mid: number, text: string) => JSON.stringify([{ ...done('claude', text), bootId: 'same', mid }]);
+    vi.mocked(host.provider.evalWithCallback)
+      .mockResolvedValueOnce(batch(1, 'old answer'))
+      .mockResolvedValueOnce('[]');
+    const second = runWorkflow({ mode: 'free', targets: ['claude'], text: 'new' });
+    await vi.advanceTimersByTimeAsync(POLL_PULL_MS);
+    expect(host.provider.send).toHaveBeenCalledTimes(2);
+    expect(replies).toEqual([]);
+    expect(hasWaiter('claude', 1)).toBe(true);
+    vi.mocked(host.provider.evalWithCallback).mockResolvedValueOnce(batch(2, 'new answer'));
+    await pullProvider('claude');
+    await second;
+    expect(replies).toEqual(['new answer']);
+    expect(getLastSnapshot()?.steps[0].outputRef.text).toBe('new answer');
+  });
+
   it('CANCEL_WORKFLOW stop-clicks in-flight providers, rejects waiters, and stops after cancellation', async () => {
     const seen: BridgeMessage[] = [];
     const unsubscribe = onBridgeMessage((message) => seen.push(message));
