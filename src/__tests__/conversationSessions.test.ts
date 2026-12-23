@@ -251,7 +251,20 @@ describe('conversation sessions', () => {
     expect(JSON.parse(storage.value ?? '[]')).toHaveLength(MAX_CONVERSATION_SESSIONS);
   });
 
-  it('keeps the last good history when the complete update exceeds quota', () => {
+  it('saves a full final answer beyond the old per-session cap, with or without a prior partial', () => {
+    const partial = { id: 'reply', role: 'ai' as const, content: 'x'.repeat(2 * 1024 * 1024 - 500), final: false };
+    const prior = session('active', 10, { messages: [partial] });
+    const complete = session('active', 20, {
+      messages: [{ ...partial, content: partial.content + 'y'.repeat(600), final: true }],
+    });
+    for (const initial of [JSON.stringify([prior]), null]) {
+      const storage = memoryStorage(initial);
+      expect(saveConversationSessionsWithQuotaRecovery([complete], storage).saved).toBe(true);
+      expect(loadConversationSessions(storage)).toEqual([complete]);
+    }
+  });
+
+  it('evicts oldest first only after a full write hits quota and pins the active id', () => {
     const storage = memoryStorage();
     const sessions = [session('newest', 30), session('middle', 20), session('oldest', 10)];
     const twoSessionLength = JSON.stringify(normalizeConversationSessions(sessions.slice(0, 2))).length;
@@ -265,12 +278,36 @@ describe('conversation sessions', () => {
 
     expect(saveConversationSessions(sessions.slice(1), quotaStorage)).toBe(true);
     expect(saveConversationSessionsWithQuotaRecovery(sessions, quotaStorage)).toEqual({
-      saved: false,
-      sessions,
-      evictedSessionIds: [],
+      saved: true,
+      sessions: sessions.slice(0, 2),
+      evictedSessionIds: ['oldest'],
       reason: 'quota',
     });
-    expect(loadConversationSessions(storage).map((entry) => entry.id)).toEqual(['middle', 'oldest']);
+    expect(loadConversationSessions(storage)).toEqual(sessions.slice(0, 2));
+    expect(saveConversationSessionsWithQuotaRecovery(sessions, quotaStorage, 'oldest')).toEqual({
+      saved: true,
+      sessions: [sessions[0], sessions[2]],
+      evictedSessionIds: ['middle'],
+      reason: 'quota',
+    });
+    expect(loadConversationSessions(storage)).toEqual([sessions[0], sessions[2]]);
+  });
+
+  it('preserves the last good history and the full in-memory answer when even the active session cannot fit', () => {
+    const original = [session('active', 20), session('older', 10)];
+    const storage = memoryStorage(JSON.stringify(original));
+    const next = [session('active', 30, { messages: [{ id: 'reply', role: 'ai', content: 'x'.repeat(1024) }] }), original[1]];
+    const limited = {
+      getItem: () => storage.value,
+      setItem: (key: string, value: string) => {
+        if (value.length > 512) throw new DOMException('full', 'QuotaExceededError');
+        storage.setItem(key, value);
+      },
+    };
+    expect(saveConversationSessionsWithQuotaRecovery(next, limited)).toEqual({
+      saved: false, sessions: next, evictedSessionIds: [], reason: 'quota',
+    });
+    expect(loadConversationSessions(storage)).toEqual(original);
   });
 
   it('preserves other sessions and the last good copy after starting over with an oversized chat', () => {
@@ -280,7 +317,14 @@ describe('conversation sessions', () => {
     const { sessions, active } = beginNewConversationSession({
       sessions: original, activeSessionId: 'active', messages, mode: 'free', now: 30,
     });
-    const result = saveConversationSessionsWithQuotaRecovery(sessions, storage);
+    const limited = {
+      getItem: () => storage.value,
+      setItem: (key: string, value: string) => {
+        if (value.length > 512) throw new DOMException('full', 'QuotaExceededError');
+        storage.setItem(key, value);
+      },
+    };
+    const result = saveConversationSessionsWithQuotaRecovery(sessions, limited, active.id);
     expect(result.saved).toBe(false);
     expect(result.sessions).toEqual(sessions);
     expect(result.evictedSessionIds).toEqual([]);

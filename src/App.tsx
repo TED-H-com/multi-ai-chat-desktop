@@ -177,8 +177,8 @@ function conversationMessages(messages: readonly Bubble[]): ConversationSessionM
   }));
 }
 
-function persistConversationSessions(sessions: readonly ConversationSession[]) {
-  const result = saveConversationSessionsWithQuotaRecovery(sessions);
+function persistConversationSessions(sessions: readonly ConversationSession[], activeSessionId: string) {
+  const result = saveConversationSessionsWithQuotaRecovery(sessions, undefined, activeSessionId);
   if (!result.saved) {
     recordEventLog({
       kind: 'workflow-error',
@@ -515,7 +515,7 @@ export default function App() {
         messages: storedMessages,
       });
       // A page closing may never run another React state updater.
-      setSessions(persistConversationSessions(next));
+      setSessions(persistConversationSessions(next, activeSessionId));
     };
     pendingConversationSave.current = flush;
     const timer = window.setTimeout(flush, 300);
@@ -1723,7 +1723,7 @@ export default function App() {
       now,
     });
     pendingConversationSave.current = undefined; // The transition already archives the outgoing turn.
-    setSessions(persistConversationSessions(transition.sessions));
+    setSessions(persistConversationSessions(transition.sessions, transition.active.id));
     setActiveSessionId(transition.active.id);
     replayContextSessionRef.current = undefined;
     setMessages([]);
@@ -1769,14 +1769,14 @@ export default function App() {
       if (isProcessing) return;
       const remaining = removeConversationSession(sessions, session.id);
       if (session.id !== activeSessionId) {
-        setSessions(persistConversationSessions(remaining));
+        setSessions(persistConversationSessions(remaining, activeSessionId));
         return;
       }
 
       pendingConversationSave.current = undefined; // Do not restore the deleted conversation.
       const nextActive = remaining[0] ?? createConversationSession();
       const next = upsertConversationSession(remaining, nextActive);
-      setSessions(persistConversationSessions(next));
+      setSessions(persistConversationSessions(next, nextActive.id));
       selectConversationSession(nextActive);
     },
     [activeSessionId, isProcessing, selectConversationSession, sessions],

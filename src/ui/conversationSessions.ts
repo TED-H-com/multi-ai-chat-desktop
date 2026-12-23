@@ -3,8 +3,6 @@ import { createUniqueSuffix } from './uniqueId';
 
 export const CONVERSATION_SESSIONS_STORAGE_KEY = 'multi-ai-chat:conversation-sessions:v1';
 export const MAX_CONVERSATION_SESSIONS = 30;
-// Bound new writes in UTF-16 code units. Older, larger v1 records remain readable.
-const MAX_STORED_SESSION_LENGTH = 2 * 1024 * 1024;
 export const MAX_CONVERSATION_SESSION_TITLE_LENGTH = 48;
 export const DEFAULT_CONVERSATION_SESSION_TITLE = 'New conversation';
 
@@ -283,6 +281,7 @@ export function saveConversationSessions(
 export function saveConversationSessionsWithQuotaRecovery(
   sessions: readonly ConversationSession[],
   storage?: ConversationSessionStorage,
+  activeSessionId?: string,
 ): ConversationSessionSaveResult {
   const normalized = normalizeConversationSessions(sessions);
   const target = storage ?? defaultStorage();
@@ -297,24 +296,43 @@ export function saveConversationSessionsWithQuotaRecovery(
       return { saved: false, sessions: normalized, evictedSessionIds: [], reason: 'write-error' };
     }
 
-    let oversized = false;
-    const candidate: ConversationSession[] = [];
-    for (const session of normalized) {
-      if (session.messages.reduce((size, message) => size + message.content.length, 0) <= MAX_STORED_SESSION_LENGTH
-        && JSON.stringify(session).length <= MAX_STORED_SESSION_LENGTH) {
-        candidate.push(session);
-        continue;
+    const pinned = activeSessionId ?? normalized[0]?.id;
+    const evictedSessionIds: string[] = [];
+    const unsaved = new Set<string>();
+    let priorSessions: ConversationSession[] | undefined;
+    let available = normalized;
+    let candidate = available;
+    for (;;) {
+      try {
+        target.setItem(CONVERSATION_SESSIONS_STORAGE_KEY, JSON.stringify(candidate));
+        return {
+          saved: unsaved.size === 0,
+          sessions: normalized.filter(({ id }) => !evictedSessionIds.includes(id) || unsaved.has(id)),
+          evictedSessionIds,
+          ...(unsaved.size || evictedSessionIds.length ? { reason: 'quota' as const } : {}),
+        };
+      } catch (error) {
+        if (!isQuotaExceededError(error)) throw error;
+        const oldest = [...candidate].reverse().find(({ id }) => id !== pinned);
+        // Even the active session alone failed. Atomic setItem left the last good history intact.
+        if (!oldest || candidate.length === 1) throw error;
+        priorSessions ??= normalizeConversationSessions(previous);
+        const prior = priorSessions.find(({ id }) => id === oldest.id);
+        if (!unsaved.has(oldest.id) && (prior
+          ? sessionContentChanged(prior, oldest.messages, oldest.mode, oldest.presetId)
+          : oldest.messages.length > 0)) {
+          // A just-archived answer cannot fit even without older sessions.
+          // Keep it in memory for export and retry the other records with its last good copy.
+          unsaved.add(oldest.id);
+          available = available.flatMap((entry) => entry.id !== oldest.id ? [entry] : prior ? [prior] : []);
+          candidate = available;
+          evictedSessionIds.length = 0;
+        } else {
+          evictedSessionIds.push(oldest.id);
+          candidate = candidate.filter(({ id }) => id !== oldest.id);
+        }
       }
-
-      const prior = normalizeConversationSessions(previous).find((entry) => entry.id === session.id);
-      if (prior) candidate.push(prior);
-      if (!prior || prior.updatedAt !== session.updatedAt || prior.title !== session.title
-        || sessionContentChanged(prior, session.messages, session.mode, session.presetId)) oversized = true;
     }
-
-    // setItem is atomic. Retrying with fewer records can erase the whole history.
-    target.setItem(CONVERSATION_SESSIONS_STORAGE_KEY, JSON.stringify(candidate));
-    return { saved: !oversized, sessions: normalized, evictedSessionIds: [], ...(oversized ? { reason: 'quota' as const } : {}) };
   } catch (error) {
     return { saved: false, sessions: normalized, evictedSessionIds: [], reason: isQuotaExceededError(error) ? 'quota' : 'write-error' };
   }
