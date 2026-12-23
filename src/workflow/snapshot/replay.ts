@@ -9,6 +9,7 @@ import type { PreflightResult } from '../preflight';
 import { beginWorkflowRun } from '../index';
 import { checkAborted } from '../cancel';
 import { responseLanguagePolicyFromPrompt, type ResponseLanguagePolicy } from '../responseLanguage';
+import { sha256Hex, type SessionCheckpoint } from '../sessionCheckpoint';
 import { isSendable } from '../sendability';
 import { getLastSnapshot } from './recorder';
 import type { ExecutionSnapshot, RedactedValueRef } from './types';
@@ -30,6 +31,7 @@ export type ReplayBlockReason =
   | 'unknown-graph'
   | 'graph-version-mismatch'
   | 'question-required'
+  | 'checkpoint-mismatch'
   | 'busy'
   | 'missing-recipients'
   | 'preflight'
@@ -63,7 +65,7 @@ interface ReplayOptions {
   activeProviders?: readonly AIProvider[];
 }
 
-type ReplayInput = { snapshotId: string; question?: string } | { snapshot: ExecutionSnapshot; question?: string };
+type ReplayInput = { snapshotId: string; question?: string; checkpoint?: SessionCheckpoint } | { snapshot: ExecutionSnapshot; question?: string };
 
 const RESPONSE_LANGUAGE_POLICY_GRAPH_VERSION = 2;
 
@@ -157,6 +159,12 @@ async function replayPreparedSnapshot(input: ReplayInput, options: ReplayOptions
   const snapshot = await replayInputSnapshot(input);
   if (!snapshot) return { ok: false, blocked: 'not-found' };
 
+  if ('snapshotId' in input && input.checkpoint) {
+    if (input.snapshotId !== snapshot.snapshotId || !await matchesCheckpoint(snapshot, input.checkpoint, input.question)) {
+      return { ok: false, blocked: 'checkpoint-mismatch' };
+    }
+  }
+
   const plan = planReplay(snapshot, { replayWithCurrentGraph: options.replayWithCurrentGraph });
   if (plan.blocked) return { ok: false, blocked: plan.blocked, detail: plan.detail };
 
@@ -198,6 +206,26 @@ async function replayPreparedSnapshot(input: ReplayInput, options: ReplayOptions
   } finally {
     options.onReplaySettled?.();
   }
+}
+
+export async function matchesCheckpoint(
+  snapshot: ExecutionSnapshot,
+  checkpoint: SessionCheckpoint,
+  question?: string,
+): Promise<boolean> {
+  if (snapshot.graphId !== checkpoint.graphId || snapshot.graphVersion !== checkpoint.graphVersion) return false;
+  if (!/^[a-f0-9]{64}$/.test(checkpoint.questionHash)) return false;
+  // The executor starts the checkpoint just before recording the snapshot and
+  // writes the completed snapshot only after the final checkpoint update.
+  const created = Date.parse(snapshot.createdAt);
+  const updated = Date.parse(checkpoint.updatedAt);
+  if (!(Date.parse(checkpoint.startedAt) <= created && created <= updated)) return false;
+  if (snapshot.completedAt !== undefined && !(Date.parse(snapshot.completedAt) >= updated)) return false;
+  const ref = snapshot.userQuestion;
+  if (ref.truncated) return false;
+  const hash = ref.kind === 'hash' ? ref.sha256
+    : ref.kind === 'inline' && ref.text ? await sha256Hex(ref.text) : undefined;
+  return hash === checkpoint.questionHash && (question === undefined || await sha256Hex(question) === hash);
 }
 
 async function replayInputSnapshot(input: ReplayInput): Promise<ExecutionSnapshot | undefined> {

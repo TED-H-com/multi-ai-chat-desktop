@@ -330,6 +330,7 @@ export const I18N_KEYS = [
   'replay.aliasedRoles',
   'replay.missingRecipients',
   'replay.busy',
+  'sessionCheckpoint.noMatch',
   'replay.snapshotNotFound',
   'replay.snapshotGraphUnavailable',
   'replay.blocked',

@@ -352,6 +352,7 @@ export const ja: Record<I18nKey, string> = {
   'replay.aliasedRoles': '同じプロバイダーを使うロール：',
   'replay.missingRecipients': 'このスナップショットには送信先が記録されていません。プロバイダーを選んで新しく実行してください。',
   'replay.busy': '現在のワークフローが終了してから再実行してください。',
+  'sessionCheckpoint.noMatch': 'この実行のスナップショットと質問を確認できないため、再実行できません。',
   'replay.snapshotNotFound': 'スナップショットが見つかりません。',
   'replay.snapshotGraphUnavailable': 'スナップショットのグラフを利用できません',
   'replay.blocked': '再実行がブロックされました：',

@@ -1634,6 +1634,7 @@ export default function App() {
       kind: 'stored',
       snapshotId: sessionCheckpointNotice.replaySnapshot.id,
       info: sessionCheckpointNotice.replaySnapshot,
+      checkpoint: sessionCheckpointNotice.checkpoint,
     };
     setReplayDrawerOpen(true);
     setSessionCheckpointReplayBusy(true);

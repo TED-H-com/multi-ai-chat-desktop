@@ -14,7 +14,7 @@ import { resetCancelState } from '../workflow/cancel';
 import { executeGraph, workflowGraphs } from '../workflow/graph';
 import { resetWorkflowRuntimeForTests } from '../workflow/runtime';
 import { createResponseLanguagePolicy, prependResponseLanguagePolicy } from '../workflow/responseLanguage';
-import { flushSessionCheckpointForTests, resetSessionCheckpointForTests } from '../workflow/sessionCheckpoint';
+import { sha256Hex, flushSessionCheckpointForTests, resetSessionCheckpointForTests } from '../workflow/sessionCheckpoint';
 import { getCurrentSnapshot, getLastSnapshot, resetSnapshotRecorderForTests } from '../workflow/snapshot/recorder';
 import {
   parseStoredSnapshot,
@@ -675,6 +675,22 @@ describe('snapshot replay', () => {
     await expect(first).resolves.toMatchObject({ blocked: 'not-found' });
     expect(second).toEqual({ ok: false, blocked: 'busy' });
     await expect(replaySnapshot({ snapshot: buildSnapshot() })).resolves.toMatchObject({ ok: true });
+  });
+
+  it('rechecks recovered snapshots and any retyped question immediately before replay', async () => {
+    const snapshot = buildSnapshot();
+    const checkpoint = {
+      graphId: snapshot.graphId, graphVersion: snapshot.graphVersion, mode: 'debate' as const,
+      questionHash: await sha256Hex('B'), stepIndex: 1, startedAt: snapshot.createdAt, updatedAt: snapshot.completedAt!,
+    };
+    vi.mocked(host.snapshot.load).mockResolvedValueOnce(JSON.stringify(snapshot)).mockResolvedValue(JSON.stringify({
+      ...snapshot, redactionTier: 'hashes', userQuestion: hashRef(checkpoint.questionHash),
+    }));
+    const input = { snapshotId: snapshot.snapshotId, checkpoint };
+    await expect(replaySnapshot(input)).resolves.toMatchObject({ blocked: 'checkpoint-mismatch' });
+    await expect(replaySnapshot({ ...input, question: 'A' })).resolves.toMatchObject({ blocked: 'checkpoint-mismatch' });
+    expect(host.provider.send).not.toHaveBeenCalled();
+    await expect(replaySnapshot({ ...input, question: 'B' })).resolves.toMatchObject({ ok: true });
   });
 
   it('honors CANCEL_WORKFLOW during replay before any prior workflow run', async () => {

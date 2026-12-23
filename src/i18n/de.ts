@@ -352,6 +352,7 @@ export const de: Record<I18nKey, string> = {
   'replay.aliasedRoles': 'Mehrfach belegte Rollen:',
   'replay.missingRecipients': 'Dieser Snapshot enthält keine Empfänger. Wähle die Anbieter aus und starte einen neuen Lauf.',
   'replay.busy': 'Warte vor der Wiederholung, bis der aktuelle Workflow abgeschlossen ist.',
+  'sessionCheckpoint.noMatch': 'Wiederholung nicht möglich. Snapshot und Frage konnten diesem Lauf nicht eindeutig zugeordnet werden.',
   'replay.snapshotNotFound': 'Snapshot nicht gefunden.',
   'replay.snapshotGraphUnavailable': 'Snapshot-Graph ist nicht verfügbar',
   'replay.blocked': 'Wiederholung blockiert:',

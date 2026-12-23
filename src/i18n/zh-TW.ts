@@ -339,6 +339,7 @@ export const zhTW: Record<I18nKey, string> = {
   'replay.aliasedRoles': '重複角色：',
   'replay.missingRecipients': '此快照未記錄接收者。請選擇供應商並重新執行。',
   'replay.busy': '請等目前的工作流程結束後再重播。',
+  'sessionCheckpoint.noMatch': '無法確認快照與問題是否屬於此次執行，因此無法重播。',
   'replay.snapshotNotFound': '找不到 snapshot。',
   'replay.snapshotGraphUnavailable': 'Snapshot graph 不可用',
   'replay.blocked': '重播被阻擋：',

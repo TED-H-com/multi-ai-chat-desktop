@@ -13,12 +13,13 @@ import {
   type ReplayPlan,
   type ReplayResult,
 } from '../workflow/snapshot/replay';
+import type { SessionCheckpoint } from '../workflow/sessionCheckpoint';
 import type { ExecutionSnapshot } from '../workflow/snapshot/types';
 import type { ResponseLanguagePolicy } from '../workflow/responseLanguage';
 
 export type ReplaySource =
   | { kind: 'last'; snapshot: ExecutionSnapshot }
-  | { kind: 'stored'; snapshotId: string; info?: StoredSnapshotInfo };
+  | { kind: 'stored'; snapshotId: string; info?: StoredSnapshotInfo; checkpoint?: SessionCheckpoint };
 
 interface ReplayRunOptions {
   question?: string;
@@ -412,6 +413,10 @@ export class ReplayPanel extends Component<ReplayPanelProps, ReplayPanelState> {
       );
     }
 
+    if (block.reason === 'checkpoint-mismatch') {
+      return <div role="alert" className="mt-3 text-xs text-red-800 dark:text-red-200">{this.t('sessionCheckpoint.noMatch')}</div>;
+    }
+
     if (block.reason === 'busy') {
       return <div role="alert" className="mt-3 text-xs text-red-800 dark:text-red-200">{this.t('replay.busy')}</div>;
     }
@@ -450,7 +455,7 @@ export class ReplayPanel extends Component<ReplayPanelProps, ReplayPanelState> {
 
   private inputForSource(source: ReplaySource, question?: string): Parameters<typeof replaySnapshot>[0] {
     if (source.kind === 'last') return question ? { snapshot: source.snapshot, question } : { snapshot: source.snapshot };
-    return question ? { snapshotId: source.snapshotId, question } : { snapshotId: source.snapshotId };
+    return { snapshotId: source.snapshotId, checkpoint: source.checkpoint, question };
   }
 
   private showBlockedResult(source: ReplaySource, result: Extract<ReplayResult, { ok: false }>): void {

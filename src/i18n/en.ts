@@ -350,6 +350,7 @@ export const en: Record<I18nKey, string> = {
   'replay.aliasedRoles': 'Aliased roles:',
   'replay.missingRecipients': 'This snapshot has no recorded recipients. Select providers and start a new run.',
   'replay.busy': 'Wait for the current workflow to finish before replaying.',
+  'sessionCheckpoint.noMatch': 'Replay unavailable. The snapshot and question could not be verified for this run.',
   'replay.snapshotNotFound': 'Snapshot not found.',
   'replay.snapshotGraphUnavailable': 'Snapshot graph is not available',
   'replay.blocked': 'Replay blocked:',
