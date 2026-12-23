@@ -376,9 +376,49 @@ describe('conversation sessions', () => {
     expect(loadConversationSessions(storage)).toEqual(next);
   });
 
-  it('does not overwrite unreadable history with a fresh conversation', () => {
+  it('backs up the newest unreadable value before saving and supports later saves after a restart', () => {
+    const key = CONVERSATION_SESSIONS_STORAGE_KEY;
+    const backup = key + ':corrupt';
+    const data = new Map<string, string>();
+    const writes: string[] = [];
+    const storage = {
+      getItem: (name: string) => data.get(name) ?? null,
+      setItem: (name: string, value: string) => {
+        writes.push(name);
+        data.set(name, value);
+      },
+    };
+    const first = session('first', 10, { messages: [{ id: 'user', role: 'user', content: 'saved' }] });
+    for (const raw of ['{broken', 'null', '{}', '  "not an array"  ', '']) {
+      data.set(key, raw);
+      writes.length = 0;
+      expect(loadConversationSessions(storage)).toEqual([]);
+      expect(saveConversationSessions([first], storage)).toBe(true);
+      expect(writes).toEqual([backup, key]);
+      expect(data.get(backup)).toBe(raw);
+      const next = [session('next', 20), ...loadConversationSessions(storage)];
+      expect(saveConversationSessions(next, storage)).toBe(true);
+      expect(loadConversationSessions(storage)).toEqual([session('next', 20), first]);
+      expect(writes).toEqual([backup, key, key]);
+      expect(data.size).toBe(2);
+    }
+  });
+
+  it('does not overwrite unreadable history with a fresh conversation if the backup fails', () => {
     const storage = memoryStorage('{broken');
-    expect(saveConversationSessionsWithQuotaRecovery([session('empty', 10)], storage).saved).toBe(false);
+    const attempts: string[] = [];
+    const limited = {
+      getItem: (key: string) => storage.getItem(key),
+      setItem: (key: string, value: string) => {
+        attempts.push(key);
+        if (key !== CONVERSATION_SESSIONS_STORAGE_KEY) throw new DOMException('full', 'QuotaExceededError');
+        storage.setItem(key, value);
+      },
+    };
+    expect(saveConversationSessionsWithQuotaRecovery([session('empty', 10)], limited)).toMatchObject({
+      saved: false, reason: 'quota', evictedSessionIds: [],
+    });
+    expect(attempts).toEqual([CONVERSATION_SESSIONS_STORAGE_KEY + ':corrupt']);
     expect(storage.value).toBe('{broken');
   });
 

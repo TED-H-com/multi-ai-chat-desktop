@@ -297,9 +297,19 @@ export function saveConversationSessionsWithQuotaRecovery(
 
   try {
     const stored = target.getItem(CONVERSATION_SESSIONS_STORAGE_KEY);
-    const previous: unknown = stored === null ? [] : JSON.parse(stored);
-    if (!Array.isArray(previous)) {
-      return { saved: false, sessions: normalized, evictedSessionIds: [], reason: 'write-error' };
+    let previous: unknown = [];
+    if (stored !== null) {
+      try {
+        previous = JSON.parse(stored);
+      } catch {
+        previous = undefined;
+      }
+      if (!Array.isArray(previous)) {
+        // Keep one verbatim backup. A failed backup must leave the original
+        // key untouched, even if the failure is a quota error.
+        target.setItem(CONVERSATION_SESSIONS_STORAGE_KEY + ':corrupt', stored);
+        previous = [];
+      }
     }
 
     const pinned = activeSessionId ?? normalized[0]?.id;
