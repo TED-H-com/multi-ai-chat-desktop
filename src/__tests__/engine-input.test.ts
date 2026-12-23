@@ -665,16 +665,17 @@ describe('injected engine input hardening', () => {
     const live = new ReplyElement(env.document, 'div');
     live.setAttribute('data-streaming-state', 'STREAMING');
     row.appendChild(live);
-    for (const kind of ['empty', 'invisible', 'hidden', 'hidden-label']) {
+    for (const kind of ['empty', 'invisible', 'hidden', 'hidden-label', 'unrendered-label']) {
       const status = new ReplyElement(env.document, 'div', kind === 'empty' ? '  ' : 'Thinking…');
       status.setAttribute('data-testid', 'thinking-status');
       status.setAttribute('data-streaming-state', 'STREAMING');
       if (kind === 'invisible') Object.assign(status, { getClientRects: () => [] });
       if (kind === 'hidden') status.setAttribute('class', 'hidden');
-      if (kind === 'hidden-label') {
+      if (kind.endsWith('-label')) {
         // The wrapper keeps its box, but the page no longer shows its label.
         const label = new ReplyElement(env.document, 'span', 'Thinking…');
-        label.setAttribute('hidden', '');
+        if (kind === 'hidden-label') label.setAttribute('hidden', '');
+        else Object.assign(label, { getClientRects: () => [] });
         status.appendChild(label);
       }
       row.appendChild(status);
@@ -832,6 +833,37 @@ describe('injected engine input hardening', () => {
     if (phase === 'thinking') placeholder.remove();
     body.appendChild(new FakeImageElement(env.document, 'Beach'));
     await vi.advanceTimersByTimeAsync(300);
+    expect(env.emitted.filter(m => m.action.startsWith('RESPONSE_')).map(m => m.payload))
+      .toEqual(['[Image generated: Beach]', '[Image generated: Beach]']);
+  });
+
+  it('captures a finished Meta image next to a status whose label is hidden', async () => {
+    vi.useFakeTimers();
+    const env = createEnv({ inputKind: 'textarea' });
+    const handler = await installEngine(env);
+    dispatchAdapter(handler, {
+      provider: 'meta', responseSelectors: metaAdapter().responseSelectors,
+      timing: { doneDelayMs: 50, chunkDebounceMs: 0, backupPollMs: 100, statusIntervalMs: 10000 },
+    });
+    send(handler, 'draw a beach', 'meta');
+    await vi.advanceTimersByTimeAsync(PRE_SEND_DELAY_MS);
+    env.input.setVisibleText('');
+    const row = new ReplyElement(env.document, 'div');
+    row.setAttribute('data-message-item', '');
+    const status = new ReplyElement(env.document, 'div', 'Thinking…');
+    status.setAttribute('data-testid', 'thinking-status');
+    status.setAttribute('data-streaming-state', 'STREAMING');
+    const label = new ReplyElement(env.document, 'span', 'Thinking…');
+    label.setAttribute('hidden', '');
+    status.appendChild(label);
+    row.appendChild(status);
+    const body = new ReplyElement(env.document, 'div');
+    body.setAttribute('data-testid', 'assistant-message');
+    body.appendChild(new FakeImageElement(env.document, 'Beach'));
+    row.appendChild(body);
+    env.document.body.appendChild(row);
+    await vi.advanceTimersByTimeAsync(300);
+    // The image check and the completion check must agree on what a showing status is.
     expect(env.emitted.filter(m => m.action.startsWith('RESPONSE_')).map(m => m.payload))
       .toEqual(['[Image generated: Beach]', '[Image generated: Beach]']);
   });

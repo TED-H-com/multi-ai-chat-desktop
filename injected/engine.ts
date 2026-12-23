@@ -1472,7 +1472,7 @@ class InactiveSendOperationError extends Error {
       // The thinking row can be a sibling of the matched assistant body.
       const row = response.closest('[data-message-item]') ?? response;
       if (queryFirstVisibleWithin(row, [META_THINKING_STATUS], status =>
-        !status.closest(META_HIDDEN) && Boolean(status.textContent?.trim()))) return null;
+        !status.closest(META_HIDDEN) && hasDisplayedText(status))) return null;
     }
     const asset = meta ? loadedGeneratedMedia(response, omitSelector) : responseMedia(response, omitSelector)[0];
     if (!asset) return null;
@@ -1899,10 +1899,12 @@ class InactiveSendOperationError extends Error {
 
   // textContent also returns a label the page has hidden.
   function hasDisplayedText(element: Element): boolean {
-    return Array.from(element.childNodes).some(node =>
-      node.nodeType === 3
-        ? Boolean(node.textContent?.trim())
-        : node.nodeType === 1 && !(node as Element).matches(META_HIDDEN) && hasDisplayedText(node as Element));
+    return Array.from(element.childNodes).some(node => {
+      if (node.nodeType === 3) return Boolean(node.textContent?.trim());
+      if (node.nodeType !== 1) return false;
+      const child = node as Element;
+      return !child.matches(META_HIDDEN) && isElementVisible(child) && hasDisplayedText(child);
+    });
   }
 
   function lastTurnIncomplete(): boolean {
