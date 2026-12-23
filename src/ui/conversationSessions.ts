@@ -288,6 +288,7 @@ export function saveConversationSessionsWithQuotaRecovery(
   sessions: readonly ConversationSession[],
   storage?: ConversationSessionStorage,
   activeSessionId?: string,
+  protectedSessionIds: readonly string[] = [],
 ): ConversationSessionSaveResult {
   const normalized = normalizeConversationSessions(sessions, activeSessionId);
   const target = storage ?? defaultStorage();
@@ -329,8 +330,8 @@ export function saveConversationSessionsWithQuotaRecovery(
         };
       } catch (error) {
         if (!isQuotaExceededError(error)) throw error;
-        const oldest = [...candidate].reverse().find(({ id }) => id !== pinned);
-        // Even the active session alone failed. Atomic setItem left the last good history intact.
+        const oldest = [...candidate].reverse().find(({ id }) => id !== pinned && !protectedSessionIds.includes(id));
+        // If the protected sessions cannot fit together, leave the last good history intact.
         if (!oldest || candidate.length === 1) throw error;
         priorSessions ??= normalizeConversationSessions(previous);
         const prior = priorSessions.find(({ id }) => id === oldest.id);

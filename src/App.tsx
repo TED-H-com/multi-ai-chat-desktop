@@ -178,8 +178,12 @@ function conversationMessages(messages: readonly Bubble[]): ConversationSessionM
   }));
 }
 
-function persistConversationSessions(sessions: readonly ConversationSession[], activeSessionId: string) {
-  const result = saveConversationSessionsWithQuotaRecovery(sessions, undefined, activeSessionId);
+function persistConversationSessions(
+  sessions: readonly ConversationSession[],
+  activeSessionId: string,
+  protectedSessionIds?: readonly string[],
+) {
+  const result = saveConversationSessionsWithQuotaRecovery(sessions, undefined, activeSessionId, protectedSessionIds);
   if (!result.saved) {
     recordEventLog({
       kind: 'workflow-error',
@@ -497,9 +501,9 @@ export default function App() {
     saveSessionSidebarCollapsed(sessionSidebarCollapsed);
   }, [sessionSidebarCollapsed]);
 
-  const pendingConversationSave = useRef<() => void>();
+  const pendingConversationSave = useRef<(protectedSessionIds?: readonly string[]) => void>();
   useEffect(() => {
-    const flush = () => {
+    const flush = (protectedSessionIds?: readonly string[]) => {
       if (pendingConversationSave.current !== flush) return;
       pendingConversationSave.current = undefined;
       const existing = sessions.find((session) => session.id === activeSessionId);
@@ -516,16 +520,17 @@ export default function App() {
         messages: storedMessages,
       });
       // A page closing may never run another React state updater.
-      setSessions(persistConversationSessions(next, activeSessionId));
+      setSessions(persistConversationSessions(next, activeSessionId, protectedSessionIds));
     };
     pendingConversationSave.current = flush;
     const timer = window.setTimeout(flush, 300);
-    window.addEventListener('pagehide', flush);
-    window.addEventListener('beforeunload', flush);
+    const onExit = () => flush();
+    window.addEventListener('pagehide', onExit);
+    window.addEventListener('beforeunload', onExit);
     return () => {
       window.clearTimeout(timer);
-      window.removeEventListener('pagehide', flush);
-      window.removeEventListener('beforeunload', flush);
+      window.removeEventListener('pagehide', onExit);
+      window.removeEventListener('beforeunload', onExit);
     };
   }, [activeSessionId, messages, mode, presetId, sessions]);
 
@@ -1765,7 +1770,7 @@ export default function App() {
   const selectConversationSession = useCallback(
     (session: ConversationSession) => {
       if (isProcessing || session.id === activeSessionId) return;
-      pendingConversationSave.current?.();
+      pendingConversationSave.current?.([session.id]);
       currentSessionRef.current = session.id;
       setActiveSessionId(session.id);
       replayContextSessionRef.current = restoredContext(session);
