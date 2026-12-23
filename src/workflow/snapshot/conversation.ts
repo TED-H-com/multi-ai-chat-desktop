@@ -1,5 +1,6 @@
 import type { ConversationSession, ConversationSessionMessage } from '../../ui/conversationSessions';
 import { createUniqueSuffix } from '../../ui/uniqueId';
+import { isRetryableSendRejection, providerResponseError } from '../providerResponse';
 import { sha256Hex } from '../sessionCheckpoint';
 import type { ExecutionSnapshot, ExecutionSnapshotStep, RedactedValueRef } from './types';
 
@@ -86,7 +87,13 @@ export async function matchesReplayConversation(
       if (index < 0 || !/^(?:\[Error:|Error:)/.test(replies[index].content)) continue;
     }
     if (index < 0) return false;
-    const [reply] = replies.splice(index, 1);
+    let [reply] = replies.splice(index, 1);
+    // v1.9.8 kept both bubbles for an automatic retry but recorded only the final answer.
+    const error = status === 'done' && provider && providerResponseError(provider, reply.content);
+    if (error && isRetryableSendRejection(error)) {
+      const retry = replies.findIndex((next) => next.provider === provider);
+      if (retry >= 0) [reply] = replies.splice(retry, 1);
+    }
     if (!(await matchesRef(outputRef, reply.content))) return false;
   }
   // Serial failures also emit a single terminal system error.

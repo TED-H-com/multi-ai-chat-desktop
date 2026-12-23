@@ -803,6 +803,31 @@ describe('snapshot replay', () => {
     expect(await matches(answer, error, answer)).toBe(false);
   });
 
+  it('matches a v1.9.8 Debate after a retryable rejection followed by the recorded answer', async () => {
+    const user = { id: 'user-old', role: 'user' as const, content: 'original' };
+    const answers = Object.entries(DEFAULT_DEBATE_ROLES).map(([id, provider]) => ({
+      id, role: 'ai' as const, provider, content: `${id} answer`, final: true,
+    }));
+    const snapshot = buildSnapshot({
+      userQuestion: inlineRef(user.content),
+      steps: answers.map(({ id, provider, content }) => step(id, { provider, output: inlineRef(content) })),
+    });
+    const [pro, ...others] = answers;
+    const rejection = {
+      ...pro, id: 'rejected', content: `[Error: ${pro.provider} send was not accepted; draft is still in composer]`,
+    };
+    const session = { ...createConversationSession({ id: 'a', mode: 'debate', now: 1 }), updatedAt: Date.parse('2026-07-07') };
+    const matches = (...replies: typeof answers) =>
+      matchesReplayConversation(snapshot, user.content, 'a', [user, ...replies, ...others], [session]);
+    expect(await matches(rejection, pro)).toBe(true);
+    expect(await matches(rejection)).toBe(false);
+    expect(await matches(pro, rejection)).toBe(false);
+    expect(await matches(rejection, { ...pro, content: 'unrecorded answer' })).toBe(false);
+    expect(await matches({ ...rejection, content: '[Error: offline]' }, pro)).toBe(false);
+    expect(await matches({ ...rejection, provider: 'claude' }, pro)).toBe(false);
+    expect(await matches({ ...rejection, content: 'extra reply' }, pro)).toBe(false);
+  });
+
   it('accepts legacy first-step and later serial failures with a verifiable question and system error', async () => {
     const error = { ...step('failed', { provider: 'grok', output: inlineRef('[Error: stopped]') }), status: 'error' as const };
     const snapshot = buildSnapshot({ userQuestion: inlineRef('original'), steps: [error] });
