@@ -4348,6 +4348,34 @@ describe('injected engine input hardening', () => {
       .toEqual(['Legacy answer', 'Legacy answer']);
   });
 
+  it('reads the last of separate Claude transcript roots around a tool block as in v1.9.8', async () => {
+    vi.useFakeTimers();
+    const env = createEnv({ inputKind: 'contenteditable' });
+    mountProseMirrorComposer(env);
+    env.sendButton?.setAttribute('aria-label', 'Send message');
+    const handler = await installEngine(env);
+    dispatchAdapter(handler, { ...claudeAdapterSeed, provider: 'claude', inputStrategy: 'prosemirror-paste', sendStrategy: 'click' });
+    send(handler, 'look this up', 'claude');
+    await vi.advanceTimersByTimeAsync(PRE_SEND_DELAY_MS);
+    expect(env.sendButton?.clickCount).toBe(1);
+    env.input.replaceChildren();
+    const turn = new ReplyElement(env.document, 'div');
+    turn.setAttribute('data-testid', 'assistant-message');
+    const first = new ReplyElement(env.document, 'div', 'Before search');
+    first.setAttribute('data-transcript-engine-root', '');
+    turn.appendChild(first);
+    turn.appendChild(new ReplyElement(env.document, 'div', 'Searched the web'));
+    const last = new ReplyElement(env.document, 'div', 'After search');
+    last.setAttribute('data-transcript-engine-root', '');
+    turn.appendChild(last);
+    env.document.body.appendChild(turn);
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(env.emitted.filter(m => m.action.startsWith('RESPONSE_'))).toEqual([
+      { v: 1, action: 'RESPONSE_CHUNK', provider: 'claude', payload: 'After search' },
+      { v: 1, action: 'RESPONSE_DONE', provider: 'claude', payload: 'After search' },
+    ]);
+  });
+
   it('does not treat Claude user prose or tool status as an assistant reply', async () => {
     vi.useFakeTimers();
     const env = createEnv({ inputKind: 'contenteditable' });
