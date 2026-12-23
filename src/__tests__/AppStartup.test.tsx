@@ -7,6 +7,7 @@ import { getLastSnapshot } from '../workflow/snapshot/recorder';
 import { replaySnapshot } from '../workflow/snapshot/replay';
 import { ConversationSidebar } from '../ui/ConversationSidebar';
 import { createConversationSession } from '../ui/conversationSessions';
+import * as history from '../ui/conversationSessions';
 import { buildConversationReplayContext } from '../ui/conversationContinuity';
 import { publishBridgeMessage } from '../bridge/bus';
 import { abandonProviderResponse, resetBridgePullForTests } from '../bridge/pull';
@@ -93,6 +94,7 @@ function mountApp() {
       let input!: ComponentProps<typeof InputBar>;
       let replay!: ComponentProps<typeof ReplayPanel>;
       let exportMarkdown!: () => void;
+      const headerLabels: ReactNode[] = [];
       let sidebar!: ComponentProps<typeof ConversationSidebar>;
       let messages!: ComponentProps<typeof ChatArea>['messages'];
       function visit(node: ReactNode) {
@@ -105,6 +107,7 @@ function mountApp() {
         }
         if (node.type === ConversationSidebar) sidebar = node.props as typeof sidebar;
         if (node.type === ChatArea) messages = (node.props as ComponentProps<typeof ChatArea>).messages;
+        if (node.type === 'span' && typeof node.props.children === 'string') headerLabels.push(node.props.children);
         if (node.props.role === 'alert') alerts.push(node.props.children);
         if (node.props.role === 'status') statuses.push(node.props.children);
         Children.forEach(node.props.children, visit);
@@ -116,7 +119,7 @@ function mountApp() {
       for (const [effect, deps] of effects.mock.calls) {
         if (deps?.length === 1 && deps[0] === focus.states) effect();
       }
-      return { focus, alerts, statuses, input, sidebar, messages, replay, exportMarkdown };
+      return { focus, alerts, statuses, input, sidebar, messages, replay, exportMarkdown, headerLabels };
     },
   };
 }
@@ -247,6 +250,32 @@ it.each(['stop', 'blocked', 'error'] as const)('offers Stop throughout replay pr
   expect(app.render().input.isProcessing).toBe(false);
   expect(app.render().messages).toEqual(current.messages);
   expect(host.provider.send).toHaveBeenCalledTimes(1);
+  app.unmount();
+});
+
+it('clears the active header and trace when a serial replay fails', async () => {
+  vi.mocked(host.connections.get).mockResolvedValue(DEFAULT_FREE_TARGET_PROVIDERS.map((provider) => ({
+    provider, webview: 'loaded', login: 'logged_in', dom: 'ready', thinking: false, lastStatusAt: 1,
+  })));
+  const send = vi.spyOn(host.provider, 'send').mockImplementation(async (provider) => {
+    publishBridgeMessage({ v: 1, action: 'RESPONSE_DONE', provider, payload: 'answer', transport: 'pull' });
+  });
+  vi.spyOn(history, 'loadConversationSessions').mockReturnValue([createConversationSession({ mode: 'debate' })]);
+  const app = mountApp();
+  await vi.advanceTimersByTimeAsync(0);
+  await app.render().input.onSend('debate');
+  await vi.advanceTimersByTimeAsync(0);
+  const original = getLastSnapshot()!;
+  expect(original.graphId).toBe('debate');
+  send.mockImplementationOnce(async (provider) => {
+    publishBridgeMessage({ v: 1, action: 'RESPONSE_DONE', provider, payload: '[Error: offline]', transport: 'pull' });
+  });
+  await expect(replaySnapshot({ snapshot: original }, app.render().replay)).rejects.toThrow('offline');
+  const settled = app.render();
+  expect(settled.input.isProcessing).toBe(false);
+  expect(settled.focus.processTrace?.currentStatus).toBe('');
+  expect(settled.focus.processTrace?.steps[0].status).toBe('error');
+  expect(settled.headerLabels).toContain(t('processTrace.settled', 'en'));
   app.unmount();
 });
 

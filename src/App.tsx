@@ -2030,6 +2030,7 @@ export default function App() {
     // send owns the controls as soon as it starts preparing.
     if (replayExecutionGenerationRef.current !== workflowExecutionGenerationRef.current) return;
     replayExecutionGenerationRef.current = undefined;
+    setWorkflowStatus('');
     finalizeInterruptedResponses();
     setProcessTrace((current) => (current ? settleProcessTrace(current) : current));
     setManualFocusLock(undefined);
