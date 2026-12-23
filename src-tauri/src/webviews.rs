@@ -1534,8 +1534,18 @@ pub async fn provider_eval(
             .map_err(|_| "provider state poisoned".to_string())?;
         control_eval_script(&guard, &provider, &js)?
     };
-    let result = eval_provider_with_callback(&app, &provider, &script, SIGNAL_MAX_BYTES).await?;
-    if !eval_callback_reports_true(&result) {
+    let target = get_provider_webview_for_generic_eval(&app, &provider)?;
+    let receiver = submit_provider_eval(&target, &script, SIGNAL_MAX_BYTES)?;
+    dispatch_result(
+        &provider,
+        await_callback(receiver, Duration::from_secs(5)).await,
+    )
+}
+
+fn dispatch_result(provider: &str, result: Result<String, String>) -> Result<(), String> {
+    // Losing the receipt cannot cancel a submitted script. Keep the response
+    // waiter alive unless the in-page boot guard explicitly refused dispatch.
+    if result.ok().and_then(|raw| eval_callback_boolean(&raw)) == Some(false) {
         return Err(format!(
             "provider document changed before dispatch: {provider}"
         ));
@@ -1630,9 +1640,19 @@ async fn eval_provider_with_callback(
     limit: usize,
 ) -> Result<String, String> {
     let webview = get_provider_webview_for_generic_eval(app, provider)?;
+    let receiver = submit_provider_eval(&webview, js, limit)?;
+    await_callback(receiver, Duration::from_secs(5)).await
+}
+
+type CallbackReceiver = tokio::sync::oneshot::Receiver<Result<String, String>>;
+
+fn submit_provider_eval(
+    webview: &tauri::Webview,
+    js: &str,
+    limit: usize,
+) -> Result<CallbackReceiver, String> {
     let (sender, receiver) = tokio::sync::oneshot::channel();
-    let sender = std::sync::Arc::new(std::sync::Mutex::new(Some(sender)));
-    let callback_sender = sender.clone();
+    let callback_sender = Mutex::new(Some(sender));
     webview
         .eval_with_callback(js, move |result| {
             if let Ok(mut sender) = callback_sender.lock() {
@@ -1644,7 +1664,11 @@ async fn eval_provider_with_callback(
             }
         })
         .map_err(|error| error.to_string())?;
-    tokio::time::timeout(Duration::from_secs(5), receiver)
+    Ok(receiver)
+}
+
+async fn await_callback(receiver: CallbackReceiver, timeout: Duration) -> Result<String, String> {
+    tokio::time::timeout(timeout, receiver)
         .await
         .map_err(|_| "eval_with_callback timed out".to_string())?
         .map_err(|_| "eval_with_callback response channel closed".to_string())?
@@ -3948,6 +3972,35 @@ mod tests {
         }
         guard.status_boot.clear();
         assert!(super::control_eval_script(&guard, provider, "doSomething()").is_err());
+    }
+
+    #[test]
+    fn submitted_dispatch_rejects_only_a_document_mismatch() {
+        for raw in ["true", r#""true""#, "null", "", "unexpected"] {
+            assert!(
+                super::dispatch_result("claude", Ok(raw.into())).is_ok(),
+                "{raw}"
+            );
+        }
+        for raw in ["false", r#""false""#] {
+            assert!(super::dispatch_result("claude", Ok(raw.into())).is_err());
+        }
+    }
+
+    #[tokio::test]
+    async fn missing_callback_does_not_fail_an_already_submitted_dispatch() {
+        let (sender, receiver) = tokio::sync::oneshot::channel();
+        let timeout = super::await_callback(receiver, std::time::Duration::ZERO).await;
+        assert!(timeout.is_err());
+        // The script can still complete after the callback deadline.
+        assert!(sender.send(Ok("true".into())).is_err());
+        assert!(super::dispatch_result("claude", timeout).is_ok());
+
+        let (sender, receiver) = tokio::sync::oneshot::channel();
+        drop(sender);
+        let closed = super::await_callback(receiver, std::time::Duration::from_secs(5)).await;
+        assert!(closed.is_err());
+        assert!(super::dispatch_result("claude", closed).is_ok());
     }
 
     #[test]
