@@ -731,7 +731,17 @@ fn hydrate_from_cache(app: &tauri::AppHandle, provider: &str, source: &AdapterSo
     }
     state.install(adapter);
     drop(state);
-    let _ = crate::webviews::push_engine_and_adapter(app, provider);
+    if push_live(app, provider).is_err() {
+        emit_notice(app, provider, "push-failed", None);
+    }
+}
+
+fn push_live(app: &tauri::AppHandle, provider: &str) -> Result<(), String> {
+    // Closed and standby providers receive the active adapter on their next HELLO.
+    if app.get_webview(&format!("ai-{provider}")).is_none() {
+        return Ok(());
+    }
+    crate::webviews::push_engine_and_adapter(app, provider)
 }
 
 fn adapter_client() -> Result<reqwest::Client, String> {
@@ -777,17 +787,11 @@ fn append_adapter_chunk(bytes: &mut Vec<u8>, chunk: &[u8]) -> Result<(), String>
     Ok(())
 }
 
-fn emit_notice(
-    app: &tauri::AppHandle,
-    provider: &str,
-    kind: &str,
-    message: &str,
-    version: Option<u32>,
-) {
+fn emit_notice(app: &tauri::AppHandle, provider: &str, kind: &str, version: Option<u32>) {
     let payload = serde_json::json!({
         "provider": provider,
         "kind": kind,
-        "message": message,
+        "message": "",
         "version": version,
     });
     let _ = app.emit_to("main", "adapter://notice", payload);
@@ -801,9 +805,9 @@ async fn refresh_one(
 ) {
     let url = match build_source_url(Some(&source.base), provider) {
         Ok(url) => url,
-        Err(err) => {
+        Err(_) => {
             if allow_downgrade {
-                emit_notice(app, provider, "fetch-failed", &err, None);
+                emit_notice(app, provider, "fetch-failed", None);
             }
             return;
         }
@@ -823,15 +827,13 @@ async fn refresh_one(
     }
     let adapter = match result {
         Ok(Ok(adapter)) => adapter,
-        Ok(Err(err)) => {
-            if allow_downgrade {
-                emit_notice(app, provider, "validation-failed", &err, None);
-            }
+        Ok(Err(_)) => {
+            emit_notice(app, provider, "validation-failed", None);
             return;
         }
         Err(_) => {
             if allow_downgrade {
-                emit_notice(app, provider, "fetch-failed", "network or HTTP error", None);
+                emit_notice(app, provider, "fetch-failed", None);
             }
             return;
         }
@@ -850,12 +852,31 @@ async fn refresh_one(
         bundled_version: bundled_version(provider),
         adapter,
     };
-    if let (Ok(path), Ok(bytes)) = (cache_path(app, provider), serde_json::to_vec(&entry)) {
-        let _ = settings::write_atomic(&path, &bytes);
+    let applied = apply_download(
+        entry,
+        |entry| {
+            let path = cache_path(app, provider)?;
+            let bytes = serde_json::to_vec(entry).map_err(|error| error.to_string())?;
+            settings::write_atomic(&path, &bytes)
+        },
+        |adapter| {
+            overrides().write().unwrap().install(adapter);
+            push_live(app, provider)
+        },
+    );
+    match applied {
+        Ok(()) => emit_notice(app, provider, kind, Some(version)),
+        Err(failure) => emit_notice(app, provider, failure, None),
     }
-    overrides().write().unwrap().install(entry.adapter);
-    let _ = crate::webviews::push_engine_and_adapter(app, provider);
-    emit_notice(app, provider, kind, "", Some(version));
+}
+
+fn apply_download(
+    entry: CacheEntry,
+    persist: impl FnOnce(&CacheEntry) -> Result<(), String>,
+    install_and_push: impl FnOnce(Adapter) -> Result<(), String>,
+) -> Result<(), &'static str> {
+    persist(&entry).map_err(|_| "cache-failed")?;
+    install_and_push(entry.adapter).map_err(|_| "push-failed")
 }
 
 // Caller holds the lifecycle lock, including across the successful settings replacement.
@@ -863,10 +884,11 @@ fn select_source(app: &tauri::AppHandle, source: AdapterSource) -> Arc<AdapterSo
     let (selected, removed) = overrides().write().unwrap().select(source);
     for (provider, old) in removed {
         // Revoke the old source even if the next download fails or has the same version.
-        let _ = crate::webviews::push_engine_and_adapter(app, &provider);
         let version = bundled_version(&provider);
-        if version < old.adapter_version {
-            emit_notice(app, &provider, "downgraded", "", Some(version));
+        if push_live(app, &provider).is_err() {
+            emit_notice(app, &provider, "push-failed", None);
+        } else if version < old.adapter_version {
+            emit_notice(app, &provider, "downgraded", Some(version));
         }
     }
     selected
@@ -1399,6 +1421,29 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(started.load(Ordering::SeqCst), count);
+    }
+
+    #[test]
+    fn cache_failure_stops_install_and_push_failure_is_distinct() {
+        let entry = || CacheEntry {
+            source: AdapterSource::from_settings(&serde_json::json!({})),
+            bundled_version: bundled_version("claude"),
+            adapter: adapters()["claude"].clone(),
+        };
+        let mut installed = false;
+        let result = apply_download(
+            entry(),
+            |_| Err("disk full".into()),
+            |_| {
+                installed = true;
+                Ok(())
+            },
+        );
+        assert_eq!(result, Err("cache-failed"));
+        assert!(!installed);
+        let result = apply_download(entry(), |_| Ok(()), |_| Err("eval failed".into()));
+        assert_eq!(result, Err("push-failed"));
+        assert!(apply_download(entry(), |_| Ok(()), |_| Ok(())).is_ok());
     }
 
     #[test]

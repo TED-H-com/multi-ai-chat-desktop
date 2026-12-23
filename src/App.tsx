@@ -2178,7 +2178,7 @@ export default function App() {
           ) : null}
           {adapterNotice ? (
             <div role={adapterNotice.kind.endsWith('failed') ? 'alert' : 'status'} className={`mt-3 border px-3 py-2 text-xs ${adapterNoticeClass(adapterNotice.kind)}`}>
-              {adapterNoticeText(adapterNotice)}
+              {adapterNoticeText(adapterNotice, locale)}
             </div>
           ) : null}
           <div
@@ -2256,8 +2256,12 @@ function adapterNoticeClass(kind: string): string {
   return 'border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-900 text-zinc-800 dark:text-zinc-200';
 }
 
-function adapterNoticeText(notice: AdapterNotice): string {
+function adapterNoticeText(notice: AdapterNotice, locale: Locale): string {
   const provider = notice.provider in AI_PROVIDERS ? AI_PROVIDERS[notice.provider as AIProvider].name : notice.provider;
+  if (notice.kind === 'cache-failed') return `${provider}: ${translateKey('provider.adapterCacheFailed', locale)}`;
+  if (notice.kind === 'push-failed') return `${provider}: ${translateKey('provider.adapterPushFailed', locale)}`;
+  if (notice.kind === 'validation-failed') return `${provider}: ${translateKey('provider.adapterValidationFailed', locale)}`;
+  if (notice.kind === 'fetch-failed') return `${provider}: ${translateKey('provider.adapterFetchFailed', locale)}`;
   if (notice.kind === 'updated' || notice.kind === 'downgraded') {
     const version = notice.version != null ? ` to v${notice.version}` : '';
     return `${provider} adapter ${notice.kind}${version}.`;
