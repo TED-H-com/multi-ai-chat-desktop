@@ -2,6 +2,9 @@ import { Children, isValidElement, useEffect, useRef, useState, type ComponentPr
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import App, { ChatArea } from '../App';
 import { InputBar } from '../ui/InputBar';
+import { ReplayPanel } from '../ui/ReplayPanel';
+import { getLastSnapshot } from '../workflow/snapshot/recorder';
+import { replaySnapshot } from '../workflow/snapshot/replay';
 import { ConversationSidebar } from '../ui/ConversationSidebar';
 import { createConversationSession } from '../ui/conversationSessions';
 import { buildConversationReplayContext } from '../ui/conversationContinuity';
@@ -83,12 +86,18 @@ function mountApp() {
       const statuses: ReactNode[] = [];
       let focus!: ComponentProps<typeof FocusPane>;
       let input!: ComponentProps<typeof InputBar>;
+      let replay!: ComponentProps<typeof ReplayPanel>;
+      let exportMarkdown!: () => void;
       let sidebar!: ComponentProps<typeof ConversationSidebar>;
       let messages!: ComponentProps<typeof ChatArea>['messages'];
       function visit(node: ReactNode) {
         if (!isValidElement<{ children?: ReactNode; role?: string }>(node)) return;
         if (node.type === FocusPane) focus = node.props as ComponentProps<typeof FocusPane>;
         if (node.type === InputBar) input = node.props as typeof input;
+        if (node.type === ReplayPanel) replay = node.props as typeof replay;
+        if (node.type === 'button' && node.props.children === t('header.exportMarkdown', 'en')) {
+          exportMarkdown = (node.props as { onClick: () => void }).onClick;
+        }
         if (node.type === ConversationSidebar) sidebar = node.props as typeof sidebar;
         if (node.type === ChatArea) messages = (node.props as ComponentProps<typeof ChatArea>).messages;
         if (node.props.role === 'alert') alerts.push(node.props.children);
@@ -102,7 +111,7 @@ function mountApp() {
       for (const [effect, deps] of effects.mock.calls) {
         if (deps?.length === 1 && deps[0] === focus.states) effect();
       }
-      return { focus, alerts, statuses, input, sidebar, messages };
+      return { focus, alerts, statuses, input, sidebar, messages, replay, exportMarkdown };
     },
   };
 }
@@ -193,6 +202,39 @@ it.each(['side', 'center'] as const)('restores a saved Meta %s pane when its ref
   await vi.advanceTimersByTimeAsync(0);
   expect(host.provider.open).toHaveBeenCalledTimes(1);
   expect(host.provider.open).toHaveBeenCalledWith('meta', expect.anything());
+  app.unmount();
+});
+
+async function mountReadyApp() {
+  vi.mocked(host.connections.get).mockResolvedValue([{
+    provider: 'claude', webview: 'loaded', login: 'logged_in', dom: 'ready', thinking: false, lastStatusAt: 1,
+  }]);
+  vi.spyOn(host.app, 'version').mockResolvedValue('test');
+  vi.spyOn(host.provider, 'send').mockImplementation(async (provider) => {
+    publishBridgeMessage({ v: 1, action: 'RESPONSE_DONE', provider, payload: 'answer', transport: 'pull' });
+  });
+  const app = mountApp();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(await app.render().input.onSend('question')).toBe(true);
+  await vi.advanceTimersByTimeAsync(0);
+  return app;
+}
+
+it('exports the new snapshot after replay only in the originating conversation', async () => {
+  const app = await mountReadyApp();
+  const original = getLastSnapshot()!;
+  expect(await replaySnapshot({ snapshot: original }, app.render().replay)).toMatchObject({ ok: true });
+  const replayed = getLastSnapshot()!;
+  expect(replayed.snapshotId).not.toBe(original.snapshotId);
+  const save = vi.spyOn(host.share, 'exportMarkdown').mockResolvedValue('chat.md');
+  app.render().exportMarkdown();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(save.mock.calls[0][1]).toContain(`Latest snapshot: ${replayed.snapshotId}`);
+  expect(save.mock.calls[0][1]).toContain('Latest workflow: free');
+  app.render().sidebar.onSelectSession(createConversationSession({ id: 'copy', messages: app.render().messages }));
+  app.render().exportMarkdown();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(save.mock.calls[1][1]).not.toContain('Latest snapshot:');
   app.unmount();
 });
 

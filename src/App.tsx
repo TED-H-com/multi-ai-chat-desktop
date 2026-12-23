@@ -1968,13 +1968,18 @@ export default function App() {
   );
 
   const persistReplaySnapshot = useCallback((snapshot: ExecutionSnapshot) => {
+    snapshotOriginRef.current = {
+      snapshotId: snapshot.snapshotId,
+      sessionId: activeSessionId,
+      messageId: snapshotQuestionMessage(snapshot).id,
+    };
     const snapshotSettings = settingsRef.current;
     return persistSnapshotIfEnabled(snapshot, {
       enabled: snapshotSettings.snapshotPersistence,
       tier: snapshotSettings.snapshotRedactionTier,
       onFailure: onSnapshotSaveFailed,
     });
-  }, [onSnapshotSaveFailed]);
+  }, [activeSessionId, onSnapshotSaveFailed]);
 
   const prepareReplay: PrepareReplay = async (snapshot, question, participants) => {
     const generation = workflowExecutionGenerationRef.current;
