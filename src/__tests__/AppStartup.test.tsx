@@ -1,6 +1,7 @@
 import { Children, isValidElement, useEffect, useRef, useState, type ComponentProps, type ReactNode } from 'react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import App from '../App';
+import { publishBridgeMessage } from '../bridge/bus';
 import { host } from '../host';
 import { t } from '../i18n/t';
 import { FocusPane } from '../ui/FocusPane';
@@ -160,5 +161,22 @@ it.each(['side', 'center'] as const)('restores a saved Meta %s pane when its ref
   await vi.advanceTimersByTimeAsync(0);
   expect(host.provider.open).toHaveBeenCalledTimes(1);
   expect(host.provider.open).toHaveBeenCalledWith('meta', expect.anything());
+  app.unmount();
+});
+
+it('keeps malformed title status fields out of the provider state used by diagnostics', async () => {
+  const app = mountApp();
+  await vi.advanceTimersByTimeAsync(0);
+  const status = (payload: unknown) => publishBridgeMessage({
+    v: 1, action: 'STATUS_REPORT', provider: 'chatgpt', transport: 'title', payload,
+  });
+  status({ bridge: 'degraded', reason: 'pull_failed' });
+  for (const bridge of [{ unexpected: true }, 'invalid', 1]) {
+    status({ bridge, reason: 'wrong' });
+    expect(app.render().focus.states.chatgpt).toMatchObject({ bridge: 'degraded', bridgeReason: 'pull_failed' });
+  }
+  status({ bridge: 'ok', reason: { unexpected: true } });
+  expect(app.render().focus.states.chatgpt.bridge).toBe('ok');
+  expect(app.render().focus.states.chatgpt.bridgeReason).toBeUndefined();
   app.unmount();
 });

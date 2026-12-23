@@ -691,18 +691,20 @@ export default function App() {
     const handleBridgeMessage = (message: BridgeMessage) => {
       recordEventLog(eventFromBridgeMessage(message));
       if (message.action === 'STATUS_REPORT' && message.provider) {
-        const payload = message.payload as { bridge?: 'ok' | 'degraded'; reason?: string } | undefined;
-        if (payload?.bridge) {
+        const payload = message.payload as { bridge?: unknown; reason?: unknown } | undefined;
+        const bridge = payload?.bridge;
+        if (bridge === 'ok' || bridge === 'degraded') {
+          const reason = typeof payload?.reason === 'string' ? payload.reason : undefined;
           if (message.transport === 'local') {
-            if (payload.bridge === 'degraded') pullBridge.current.set(message.provider, { bridge: 'degraded', reason: payload.reason });
+            if (bridge === 'degraded') pullBridge.current.set(message.provider, { bridge, reason });
             else pullBridge.current.delete(message.provider);
           }
           setStates((current) => ({
             ...current,
             [message.provider as AIProvider]: {
               ...current[message.provider as AIProvider],
-              bridge: payload.bridge,
-              bridgeReason: payload.reason,
+              bridge,
+              bridgeReason: reason,
             },
           }));
         }
