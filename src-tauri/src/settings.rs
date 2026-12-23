@@ -394,7 +394,10 @@ fn save_settings(
     let previous = read_settings(path);
     // The UI may still be saving defaults even if the file is readable again.
     let repair = previous.is_err() || fell_back.load(Ordering::Relaxed);
+    let readable = previous.is_ok();
     let previous = previous.unwrap_or_else(|_| Value::Object(Map::new()));
+    // A file that now reads as blank or empty holds nothing to keep.
+    let keep = !readable || previous.as_object().is_some_and(|map| !map.is_empty());
     let mut settings = normalize_settings_value(settings);
     // The current settings form does not edit the legacy adapter channel.
     if settings.get("adapterChannel").is_none() {
@@ -411,8 +414,8 @@ fn save_settings(
     // replace happens only after the WebView close succeeds.
     write_atomic_before_replace(path, &bytes, || {
         close_standby(standby_provider)?;
-        if repair {
-            preserve_unreadable_settings(path);
+        if repair && keep {
+            preserve_unreadable_settings(path, readable);
         }
         Ok(())
     })?;
@@ -429,7 +432,15 @@ fn save_settings(
 
 // Normally rotate three generations. If rotation is blocked, try spare names
 // without reading or copying a potentially huge file.
-fn preserve_unreadable_settings(path: &Path) {
+fn preserve_unreadable_settings(path: &Path, readable: bool) {
+    preserve_settings_with(path, readable, |from, to| std::fs::hard_link(from, to));
+}
+
+fn preserve_settings_with(
+    path: &Path,
+    readable: bool,
+    link: impl Fn(&Path, &Path) -> std::io::Result<()>,
+) {
     if !path.is_file() {
         return;
     }
@@ -442,12 +453,19 @@ fn preserve_unreadable_settings(path: &Path) {
     }
     for generation in 1..=9 {
         let dest = backup(generation);
-        if std::fs::hard_link(path, &dest).is_ok() {
+        if link(path, &dest).is_ok() {
             return;
         }
-        // On volumes without links, reserve a free name before the replacing rename.
+        // On volumes without links, reserve a free name first. A file that just passed the
+        // bounded read is copied, so a failed save still finds it in place. An unreadable
+        // one is moved without being read.
         if std::fs::File::create_new(&dest).is_ok() {
-            if std::fs::rename(path, &dest).is_ok() {
+            let kept = if readable {
+                std::fs::copy(path, &dest).is_ok()
+            } else {
+                std::fs::rename(path, &dest).is_ok()
+            };
+            if kept {
                 return;
             }
             let _ = std::fs::remove_file(&dest);
@@ -680,6 +698,63 @@ mod tests {
             original
         );
         assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 2);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn startup_fallback_does_not_rotate_backups_for_a_blank_settings_file() {
+        let dir = unique_path("blank-fallback");
+        std::fs::create_dir(&dir).unwrap();
+        let path = dir.join("settings.json");
+        let backup = |generation| path.with_extension(format!("json.unreadable-{generation}"));
+        for generation in 1..=3 {
+            std::fs::write(backup(generation), format!("backup {generation}")).unwrap();
+        }
+        // The start-up read failed, but the file now reads as blank.
+        std::fs::write(&path, "  \n").unwrap();
+        let fell_back = super::AtomicBool::new(true);
+        let mut permissions = Vec::new();
+        super::save_settings(
+            &path,
+            &fell_back,
+            json!({}),
+            |_| Ok(()),
+            |_, allow_downgrade| permissions.push(allow_downgrade),
+        )
+        .unwrap();
+        assert_eq!(permissions, [false]);
+        for generation in 1..=3 {
+            assert_eq!(
+                std::fs::read_to_string(backup(generation)).unwrap(),
+                format!("backup {generation}")
+            );
+        }
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 4);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn recovered_settings_stay_in_place_on_a_volume_without_hard_links() {
+        fn no_links(_: &std::path::Path, _: &std::path::Path) -> std::io::Result<()> {
+            Err(std::io::ErrorKind::Unsupported.into())
+        }
+        let dir = unique_path("no-links");
+        std::fs::create_dir(&dir).unwrap();
+        let path = dir.join("settings.json");
+        let backup = |generation| path.with_extension(format!("json.unreadable-{generation}"));
+        let recovered = br#"{"language":"ja"}"#;
+        std::fs::write(&path, recovered).unwrap();
+        super::preserve_settings_with(&path, true, no_links);
+        // A failed final replacement must still find the recovered file.
+        assert_eq!(std::fs::read(&path).unwrap(), recovered);
+        assert_eq!(std::fs::read(backup(1)).unwrap(), recovered);
+
+        // An unreadable file is moved without being read.
+        std::fs::write(&path, b"{broken").unwrap();
+        super::preserve_settings_with(&path, false, no_links);
+        assert!(!path.exists());
+        assert_eq!(std::fs::read(backup(1)).unwrap(), b"{broken");
+        assert_eq!(std::fs::read(backup(2)).unwrap(), recovered);
         std::fs::remove_dir_all(dir).unwrap();
     }
 
