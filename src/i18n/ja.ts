@@ -166,6 +166,8 @@ export const ja: Record<I18nKey, string> = {
   'processTrace.pending': '保留中',
   'processTrace.active': '実行中',
   'processTrace.done': '完了',
+  'processTrace.error': '失敗',
+  'processTrace.skipped': 'スキップ',
   'processTrace.fanout': '並列送信',
   'processTrace.sendingTo': '送信先',
   'processTrace.noSelectedAI': 'AIが選択されていません',

@@ -166,6 +166,8 @@ export const de: Record<I18nKey, string> = {
   'processTrace.pending': 'Ausstehend',
   'processTrace.active': 'Aktiv',
   'processTrace.done': 'Fertig',
+  'processTrace.error': 'Fehler',
+  'processTrace.skipped': 'Übersprungen',
   'processTrace.fanout': 'Parallele Verteilung',
   'processTrace.sendingTo': 'Senden an',
   'processTrace.noSelectedAI': 'Keine KI ausgewählt',

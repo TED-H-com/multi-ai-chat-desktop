@@ -757,6 +757,8 @@ export default function App() {
         activeResponses.current.set(message.provider, active);
       }
       const { content, truncated } = renderablePayload(message.payload);
+      const outcome = message.transport === 'local' ? (message.payload as { status?: unknown })?.status : undefined;
+      const interrupted = outcome === 'error' || outcome === 'skipped';
       if (
         message.action === 'RESPONSE_DONE' &&
         isGeneratedImageResponse(content) &&
@@ -770,7 +772,12 @@ export default function App() {
         if (existing) {
           return current.map((bubble) =>
             bubble.id === id
-              ? { ...bubble, content, truncated, final: message.action === 'RESPONSE_DONE' ? true : bubble.final }
+              ? {
+                  ...bubble,
+                  content: interrupted && bubble.content ? `${bubble.content}\n\n${content}` : content,
+                  truncated: interrupted ? bubble.truncated : truncated,
+                  final: message.action === 'RESPONSE_DONE' ? true : bubble.final,
+                }
               : bubble,
           );
         }

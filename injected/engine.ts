@@ -454,6 +454,12 @@ class InactiveSendOperationError extends Error {
       void fillDraft(payload?.text ?? '', message.provider, operation).finally(() => releaseSendOperation(operation));
       return;
     }
+    if (message.action === 'CANCEL_WORKFLOW' && (!adapter || !message.provider || message.provider === adapter.provider)) {
+      // Timeout/Skip abandons capture only. Explicit Stop uses the separate stop() click path.
+      cancelResponseWait();
+      activeSendOperation = undefined;
+      return;
+    }
     if (message.action === 'CHECK_STATUS') {
       reportStatus();
     }

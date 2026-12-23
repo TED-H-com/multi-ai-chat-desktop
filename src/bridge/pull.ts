@@ -126,6 +126,16 @@ export function abandonProviderResponse(provider: AIProvider): void {
   setProviderAwaiting(provider, false);
 }
 
+export function expireProviderResponse(provider: AIProvider): void {
+  if (!pending.has(provider)) return;
+  abandonProviderResponse(provider);
+  const boot = activeBoot.get(provider);
+  const samePage = boot ? `window.__MAC_BRIDGE__.bootId === ${JSON.stringify(boot)} && ` : '';
+  const message = JSON.stringify({ v: 1, action: 'CANCEL_WORKFLOW', provider });
+  void host.provider.eval(provider, `window.__MAC_BRIDGE__ && ${samePage}window.__MAC_BRIDGE__.dispatch(${message});`)
+    .catch(() => undefined);
+}
+
 // A stopped page can still have unacknowledged replies, including batches beyond
 // the first 1 MB. Drain before registering a replacement, even on legacy pages.
 export function drainAbandonedResponses(provider: AIProvider): Promise<void> | undefined {

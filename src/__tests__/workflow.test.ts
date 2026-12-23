@@ -45,6 +45,7 @@ import {
 } from '../workflow/waitForResponse';
 import { resetWorkflowRuntimeForTests, runWorkflow } from '../workflow';
 import { createResponseLanguagePolicy } from '../workflow/responseLanguage';
+import { createProcessTrace, reduceProcessTraceEvent } from '../ui/processTraceModel';
 import { activeProvidersForStandby, normalizeSettings } from '../ui/settingsModel';
 
 vi.mock('../host', () => ({
@@ -644,6 +645,39 @@ describe('workflow engine', () => {
     expect(host.provider.evalWithCallback).not.toHaveBeenCalled();
   });
 
+  it('releases silent Free providers and records a failure without losing a successful peer', async () => {
+    let trace = createProcessTrace('free', ['chatgpt', 'claude']);
+    onBridgeMessage((message) => { trace = reduceProcessTraceEvent(trace, message); });
+    vi.mocked(host.provider.send).mockImplementation(async (provider) => {
+      if (provider === 'claude') publishBridgeMessage(done(provider, 'success'));
+    });
+    const run = runWorkflow({ mode: 'free', targets: ['chatgpt', 'claude'], text: 'test' });
+    await vi.advanceTimersByTimeAsync(STEP_TIMEOUT_MS);
+    await run;
+    expect(trace.steps.map((step) => step.status)).toEqual(['error', 'error', 'done']);
+    expect(trace.steps[1].detail).toContain('timed out');
+    expect(trace.steps[2].content).toBe('success');
+    expect(host.provider.eval).toHaveBeenCalledWith('chatgpt', expect.stringContaining('CANCEL_WORKFLOW'));
+    expect(host.provider.eval).not.toHaveBeenCalledWith('claude', expect.any(String));
+    expect(getLastSnapshot()?.steps.map((step) => step.status)).toEqual(['done', 'error']);
+  });
+
+  it('marks a timed-out role skipped, abandons the page capture and never clicks Stop', async () => {
+    let trace = createProcessTrace('debate');
+    onBridgeMessage((message) => { trace = reduceProcessTraceEvent(trace, message); });
+    vi.mocked(host.provider.send).mockImplementationOnce(async () => {}).mockImplementation(async (provider) => {
+      publishBridgeMessage(done(provider));
+    });
+    const run = runWorkflow({ mode: 'debate', text: 'test' });
+    await vi.advanceTimersByTimeAsync(STEP_TIMEOUT_MS);
+    chooseStepTimeoutAction('skip');
+    await run;
+    expect(trace.steps.map((step) => step.status)).toEqual(['skipped', 'done', 'done', 'done']);
+    expect(host.provider.eval).toHaveBeenCalledWith(DEFAULT_DEBATE_ROLES.pro, expect.stringContaining('CANCEL_WORKFLOW'));
+    expect(host.provider.stop).not.toHaveBeenCalled();
+    expect(getLastSnapshot()?.steps[0].status).toBe('skipped');
+  });
+
   it('waits for a timeout action supplied after the timeout event and then skips', async () => {
     const events: StepTimeoutEvent[] = [];
     const unsubscribe = onStepTimeoutEvent((event) => events.push(event));
@@ -763,6 +797,8 @@ describe('workflow engine', () => {
     await vi.advanceTimersByTimeAsync(1000);
     await degrade;
 
+    // The bridge recovers in time for the required pre-retry outbox drain.
+    vi.mocked(host.provider.evalWithCallback).mockResolvedValue('[]');
     chooseStepTimeoutAction('retry');
     await vi.advanceTimersByTimeAsync(STEP_TIMEOUT_MS);
     await vi.waitFor(() => expect(host.provider.send).toHaveBeenCalledTimes(2));

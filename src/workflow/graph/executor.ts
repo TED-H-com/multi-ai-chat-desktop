@@ -1,5 +1,6 @@
 import { AI_PROVIDERS, CHAT_MODES } from '../../../shared/constants';
 import type { AIProvider, ChatMode } from '../../../shared/types';
+import { publishBridgeMessage } from '../../bridge/bus';
 import type { Locale } from '../../i18n/resolve';
 import { formatI18n, t } from '../../i18n/t';
 import { abortWorkflow, checkAborted, getInFlightProviders } from '../cancel';
@@ -12,6 +13,7 @@ import { prependResponseLanguagePolicy, type ResponseLanguagePolicy } from '../r
 import { runStep } from '../stepRunner';
 import { clearActiveTurn, SKIP_RESPONSE } from '../state';
 import { cancelPendingStepTimeoutAction } from '../stepTimeout';
+import { ResponseTimeoutError } from '../waitForResponse';
 import { tearDownWaiters } from '../teardown';
 import { questionWithConversationContext } from '../../ui/conversationContinuity';
 import { getSnapshotAdapterVersions } from '../snapshot/adapterVersions';
@@ -242,6 +244,12 @@ function prepareStepNode(
           sendError = error;
           return undefined;
         });
+        if (sendError instanceof ResponseTimeoutError) {
+          publishBridgeMessage({
+            v: 1, action: 'RESPONSE_DONE', provider, transport: 'local',
+            payload: { status: 'error', text: t('stepTimeout.title', context.locale) },
+          });
+        }
         const output = result?.response ?? (sendError ? snapshotErrorText(sendError) : '');
         recordStep({
           nodeId,
@@ -318,6 +326,12 @@ function prepareStepNode(
             : await runStep(provider, input, turn, { recoverProviderErrors: context.graph.id === 'brainstorm' });
         const responseError = providerResponseError(provider, result.response);
         if (responseError) throw responseError;
+        if (result.turn === -1) {
+          publishBridgeMessage({
+            v: 1, action: 'RESPONSE_DONE', provider, transport: 'local',
+            payload: { status: 'skipped', text: t('processTrace.skipped', context.locale) },
+          });
+        }
         recordStep({
           nodeId,
           provider,

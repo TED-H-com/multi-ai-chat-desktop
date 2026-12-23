@@ -164,6 +164,8 @@ export const en: Record<I18nKey, string> = {
   'processTrace.pending': 'Pending',
   'processTrace.active': 'Active',
   'processTrace.done': 'Done',
+  'processTrace.error': 'Failed',
+  'processTrace.skipped': 'Skipped',
   'processTrace.fanout': 'Fan-out',
   'processTrace.sendingTo': 'Sending to',
   'processTrace.noSelectedAI': 'No selected AI',

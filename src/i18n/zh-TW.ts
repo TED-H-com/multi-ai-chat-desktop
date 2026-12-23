@@ -154,6 +154,8 @@ export const zhTW: Record<I18nKey, string> = {
   'processTrace.pending': '等待中',
   'processTrace.active': '進行中',
   'processTrace.done': '完成',
+  'processTrace.error': '失敗',
+  'processTrace.skipped': '已略過',
   'processTrace.fanout': '分送',
   'processTrace.sendingTo': '送到',
   'processTrace.noSelectedAI': '未選擇 AI',

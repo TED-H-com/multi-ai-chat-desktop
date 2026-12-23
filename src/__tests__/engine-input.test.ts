@@ -2183,6 +2183,25 @@ describe('injected engine input hardening', () => {
       .toEqual(['first answer', 'second answer']);
   });
 
+  it('abandons a silent response without a Stop click and accepts a later send', async () => {
+    vi.useFakeTimers();
+    const env = createEnv({ inputKind: 'textarea' });
+    const handler = await installEngine(env);
+    dispatchAdapter(handler);
+    send(handler, 'silent');
+    await vi.advanceTimersByTimeAsync(PRE_SEND_DELAY_MS);
+    const stopButton = new FakeElement(env.document, 'button');
+    env.detectorElements.set(GROK_CHAT_STOP_BUTTON_SELECTOR, [stopButton]);
+    handler({ v: 1, action: 'CANCEL_WORKFLOW', provider: 'grok' });
+    expect(stopButton.clickCount).toBe(0);
+    env.detectorElements.delete(GROK_CHAT_STOP_BUTTON_SELECTOR);
+    send(handler, 'next');
+    await vi.advanceTimersByTimeAsync(PRE_SEND_DELAY_MS);
+    expect(env.input.textContent).toBe('next');
+    expect(env.sendButton?.clickCount).toBe(2);
+    expect(errorDone(env)).toBeUndefined();
+  });
+
   it('releases the page-side response lock when the host stops a timed-out provider', async () => {
     vi.useFakeTimers();
     const env = createEnv({ inputKind: 'textarea' });

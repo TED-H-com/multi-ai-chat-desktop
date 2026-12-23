@@ -147,6 +147,8 @@ export const I18N_KEYS = [
   'processTrace.pending',
   'processTrace.active',
   'processTrace.done',
+  'processTrace.error',
+  'processTrace.skipped',
   'processTrace.fanout',
   'processTrace.sendingTo',
   'processTrace.noSelectedAI',
