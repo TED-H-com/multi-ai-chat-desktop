@@ -143,3 +143,22 @@ it('retains a login change that arrives while the snapshot is in flight', async 
   expect(app.render().focus.states.chatgpt.login).toBe('logged_in');
   app.unmount();
 });
+
+it.each(['side', 'center'] as const)('restores a saved Meta %s pane when its ref mounts before effects', async (meta) => {
+  const settings = defaultSettings();
+  vi.mocked(host.settings.get).mockResolvedValue({
+    ...settings, standbyProvider: 'grok', openProviders: ['meta', 'grok'],
+    presentation: { ...settings.presentation, meta },
+  });
+  const app = mountApp();
+  await vi.advanceTimersByTimeAsync(0);
+  const { focus } = app.render();
+  expect(focus.providers).toContain('meta');
+  expect(focus.presentation.meta).toBe(meta);
+  focus.setPaneRef('meta', {} as HTMLElement);
+  focus.setPaneRef('meta', {} as HTMLElement);
+  await vi.advanceTimersByTimeAsync(0);
+  expect(host.provider.open).toHaveBeenCalledTimes(1);
+  expect(host.provider.open).toHaveBeenCalledWith('meta', expect.anything());
+  app.unmount();
+});

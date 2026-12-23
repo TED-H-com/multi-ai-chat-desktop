@@ -665,6 +665,7 @@ export default function App() {
         setAppSettings(loaded);
         setLanguage(loaded.language);
         setFocusPaneWidth(loaded.focusPaneWidth);
+        presentationRef.current = loaded.presentation;
         setPresentation(loaded.presentation);
         pendingRestore.current = new Set(restorableOpenProviders(loaded.openProviders, loaded.presentation));
         setInitialRestoreComplete(pendingRestore.current.size === 0);
