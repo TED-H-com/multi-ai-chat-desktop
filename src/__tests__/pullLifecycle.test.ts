@@ -5,6 +5,8 @@ import { decodeTitleFrame } from '../../injected/codec';
 import { onBridgeMessage, resetBusForTests } from '../bridge/bus';
 import {
   DONE_WATCHDOG_MS,
+  drainAbandonedResponses,
+  expireProviderResponse,
   handleTitleMessage,
   pullProvider,
   resetBridgePullForTests,
@@ -98,6 +100,55 @@ describe('pull lifecycle races', () => {
     await vi.advanceTimersByTimeAsync(POLL_PULL_MS);
     expect(messages.map((message) => message.mid)).toEqual([3]);
     expect(host.provider.eval).toHaveBeenCalledWith('chatgpt', expect.stringContaining('ackBulk(4)'));
+  });
+
+  it('waits for a pending passive cancellation before draining and never cancels twice on success', async () => {
+    const cancel = deferred<void>();
+    vi.mocked(host.provider.eval).mockReturnValueOnce(cancel.promise);
+    title();
+    setProviderAwaiting('chatgpt', true);
+    expireProviderResponse('chatgpt');
+    const drain = drainAbandonedResponses('chatgpt');
+    await vi.advanceTimersByTimeAsync(0);
+    expect(host.provider.evalWithCallback).not.toHaveBeenCalled();
+    cancel.resolve();
+    await drain;
+    expect(host.provider.eval).toHaveBeenCalledTimes(1);
+    expect(host.provider.evalWithCallback).toHaveBeenCalledTimes(1);
+    expect(drainAbandonedResponses('chatgpt')).toBeUndefined();
+  });
+
+  it('drops a failed cancellation on a new boot and guards the script against a new document', async () => {
+    vi.mocked(host.provider.eval).mockRejectedValueOnce(new Error('blocked'));
+    title();
+    setProviderAwaiting('chatgpt', true);
+    expireProviderResponse('chatgpt');
+    await vi.advanceTimersByTimeAsync(0);
+    resetProviderBootState('chatgpt');
+    title('boot-b');
+    expect(drainAbandonedResponses('chatgpt')).toBeUndefined();
+    const dispatch = vi.fn();
+    const script = new Function('window', vi.mocked(host.provider.eval).mock.calls[0][1]);
+    script({ __MAC_BRIDGE__: { bootId: 'boot-b', dispatch } });
+    expect(dispatch).not.toHaveBeenCalled();
+    script({ __MAC_BRIDGE__: { bootId: 'boot-a', dispatch } });
+    expect(dispatch).toHaveBeenCalledExactlyOnceWith({ v: 1, action: 'CANCEL_WORKFLOW', provider: 'chatgpt' });
+  });
+
+  it('does not drain the replacement boot if it rotates while cancellation is retried', async () => {
+    const retry = deferred<void>();
+    vi.mocked(host.provider.eval).mockRejectedValueOnce(new Error('blocked')).mockReturnValueOnce(retry.promise);
+    title();
+    setProviderAwaiting('chatgpt', true);
+    expireProviderResponse('chatgpt');
+    const drain = drainAbandonedResponses('chatgpt');
+    await vi.advanceTimersByTimeAsync(0);
+    expect(host.provider.eval).toHaveBeenCalledTimes(2);
+    title('boot-b');
+    retry.resolve();
+    await expect(drain).rejects.toMatchObject({ name: 'ProviderPageReloadedError' });
+    expect(host.provider.evalWithCallback).not.toHaveBeenCalled();
+    expect(drainAbandonedResponses('chatgpt')).toBeUndefined();
   });
 
   it('does not retry a failed peek for a cancelled turn against its replacement', async () => {
@@ -363,6 +414,17 @@ describe('pull lifecycle races', () => {
     await vi.advanceTimersByTimeAsync(0);
     expect(replies).toEqual(['answer']);
     expect(host.provider.stop).not.toHaveBeenCalled();
+  });
+
+  it('releases capture passively before reuse if the watchdog Stop failed', async () => {
+    vi.mocked(host.provider.stop).mockRejectedValueOnce(new Error('blocked'));
+    title();
+    setProviderAwaiting('chatgpt', true);
+    title('boot-a', { bulkReady: 1, doneReady: true });
+    await vi.advanceTimersByTimeAsync(DONE_WATCHDOG_MS);
+    await drainAbandonedResponses('chatgpt');
+    expect(host.provider.eval).toHaveBeenCalledExactlyOnceWith('chatgpt', expect.stringContaining('CANCEL_WORKFLOW'));
+    expect(host.provider.stop).toHaveBeenCalledOnce();
   });
 
   it('runs the replacement watchdog even while the previous synthetic stop is pending', async () => {

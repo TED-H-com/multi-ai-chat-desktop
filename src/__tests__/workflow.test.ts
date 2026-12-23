@@ -23,6 +23,7 @@ import { abortWorkflow, getInFlightProviders, resetCancelState } from '../workfl
 import { hasPendingCheckpoint, onCheckpoint, resetCheckpointForTests, resolveCheckpoint, type PendingCheckpoint } from '../workflow/checkpoint';
 import { emitSystemError } from '../workflow/events';
 import { consultGraph, debateGraph, preflightGraph } from '../workflow/graph';
+import { fillAndAwaitNativeSend } from '../workflow/nativeEdit';
 import { isSendable } from '../workflow/sendability';
 import { sendAndWait } from '../workflow/sendAndWait';
 import { flushSessionCheckpointForTests, resetSessionCheckpointForTests } from '../workflow/sessionCheckpoint';
@@ -693,6 +694,53 @@ describe('workflow engine', () => {
     expect(host.provider.eval).toHaveBeenCalledWith('chatgpt', expect.stringContaining('CANCEL_WORKFLOW'));
     expect(host.provider.eval).not.toHaveBeenCalledWith('claude', expect.any(String));
     expect(getLastSnapshot()?.steps.map((step) => step.status)).toEqual(['done', 'error']);
+  });
+
+  it.each(['timeout', 'stop'])('requires passive release before reusing a page after failed %s cancellation', async (cause) => {
+    handleTitleMessage({ v: 1, provider: 'claude', action: 'STATUS_REPORT', bootId: 'same', transport: 'title' });
+    const first = sendAndWait('claude', 'old').catch((error: Error) => error.message);
+    const blocked = new Error('blocked');
+    if (cause === 'timeout') {
+      vi.mocked(host.provider.eval).mockRejectedValueOnce(blocked);
+      await vi.advanceTimersByTimeAsync(STEP_TIMEOUT_MS);
+      expect(await first).toContain('timed out');
+    } else {
+      vi.mocked(host.provider.stop).mockRejectedValueOnce(blocked);
+      await tearDownWaiters(['claude'], { stopClick: true });
+      expect(await first).toContain('cancelled');
+    }
+    vi.mocked(host.provider.evalWithCallback).mockClear();
+    vi.mocked(host.provider.eval).mockRejectedValueOnce(blocked);
+    const refused = sendAndWait('claude', 'blocked retry').catch((error: unknown) => error);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(host.provider.send).toHaveBeenCalledTimes(1);
+    expect(host.provider.evalWithCallback).not.toHaveBeenCalled();
+    expect(await refused).toMatchObject({ name: 'ProviderResponseError', provider: 'claude', response: '[Error: bridge degraded]' });
+    expect(getInFlightProviders()).toEqual([]);
+
+    let release!: () => void;
+    vi.mocked(host.provider.eval).mockReturnValueOnce(new Promise<void>((resolve) => { release = resolve; }));
+    const batch = (mid: number, text: string) => JSON.stringify([{ ...done('claude', text), bootId: 'same', mid }]);
+    vi.mocked(host.provider.evalWithCallback).mockResolvedValueOnce(batch(1, 'old answer')).mockResolvedValueOnce('[]');
+    const next = fillAndAwaitNativeSend('claude', 'new');
+    await vi.advanceTimersByTimeAsync(0);
+    expect(host.provider.fill).not.toHaveBeenCalled();
+    expect(host.provider.evalWithCallback).not.toHaveBeenCalled();
+    const scripts = vi.mocked(host.provider.eval).mock.calls.map(([, script]) => script);
+    expect(scripts).toHaveLength(cause === 'timeout' ? 3 : 2);
+    for (const script of scripts) {
+      expect(script).toContain('CANCEL_WORKFLOW');
+      expect(script).toContain('bootId === "same"');
+      expect(script).toBe(scripts[0]);
+    }
+    release();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(host.provider.evalWithCallback).toHaveBeenCalledTimes(2);
+    expect(host.provider.fill).toHaveBeenCalledOnce();
+    expect(host.provider.stop).toHaveBeenCalledTimes(cause === 'timeout' ? 0 : 1);
+    vi.mocked(host.provider.evalWithCallback).mockResolvedValueOnce(batch(2, 'new answer'));
+    await pullProvider('claude');
+    await expect(next).resolves.toMatchObject({ response: 'new answer' });
   });
 
   it('marks a timed-out role skipped, abandons the page capture and never clicks Stop', async () => {

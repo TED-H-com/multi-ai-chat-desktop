@@ -1,7 +1,7 @@
 import { OUTBOX_MAX_BYTES, POLL_PULL_MS, PULL_MAX_DECODED_BYTES } from '../../shared/constants';
 import type { AIProvider, BridgeMessage } from '../../shared/types';
 import { host } from '../host';
-import { ProviderPageReloadedError } from '../workflow/providerResponse';
+import { ProviderPageReloadedError, ProviderResponseError } from '../workflow/providerResponse';
 import { publishBridgeMessage } from './bus';
 
 export const DONE_WATCHDOG_MS = 5000;
@@ -10,9 +10,15 @@ const DONE_MAX_BATCHES = 2 * Math.ceil(OUTBOX_MAX_BYTES / PULL_MAX_DECODED_BYTES
 export const AWAITING_MAX_MS = 10 * 60 * 1000;
 export const AWAITING_ABSOLUTE_MAX_MS = 60 * 60 * 1000;
 
+interface AbandonedResponse {
+  bootId?: string;
+  cancelled: boolean;
+  cancellation?: Promise<void>;
+}
+
 const lastConsumed = new Map<string, { bootId: string; mid: number }>();
 const pending = new Set<AIProvider>();
-const abandoned = new Set<AIProvider>();
+const abandoned = new Map<AIProvider, AbandonedResponse>();
 const degraded = new Set<AIProvider>();
 const pollTimers = new Map<AIProvider, ReturnType<typeof globalThis.setInterval>>();
 const pullInflight = new Map<AIProvider, { promise: Promise<void>; force: boolean }>();
@@ -86,10 +92,9 @@ export function handleTitleMessage(message: BridgeMessage): void {
       // Polling can beat even the first title for this document.
       if (consumed?.bootId !== message.bootId) lastConsumed.delete(message.provider);
       recoverProvider(message.provider);
-      if (rotated) {
-        abandoned.delete(message.provider);
-        notifyProviderBootRotation(message.provider);
-      }
+      const stoppedBoot = abandoned.get(message.provider)?.bootId;
+      if (rotated || (stoppedBoot && stoppedBoot !== message.bootId)) abandoned.delete(message.provider);
+      if (rotated) notifyProviderBootRotation(message.provider);
     }
     if (payload?.doneReady === true && typeof payload.doneMid === 'number' &&
         consumed?.bootId === message.bootId && payload.doneMid <= consumed.mid) return;
@@ -127,29 +132,59 @@ export function resetProviderBootState(provider: AIProvider): void {
   recoverProvider(provider);
 }
 
-export function abandonProviderResponse(provider: AIProvider): void {
-  abandoned.add(provider);
+export function abandonProviderResponse(provider: AIProvider, cancelled = false): AbandonedResponse {
+  const bootId = activeBoot.get(provider) ?? lastConsumed.get(provider)?.bootId ?? lastSeenBoot.get(provider);
+  const response = { bootId, cancelled };
+  abandoned.set(provider, response);
   setProviderAwaiting(provider, false);
+  return response;
 }
 
 export function expireProviderResponse(provider: AIProvider): void {
   if (!pending.has(provider)) return;
-  abandonProviderResponse(provider);
-  const boot = activeBoot.get(provider);
+  const response = abandonProviderResponse(provider);
+  response.cancellation = cancelCapture(provider, response).catch(() => undefined);
+}
+
+async function cancelCapture(provider: AIProvider, response: AbandonedResponse): Promise<void> {
+  const boot = response.bootId ?? activeBoot.get(provider);
   const samePage = boot ? `window.__MAC_BRIDGE__.bootId === ${JSON.stringify(boot)} && ` : '';
   const message = JSON.stringify({ v: 1, action: 'CANCEL_WORKFLOW', provider });
-  void host.provider.eval(provider, `window.__MAC_BRIDGE__ && ${samePage}window.__MAC_BRIDGE__.dispatch(${message});`)
-    .catch(() => undefined);
+  await host.provider.eval(provider, `window.__MAC_BRIDGE__ && ${samePage}window.__MAC_BRIDGE__.dispatch(${message});`);
+  response.cancelled = true;
 }
 
 // A stopped page can still have unacknowledged replies, including batches beyond
 // the first 1 MB. Drain before registering a replacement, even on legacy pages.
 export function drainAbandonedResponses(provider: AIProvider): Promise<void> | undefined {
-  if (!abandoned.has(provider)) return;
-  return pullProviderInner(provider, { force: true, drainAfter: 0 }).then(() => {
-    abandoned.delete(provider);
-    recoverProvider(provider);
-  });
+  const response = abandoned.get(provider);
+  if (response) return releaseAndDrain(provider, response);
+}
+
+async function releaseAndDrain(provider: AIProvider, response: AbandonedResponse): Promise<void> {
+  const epoch = bootEpoch.get(provider);
+  const checkCurrent = () => {
+    if (abandoned.get(provider) !== response || bootEpoch.get(provider) !== epoch) {
+      throw new ProviderPageReloadedError(provider);
+    }
+  };
+  // An empty outbox does not mean the old engine wait has ended. Join a
+  // pending timeout cancellation and retry a refused cancellation or Stop.
+  if (response.cancellation) await response.cancellation;
+  checkCurrent();
+  if (!response.cancelled) {
+    try {
+      await cancelCapture(provider, response);
+    } catch {
+      checkCurrent();
+      throw new ProviderResponseError(provider, '[Error: bridge degraded]', 'bridge degraded');
+    }
+    checkCurrent();
+  }
+  await pullProviderInner(provider, { force: true, drainAfter: 0 });
+  checkCurrent();
+  abandoned.delete(provider);
+  recoverProvider(provider);
 }
 
 export function setProviderAwaiting(provider: AIProvider, awaiting: boolean): void {
@@ -315,10 +350,10 @@ function synthesizeDone(provider: AIProvider, payload: string): Promise<void> {
     .then(() => {
       if (awaitingEpoch.get(provider) === epoch) return host.provider.stop(provider);
     })
-    .catch(() => undefined)
-    .then(() => {
+    .then(() => true, () => false)
+    .then((stopped) => {
       if (synthesizeInflight.get(provider)?.token !== token || awaitingEpoch.get(provider) !== epoch) return;
-      abandonProviderResponse(provider);
+      abandonProviderResponse(provider, stopped);
       publish({
         v: 1,
         action: 'RESPONSE_DONE',
