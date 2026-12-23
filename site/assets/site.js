@@ -4,9 +4,188 @@
   "use strict";
 
   const translations = {
+    en: {
+      "skip": "Skip to content",
+      "brand.aria": "Multi-AI Chat Desktop home",
+      "brand.edition": "Desktop",
+      "nav.aria": "Primary navigation",
+      "nav.install": "Install",
+      "nav.workflows": "Workflows",
+      "nav.compare": "Compare",
+      "nav.privacy": "Privacy",
+      "nav.project": "Project",
+      "language.label": "Language",
+      "language.changed": "Website language changed to English",
+      "header.github": "GitHub",
+      "hero.eyebrow": "Stable release · v1.9.8",
+      "hero.title": "Four perspectives. One deliberate answer.",
+      "hero.copy": "Ask once, then let your signed-in ChatGPT, Claude, Gemini, and Grok web sessions answer, review, challenge, and refine one another in a dedicated desktop workspace.",
+      "hero.download": "Download v1.9.8",
+      "hero.source": "View source",
+      "hero.trust": "No API keys · no analytics · local provider profiles · MIT licensed",
+      "hero.art_aria": "The four AI-Sister provider characters",
+      "hero.image_alt": "The four AI-Sister characters together",
+      "hero.card_kicker": "A workflow, not a tab wall",
+      "hero.card_title": "One workspace. Four live sessions.",
+      "status.aria": "Project status",
+      "status.kicker": "Feature-frozen",
+      "status.text": "Maintenance mode: four active web sessions by default, with optional experimental Meta AI as a fifth standby. Compatibility, security, accessibility, and release-critical fixes continue.",
+      "status.link": "Latest release →",
+      "install.eyebrow": "Start here",
+      "install.title": "Install the stable desktop release.",
+      "install.copy": "Choose the artifact for your computer, then sign in on each provider's real page. The control pane never asks for or stores your password.",
+      "install.ci_only": "CI-only",
+      "install.windows": "Windows 10/11. Choose the installer or portable build. Unsigned artifacts may trigger SmartScreen; WebView2 is required.",
+      "install.macos": "Ad-hoc signed, not notarized. Use Privacy & Security → Open Anyway after the first launch attempt. No Intel artifact.",
+      "install.linux": "Make the AppImage executable before opening it. Packaging passes CI; a current maintainer real-device report is still needed.",
+      "install.download": "Open downloads →",
+      "install.first_title": "First run: connect your own sessions",
+      "install.first_text": "Open ChatGPT, Claude, Gemini, and Grok once, then complete each official sign-in flow. Meta AI is optional in Settings. Accounts, subscriptions, regional rules, quotas, and security challenges still apply.",
+      "source.eyebrow": "Unreleased · desktop source",
+      "source.title": "Follow a reply across two turns",
+      "source.metric": "When a page redraws 100 replies, the app checks for new text in 1.7 ms, down from 29.3 ms. These are median local scan times over nine Chromium runs per build. The timer excludes model generation.",
+      "source.try": "Try a follow-up with a code example",
+      "source.example": "In Free, ask two providers to explain a loop, show three lines of code and end with a caveat. Then ask them to change the example. Check that each pane received the follow-up once and kept the text on both sides of the code.",
+      "source.command": "After installing the development prerequisites, run the checks and build the frontend locally.",
+      "source.updates": "The update check verifies the GitHub repository and tag. If it times out after 15 seconds, you can retry.",
+      "release.eyebrow": "Stable release · v1.9.8",
+      "release.title": "v1.9.8 keeps replies flowing between providers.",
+      "release.copy": "ChatGPT and Claude compatibility repairs, safer reply delivery, and security maintenance are included in this desktop update.",
+      "release.one_title": "Keep the ChatGPT answer",
+      "release.one_text": "A valid captured reply no longer becomes a false send-confirmation error when the matching user-message node is missing. Historical replies and prompt echoes remain excluded.",
+      "release.two_title": "Read Claude reply bodies",
+      "release.two_text": "Claude adapter v5 recognizes the CDS assistant reply layout and retains the older selectors. Signed-in compatibility still needs a live retest.",
+      "release.three_title": "Protect the next turn",
+      "release.three_text": "Delayed acknowledgements and callbacks from an older turn or reloaded page no longer consume or stop the next reply.",
+      "release.four_title": "Maintain privacy and dependencies",
+      "release.four_text": "Diagnostic API-key fields are redacted, vulnerable dependencies are refreshed, and update checks use the current repository.",
+      "release.credits": "Install the desktop update to receive the engine and bridge repairs; refreshing adapters alone is insufficient. Windows and Apple Silicon launch/login retests remain pending.",
+      "release.notes": "Read release notes →",
+      "workflow.eyebrow": "Choose the conversation shape",
+      "workflow.title": "Six presets. More than six answers.",
+      "workflow.copy": "Compare quickly, challenge an argument, build software plans, or spend a full session turning many perspectives into a decision.",
+      "workflow.free_title": "Free",
+      "workflow.free_text": "Selected providers answer in parallel for fast comparison and image prompts.",
+      "workflow.free_meta": "Parallel · selected providers",
+      "workflow.debate_title": "Debate",
+      "workflow.debate_text": "Pro, con, judge, and synthesis roles stress-test a decision or argument.",
+      "workflow.debate_meta": "4 roles · sequential",
+      "workflow.consult_title": "Consult",
+      "workflow.consult_text": "Two independent answers feed a review and a final recommendation.",
+      "workflow.consult_meta": "Parallel + review",
+      "workflow.coding_title": "Coding",
+      "workflow.coding_text": "Specification, reviews, implementation passes, tests, acceptance, and final output.",
+      "workflow.coding_meta": "8 structured steps",
+      "workflow.roundtable_title": "Roundtable",
+      "workflow.roundtable_text": "Four seats carry same-session history through five adversarial rounds.",
+      "workflow.roundtable_meta": "5 rounds · 20 contributions",
+      "workflow.brainstorm_title": "Brainstorm",
+      "workflow.brainstorm_text": "Rotating lenses move from framing and divergence to a decision-ready portfolio.",
+      "workflow.brainstorm_meta": "12 rounds · 48 contributions",
+      "workflow.note": "Brainstorm is intentionally substantial: keep all four sessions signed in and allow about 45 to 90 minutes. Preflight identifies an unavailable role instead of silently replacing it.",
+      "process.eyebrow": "Local-first by design",
+      "process.title": "Your sessions stay yours.",
+      "process.copy": "The app coordinates real provider pages while keeping its own state on your computer. It adds workflow, not another conversation cloud.",
+      "process.one_title": "Sign in directly",
+      "process.one_text": "Each provider runs in a separate local WebView profile. The control pane never asks for or stores your password.",
+      "process.two_title": "Choose a workflow",
+      "process.two_text": "Select parallel targets or assign structured roles; unavailable providers are surfaced before a serial run.",
+      "process.three_title": "Review one transcript",
+      "process.three_text": "Read chronological results, inspect the live provider when needed, then continue or start a clean conversation.",
+      "compare.eyebrow": "Two editions, one idea",
+      "compare.title": "Pick the workspace that fits.",
+      "compare.copy": "Both editions use your signed-in web sessions without API keys. The difference is how much workflow and local tooling you want around them.",
+      "compare.caption": "Desktop and browser extension comparison",
+      "compare.feature": "Feature",
+      "compare.desktop": "Desktop",
+      "compare.browser": "Browser extension",
+      "compare.best_label": "Best for",
+      "compare.best_desktop": "Dedicated workflows and local continuity",
+      "compare.best_browser": "Lightweight work inside Chrome",
+      "compare.runtime_label": "Workspace",
+      "compare.runtime_desktop": "Tauri app with isolated provider profiles",
+      "compare.runtime_browser": "Side Panel plus your existing tabs",
+      "compare.tools_label": "Local tools",
+      "compare.tools_desktop": "Sessions, snapshots/replay, diagnostics, text files",
+      "compare.tools_browser": "Browser-native, compact controls",
+      "compare.shared_label": "Shared foundation",
+      "compare.shared_desktop": "Four real web sessions · zero API keys",
+      "compare.shared_browser": "Real provider tabs · zero API keys",
+      "compare.get_desktop": "Get Desktop",
+      "compare.install_browser": "Install browser extension →",
+      "compare.visit_browser": "Browser website →",
+      "privacy.eyebrow": "A narrow trust boundary",
+      "privacy.title": "No API keys. No telemetry. No hidden relay.",
+      "privacy.copy": "Your prompts go to the providers you select. The app does not add an account server or analytics layer between you and them.",
+      "privacy.badge": "Provider webviews receive zero Tauri permissions",
+      "privacy.one": "Cookies and provider profiles remain in local app data, isolated per provider.",
+      "privacy.two": "Only the bundled local control pane can call app commands.",
+      "privacy.three": "Adapter updates are schema-validated JSON and cannot expand bundled URL scopes.",
+      "privacy.four": "Snapshots are opt-in, local, and use one of four frozen privacy tiers.",
+      "privacy.five": "Diagnostics exclude page text, input values, cookies, storage, queries, and fragments.",
+      "privacy.six": "Exports, debug bundles, and share actions require an explicit user action.",
+      "limits.eyebrow": "Honest boundaries",
+      "limits.title": "Automation follows changing websites.",
+      "limits.copy": "Evidence is reported as evidence, not as a promise that every provider, account, or platform path works today.",
+      "limits.providers_title": "Provider changes",
+      "limits.providers_text": "A DOM or login-flow change can temporarily break automatic input, send, or completion detection until an adapter update ships.",
+      "limits.accounts_title": "Account rules remain",
+      "limits.accounts_text": "Subscriptions, quotas, regional rules, and challenges still apply. Claude requires login; Gemini and Grok blocks need user action.",
+      "limits.platforms_title": "Platform evidence differs",
+      "limits.platforms_text": "The current release has CI and artifact checks. Earlier Windows launch and partial Apple Silicon evidence are recorded separately in the compatibility matrix.",
+      "limits.live_title": "These changes are not live-retested",
+      "limits.live_text": "v1.9.8 has automated regression coverage, but no new signed-in Windows or Apple Silicon smoke test. ChatGPT issue #132 still needs a Windows reporter retest, and Grok must be checked past Cloudflare on Apple Silicon. Meta remains experimental. The existing GLib advisory is recorded in the release notes.",
+      "limits.scope_title": "Frozen product scope",
+      "limits.scope_text": "v1.9.8 keeps five choices with exactly four active. Meta AI is experimental, optional, and standby by default. Guest, email/mobile, or Facebook/Instagram sign-in must finish in the Meta pane. No sixth provider, marketplace, graph editor, embedded terminal agent, telemetry, self-updater, or new snapshot schema is planned.",
+      "limits.matrix_title": "Read the evidence",
+      "limits.matrix_text": "The compatibility matrix separates real-device, focused, automated, and CI-only checks.",
+      "limits.matrix_link": "Open compatibility matrix →",
+      "project.eyebrow": "Open source, maintenance-minded",
+      "project.title": "Built for people who want more than the first answer.",
+      "project.copy": "Multi-AI Chat Desktop is MIT-licensed software by Ted Huang / TED-H, sponsored by AI-Sister.com. Issues and pull requests are welcome within the frozen maintenance scope.",
+      "project.repository": "View repository →",
+      "project.readme": "Read documentation",
+      "project.credits_title": "Community credits",
+      "project.rumi": "Rumi-3653 contributed the ChatGPT v7 login detector repair.",
+      "project.george": "ufgeorge reported the Brainstorm interruption that shaped v1.8.6 recovery.",
+      "project.earlier": "Dave Tseng, CE Lin, and community testers contributed reliability fixes, adapter work, careful reproductions, and sanitized evidence across earlier releases.",
+      "project.all_credits": "See full credits →",
+      "closing.eyebrow": "Ready when your sessions are",
+      "closing.title": "Ask once. Make the answers work together.",
+      "closing.download": "Download v1.9.8 →",
+      "footer.note": "Local-first multi-provider workflows. No tracking on this website.",
+      "footer.artwork": "AI-Sister artwork is owner-supplied and used with project-specific permission.",
+      "footer.artwork_link": "Artwork notice",
+      "footer.links_aria": "Project links",
+      "footer.releases": "Releases",
+      "footer.issues": "Issues",
+      "footer.security": "Security",
+      "footer.license": "MIT License",
+      "footer.hub": "All projects",
+      "footer.trademarks": "Provider names and marks belong to their respective owners. No affiliation implied.",
+      "flow.ready.kicker": "First run",
+      "flow.ready.title": "Sign in on their page",
+      "flow.ready.intro": "v1.9.8 never asks for the password. A pane is Ready only when its composer can take input.",
+      "flow.preset.kicker": "Six presets",
+      "flow.preset.title": "New chats start on Free",
+      "flow.preset.intro": "Free asks the providers you picked, all at once. The other presets give each role a turn.",
+      "flow.brainstorm.kicker": "Brainstorm",
+      "flow.brainstorm.title": "Brainstorm waits for you",
+      "flow.brainstorm.intro": "A provider error stops Debate, Consult, Coding, and Roundtable. Free keeps going.",
+      "flow.prompt.kicker": "Message path",
+      "flow.prompt.title": "Rust carries the prompt",
+      "flow.prompt.intro": "You type in the local control pane. That pane does not reach the provider page on its own.",
+      "flow.trust.kicker": "Trust line",
+      "flow.trust.title": "Only the pane can call",
+      "flow.trust.intro": "Provider pages load inside the app, but they stay on the far side of the trust line.",
+      "flow.adapter.kicker": "Adapter refresh",
+      "flow.adapter.title": "Only a newer file lands",
+      "flow.adapter.intro": "A newer adapter file can replace the one already in the app."
+    },
     "zh-TW": {
       "skip": "跳到主要內容",
       "brand.aria": "Multi-AI Chat Desktop 首頁",
+      "brand.edition": "桌面版",
       "nav.aria": "主要導覽",
       "nav.install": "安裝",
       "nav.workflows": "Workflows",
@@ -33,8 +212,6 @@
       "install.eyebrow": "從這裡開始",
       "install.title": "安裝穩定桌面版。",
       "install.copy": "選擇符合電腦的平台產物，再到各 provider 的真實頁面登入。Control pane 不會詢問或儲存你的密碼。",
-      "install.verified": "已驗證",
-      "install.partial": "部分驗證",
       "install.ci_only": "僅 CI",
       "install.windows": "支援 Windows 10/11；可選安裝版或 portable。未簽章產物可能觸發 SmartScreen，並需要 WebView2。",
       "install.macos": "已做 ad-hoc 簽章，但未 notarize。第一次嘗試啟動後，請到「隱私權與安全性」選擇「仍要打開」。沒有 Intel 產物。",
@@ -46,7 +223,7 @@
       "source.title": "追問一次，檢查兩輪回覆",
       "source.metric": "網頁重新繪製 100 則回覆後，掃描新內容的時間從 29.3 毫秒降至 1.7 毫秒。這是兩個版本各在 Chromium 量測九次的中位數，只計算本機掃描時間，不含模型生成時間。",
       "source.try": "試著追問一個程式碼範例",
-      "source.example": "在 Free 選兩家服務，請它們解釋迴圈、列出三行程式碼，最後補充一個注意事項。接著請它們換個例子。確認每個窗格只收到一次追問，而且程式碼前後的文字都還在。",
+      "source.example": "在自由分送選兩家服務，請它們解釋迴圈、列出三行程式碼，最後補充一個注意事項。接著請它們換個例子。確認每個窗格只收到一次追問，而且程式碼前後的文字都還在。",
       "source.command": "備妥開發環境後，執行以下指令，在本機驗證並建置前端。",
       "source.updates": "檢查更新時會核對 GitHub 儲存庫和版本標籤。若等了 15 秒仍無回應，就能重試。",
       "release.eyebrow": "穩定版 · v1.9.8",
@@ -186,6 +363,7 @@
     "ja": {
       "skip": "本文へ移動",
       "brand.aria": "Multi-AI Chat Desktop ホーム",
+      "brand.edition": "デスクトップ",
       "nav.aria": "メインナビゲーション",
       "nav.install": "インストール",
       "nav.workflows": "ワークフロー",
@@ -212,8 +390,6 @@
       "install.eyebrow": "ここから開始",
       "install.title": "安定版Desktopをインストール。",
       "install.copy": "お使いのPC向けartifactを選び、各providerの実ページでloginしてください。Control paneがパスワードを尋ねたり保存したりすることはありません。",
-      "install.verified": "検証済み",
-      "install.partial": "部分検証",
       "install.ci_only": "CIのみ",
       "install.windows": "Windows 10/11。Installerまたはportable版を選べます。未署名artifactでSmartScreenが出る場合があり、WebView2が必要です。",
       "install.macos": "Ad-hoc署名済み、notarize未実施。初回起動を試した後、「プライバシーとセキュリティ」から「このまま開く」を選択します。Intel版はありません。",
@@ -365,6 +541,7 @@
     "de": {
       "skip": "Zum Inhalt springen",
       "brand.aria": "Startseite von Multi-AI Chat Desktop",
+      "brand.edition": "Desktop",
       "nav.aria": "Hauptnavigation",
       "nav.install": "Installieren",
       "nav.workflows": "Workflows",
@@ -391,8 +568,6 @@
       "install.eyebrow": "Hier beginnen",
       "install.title": "Die stabile Desktopausgabe installieren.",
       "install.copy": "Wähle das passende Artefakt und melde dich auf der echten Seite jedes Anbieters an. Das Control Pane fragt dein Passwort weder ab noch speichert es dieses.",
-      "install.verified": "Verifiziert",
-      "install.partial": "Teilweise geprüft",
       "install.ci_only": "Nur CI",
       "install.windows": "Windows 10/11. Wähle Installer oder portable Version. Unsignierte Artefakte können SmartScreen auslösen; WebView2 ist erforderlich.",
       "install.macos": "Ad-hoc signiert, nicht notarisiert. Nach dem ersten Startversuch unter Datenschutz & Sicherheit „Dennoch öffnen“ wählen. Kein Intel-Artefakt.",
@@ -404,7 +579,7 @@
       "source.title": "Antworten über zwei Runden prüfen",
       "source.metric": "Wenn die Seite 100 Antworten neu aufbaut, dauert die Suche nach neuem Text 1,7 statt 29,3 ms. Das ist der Median aus je neun lokalen Messungen in Chromium. Die Rechenzeit des Modells ist ausgeklammert.",
       "source.try": "Eine Rückfrage zu einem Codebeispiel stellen",
-      "source.example": "Wähle in Free zwei Anbieter aus. Bitte beide um eine Erklärung zu Schleifen, drei Zeilen Code und einen abschließenden Hinweis. Frage dann nach einem anderen Beispiel. Prüfe, ob jeder Anbieter die Rückfrage genau einmal erhalten hat und der Text vor und nach dem Code erhalten bleibt.",
+      "source.example": "Wähle in Frei zwei Anbieter aus. Bitte beide um eine Erklärung zu Schleifen, drei Zeilen Code und einen abschließenden Hinweis. Frage dann nach einem anderen Beispiel. Prüfe, ob jeder Anbieter die Rückfrage genau einmal erhalten hat und der Text vor und nach dem Code erhalten bleibt.",
       "source.command": "Nach dem Einrichten der Entwicklungsumgebung kannst du die Prüfungen ausführen und das Frontend lokal bauen.",
       "source.updates": "Die Update-Suche prüft das GitHub-Repository und den Tag. Bleibt die Antwort 15 Sekunden lang aus, kannst du es erneut versuchen.",
       "release.eyebrow": "Stabile Version · v1.9.8",
@@ -553,19 +728,42 @@
   const metadata = {
     en: {
       title: "Multi-AI Chat Desktop · four AI perspectives, one workflow",
-      description: "Ask once and coordinate answers from your signed-in ChatGPT, Claude, Gemini, and Grok web sessions, without API keys."
+      description: "Ask once and coordinate answers from your signed-in ChatGPT, Claude, Gemini, and Grok web sessions, without API keys.",
+      ogDescription: "A local-first desktop workflow hub for your signed-in ChatGPT, Claude, Gemini, and Grok web sessions."
     },
     "zh-TW": {
       title: "Multi-AI Chat Desktop · 四種 AI 觀點，一個 workflow",
-      description: "只問一次，協調已登入的 ChatGPT、Claude、Gemini、Grok 網頁 session；不需 API Key。"
+      description: "只問一次，協調已登入的 ChatGPT、Claude、Gemini、Grok 網頁 session；不需 API Key。",
+      ogDescription: "為已登入的 ChatGPT、Claude、Gemini 與 Grok 網頁 session 打造的 local-first 桌面 workflow 中樞。"
     },
     ja: {
       title: "Multi-AI Chat Desktop · 4つのAI視点を1つのworkflowへ",
-      description: "一度質問し、ログイン済みのChatGPT、Claude、Gemini、Grok WebセッションをAPIキーなしで連携。"
+      description: "一度質問し、ログイン済みのChatGPT、Claude、Gemini、Grok WebセッションをAPIキーなしで連携。",
+      ogDescription: "ログイン済みのChatGPT、Claude、Gemini、Grok Webセッションを連携するlocal-firstなデスクトップworkflowハブ。"
     },
     de: {
       title: "Multi-AI Chat Desktop · vier KI-Perspektiven, ein Workflow",
-      description: "Eine Frage, koordinierte Antworten deiner angemeldeten ChatGPT-, Claude-, Gemini- und Grok-Web-Sitzungen, ohne API-Schlüssel."
+      description: "Eine Frage, koordinierte Antworten deiner angemeldeten ChatGPT-, Claude-, Gemini- und Grok-Web-Sitzungen, ohne API-Schlüssel.",
+      ogDescription: "Ein Local-first-Desktop-Workflow-Hub für deine angemeldeten Web-Sitzungen von ChatGPT, Claude, Gemini und Grok."
+    }
+  };
+
+  const readmeLinks = {
+    en: {
+      readme: "https://github.com/TED-H-com/multi-ai-chat-desktop/blob/main/README.md",
+      credits: "https://github.com/TED-H-com/multi-ai-chat-desktop/blob/main/README.md#project-and-credits"
+    },
+    "zh-TW": {
+      readme: "https://github.com/TED-H-com/multi-ai-chat-desktop/blob/main/README.zh-TW.md",
+      credits: "https://github.com/TED-H-com/multi-ai-chat-desktop/blob/main/README.zh-TW.md#專案與致謝"
+    },
+    ja: {
+      readme: "https://github.com/TED-H-com/multi-ai-chat-desktop/blob/main/README.ja.md",
+      credits: "https://github.com/TED-H-com/multi-ai-chat-desktop/blob/main/README.ja.md#プロジェクトと謝辞"
+    },
+    de: {
+      readme: "https://github.com/TED-H-com/multi-ai-chat-desktop/blob/main/README.de.md",
+      credits: "https://github.com/TED-H-com/multi-ai-chat-desktop/blob/main/README.de.md#projekt-und-danksagung"
     }
   };
 
@@ -579,11 +777,18 @@
 
   const valueFor = (locale, key, fallback) => translations[locale]?.[key] ?? fallback;
 
-  const updateBrowserLinks = (locale) => {
+  const updateLocaleLinks = (locale) => {
     document.querySelectorAll('a[href^="https://ted-h-com.github.io/multi-ai-chat/"]').forEach((link) => {
       const url = new URL("https://ted-h-com.github.io/multi-ai-chat/");
       if (locale !== "en") url.searchParams.set("lang", locale);
       link.href = url.toString();
+    });
+    const docs = readmeLinks[locale] ?? readmeLinks.en;
+    document.querySelectorAll('a[data-i18n="project.readme"]').forEach((link) => {
+      link.href = docs.readme;
+    });
+    document.querySelectorAll('a[data-i18n="project.all_credits"]').forEach((link) => {
+      link.href = docs.credits;
     });
   };
 
@@ -591,27 +796,27 @@
     document.documentElement.lang = locale;
     textNodes.forEach((node) => {
       const fallback = originalText.get(node) ?? "";
-      node.textContent = locale === "en" ? fallback : valueFor(locale, node.dataset.i18n, fallback);
+      node.textContent = valueFor(locale, node.dataset.i18n, fallback);
     });
     ariaNodes.forEach((node) => {
       const fallback = originalAria.get(node) ?? "";
-      node.setAttribute("aria-label", locale === "en" ? fallback : valueFor(locale, node.dataset.i18nAria, fallback));
+      node.setAttribute("aria-label", valueFor(locale, node.dataset.i18nAria, fallback));
     });
     altNodes.forEach((node) => {
       const fallback = originalAlt.get(node) ?? "";
-      node.setAttribute("alt", locale === "en" ? fallback : valueFor(locale, node.dataset.i18nAlt, fallback));
+      node.setAttribute("alt", valueFor(locale, node.dataset.i18nAlt, fallback));
     });
 
     document.title = metadata[locale].title;
     document.querySelector('meta[name="description"]')?.setAttribute("content", metadata[locale].description);
     document.querySelector('meta[property="og:title"]')?.setAttribute("content", metadata[locale].title);
-    document.querySelector('meta[property="og:description"]')?.setAttribute("content", metadata[locale].description);
+    document.querySelector('meta[property="og:description"]')?.setAttribute("content", metadata[locale].ogDescription);
     document.querySelector("#language").value = locale;
-    updateBrowserLinks(locale);
+    updateLocaleLinks(locale);
 
     if (announce) {
       const status = document.querySelector("#language-status");
-      status.textContent = locale === "en" ? "Website language changed to English" : valueFor(locale, "language.changed", "");
+      status.textContent = valueFor(locale, "language.changed", "");
     }
   };
 
