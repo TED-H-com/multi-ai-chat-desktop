@@ -41,20 +41,38 @@ fn state() -> &'static Mutex<BridgeState> {
     STATE.get_or_init(|| Mutex::new(BridgeState::default()))
 }
 
-pub(crate) fn ingest_title(
-    app: &tauri::AppHandle,
+pub(crate) fn title_message(
     provider: &str,
     title: &str,
+    url: &tauri::Url,
+    expected_boot: Option<&str>,
 ) -> Option<BridgeMessage> {
     let mut msg = decode_title_frame(title).ok().flatten()?;
-    let boot_id = msg.boot_id.clone()?;
-    let seq = msg.seq?;
+    if !crate::adapters::url_matches_provider_app(provider, url).ok()?
+        || msg
+            .provider
+            .as_deref()
+            .is_some_and(|claimed| claimed != provider)
+        || expected_boot.is_some_and(|expected| msg.boot_id.as_deref() != Some(expected))
+    {
+        return None;
+    }
     msg.provider = Some(provider.to_string());
     msg.transport = Some("title".into());
     if !is_title_action_allowed(&msg) || !webviews::bridge_title_is_eligible(provider, &msg) {
         return None;
     }
 
+    Some(msg)
+}
+
+pub(crate) fn ingest_title(
+    app: &tauri::AppHandle,
+    provider: &str,
+    msg: BridgeMessage,
+) -> Option<BridgeMessage> {
+    let boot_id = msg.boot_id.clone()?;
+    let seq = msg.seq?;
     let mut guard = state().lock().ok()?;
     let previous = provider_transport_snapshot(&guard, provider);
     rotate_boot_if_needed(&mut guard, provider, &boot_id);
@@ -74,15 +92,32 @@ pub(crate) fn ingest_title(
 }
 
 fn is_title_action_allowed(msg: &BridgeMessage) -> bool {
-    if msg.action != "STATUS_REPORT" {
+    if msg.v != 1 || msg.action != "STATUS_REPORT" || msg.seq == Some(0) {
         return false;
     }
-    if let Some(payload) = msg.payload.as_ref() {
-        if payload.get("bulkReady").is_some() {
-            return true;
-        }
-    }
-    true
+    let Some(boot) = msg.boot_id.as_deref() else {
+        return false;
+    };
+    let Some(payload) = msg.payload.as_ref().and_then(|value| value.as_object()) else {
+        return false;
+    };
+    let valid_enum = |name: &str, choices: &[&str]| {
+        payload.get(name).map_or(true, |value| {
+            value.as_str().is_some_and(|s| choices.contains(&s))
+        })
+    };
+    boot.len() == 8
+        && boot.bytes().all(|b| b.is_ascii_alphanumeric())
+        && payload.get("bootId").map_or(true, |value| value == boot)
+        && valid_enum("dom", &["unknown", "ready"])
+        && valid_enum("login", &["unknown", "logged_in", "logged_out", "blocked"])
+        && valid_enum("bridge", &["ok", "degraded"])
+        && valid_enum("adapter", &["ok", "broken"])
+        && ["thinking", "loggedIn", "doneReady"]
+            .iter()
+            .all(|key| payload.get(*key).map_or(true, |v| v.is_boolean()))
+        && payload.get("bulkReady").map_or(true, |v| v.is_u64())
+        && payload.get("reason").map_or(true, |v| v.is_string())
 }
 
 fn accept_seq(state: &mut BridgeState, provider: &str, boot_id: &str, seq: u64) -> bool {
@@ -168,6 +203,10 @@ fn decode_title_frame(title: &str) -> Result<Option<BridgeMessage>, String> {
     let decoded = base64_url_decode_to_string(encoded)?;
     let mut msg: BridgeMessage =
         serde_json::from_str(&decoded).map_err(|error| error.to_string())?;
+    if msg.boot_id.as_deref().is_some_and(|id| id != boot_id) || msg.seq.is_some_and(|id| id != seq)
+    {
+        return Err("conflicting title identifiers".into());
+    }
     msg.boot_id = Some(boot_id.to_string());
     msg.seq = Some(seq);
     Ok(Some(msg))
@@ -252,6 +291,59 @@ mod tests {
         assert!(!accept_seq(&mut state, "chatgpt", "boot1", 1));
         assert!(!accept_seq(&mut state, "chatgpt", "boot1", 0));
         assert!(accept_seq(&mut state, "chatgpt", "boot1", 2));
+    }
+
+    fn status_frame(payload: serde_json::Value) -> String {
+        let msg = serde_json::json!({
+            "v": 1, "action": "STATUS_REPORT", "provider": "chatgpt",
+            "seq": 1, "bootId": "boot1234", "payload": payload
+        });
+        format!(
+            "{TITLE_PREFIX}boot1234|1|{}",
+            encode_for_test(&msg.to_string())
+        )
+    }
+
+    #[test]
+    fn title_gate_rejects_sso_and_wrong_boot_before_seq_rotation() {
+        let frame = status_frame(serde_json::json!({"dom":"ready","login":"logged_in"}));
+        let app = tauri::Url::parse("https://chatgpt.com/c/1").unwrap();
+        let sso = tauri::Url::parse("https://auth.openai.com/login").unwrap();
+        assert!(title_message("chatgpt", &frame, &sso, Some("boot1234")).is_none());
+        assert!(title_message("chatgpt", &frame, &app, Some("boot5678")).is_none());
+        assert!(title_message("chatgpt", &frame, &app, Some("boot1234")).is_some());
+    }
+
+    #[test]
+    fn title_gate_rejects_invalid_version_and_status_fields() {
+        let app = tauri::Url::parse("https://chatgpt.com").unwrap();
+        for payload in [
+            r#"{"login":"yes"}"#,
+            r#"{"dom":"loaded"}"#,
+            r#"{"thinking":1}"#,
+            r#"{"bridge":"online"}"#,
+            r#"{"adapter":"valid"}"#,
+            r#"{"bulkReady":-1}"#,
+            r#"{"doneReady":"true"}"#,
+            r#"{"bootId":"boot5678"}"#,
+        ] {
+            let frame = status_frame(serde_json::from_str(payload).unwrap());
+            assert!(
+                title_message("chatgpt", &frame, &app, Some("boot1234")).is_none(),
+                "{payload}"
+            );
+        }
+        for invalid in [
+            r#"{"v":2,"action":"STATUS_REPORT","payload":{}}"#,
+            r#"{"v":1,"action":"STATUS_REPORT","provider":"claude","payload":{}}"#,
+            r#"{"v":1,"action":"STATUS_REPORT","bootId":"boot5678","payload":{}}"#,
+            r#"{"v":1,"action":"STATUS_REPORT","seq":2,"payload":{}}"#,
+        ] {
+            let frame = format!("{TITLE_PREFIX}boot1234|1|{}", encode_for_test(invalid));
+            assert!(title_message("chatgpt", &frame, &app, Some("boot1234")).is_none());
+        }
+        let hint = status_frame(serde_json::json!({"bulkReady": 1, "doneReady": true}));
+        assert!(title_message("chatgpt", &hint, &app, Some("boot1234")).is_some());
     }
 
     #[test]

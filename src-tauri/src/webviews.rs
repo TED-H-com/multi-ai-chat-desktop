@@ -147,8 +147,62 @@ fn grok_document_title_signal(
     GrokDocumentTitleSignal::Ignore
 }
 
-fn handle_provider_document_title(app: &AppHandle, provider: &str, title: &str) {
-    let _ = crate::bridge::ingest_title(app, provider, title);
+fn handle_provider_document_title(
+    webview: &tauri::Webview,
+    app: &AppHandle,
+    provider: &str,
+    title: &str,
+    url: &tauri::Url,
+) {
+    let (epoch, expected) = {
+        let Ok(guard) = runtime().lock() else { return };
+        (
+            guard.title_epoch.get(provider).copied().unwrap_or_default(),
+            guard.status_boot.get(provider).cloned(),
+        )
+    };
+    // Grok binds its boot through the delayed driver, independently of status.
+    let expected = expected.as_deref().filter(|_| provider != "grok");
+    let Some(msg) = crate::bridge::title_message(provider, title, url, expected) else {
+        return;
+    };
+    if provider == "grok" || expected.is_some() {
+        crate::bridge::ingest_title(app, provider, msg);
+        return;
+    }
+
+    // A first frame may be queued from the previous document. Confirm the live
+    // bootstrap before letting it establish a boot or consume a sequence number.
+    let Ok(boot) = serde_json::to_string(&msg.boot_id) else {
+        return;
+    };
+    let script =
+        format!("Boolean(window.__MAC_BRIDGE__ && window.__MAC_BRIDGE__.bootId === {boot})");
+    let app = app.clone();
+    let provider = provider.to_string();
+    let _ = webview.eval_with_callback(script, move |raw| {
+        if eval_callback_reports_true(&raw)
+            && current_url_matches_provider(&app, &provider).unwrap_or(false)
+            && runtime().lock().is_ok_and(|guard| {
+                title_boot_is_current(&guard, &provider, epoch, msg.boot_id.as_deref())
+            })
+        {
+            crate::bridge::ingest_title(&app, &provider, msg.clone());
+        }
+    });
+}
+
+fn title_boot_is_current(
+    guard: &ProviderRuntime,
+    provider: &str,
+    epoch: u64,
+    boot: Option<&str>,
+) -> bool {
+    guard.title_epoch.get(provider).copied().unwrap_or_default() == epoch
+        && guard
+            .status_boot
+            .get(provider)
+            .map_or(true, |current| Some(current.as_str()) == boot)
 }
 
 fn set_provider_challenge_blocked(app: &AppHandle, provider: &str) {
@@ -260,6 +314,7 @@ struct ProviderRuntime {
     engine_boot: HashMap<String, String>,
     bridge_boot: HashMap<String, String>,
     status_boot: HashMap<String, String>,
+    title_epoch: HashMap<String, u64>,
     grok_document_epoch: HashMap<String, u64>,
     grok_app_title_epoch: HashMap<String, u64>,
     grok_adopted_boot: HashMap<String, (u64, String)>,
@@ -1147,14 +1202,11 @@ pub async fn provider_open(
         .additional_browser_args(PROVIDER_BROWSER_ARGS)
         .on_document_title_changed(move |webview, title| {
             let document_epoch = current_grok_document_epoch(&title_provider);
-            handle_provider_document_title(&title_app, &title_provider, &title);
-            let Some(title_signal) = webview
-                .url()
-                .ok()
-                .map(|url| grok_document_title_signal(&title_provider, &title, &url))
-            else {
+            let Ok(url) = webview.url() else {
                 return;
             };
+            handle_provider_document_title(&webview, &title_app, &title_provider, &title, &url);
+            let title_signal = grok_document_title_signal(&title_provider, &title, &url);
             match title_signal {
                 GrokDocumentTitleSignal::Ignore => return,
                 GrokDocumentTitleSignal::Challenge => {
@@ -1375,6 +1427,7 @@ fn close_provider(app: &AppHandle, provider: &str) -> Result<(), String> {
         guard.engine_boot.remove(provider);
         guard.bridge_boot.remove(provider);
         guard.status_boot.remove(provider);
+        *guard.title_epoch.entry(provider.into()).or_default() += 1;
         guard.grok_app_title_epoch.remove(provider);
         guard.grok_adopted_boot.remove(provider);
         guard.grok_pending_navigation.remove(provider);
@@ -2209,6 +2262,10 @@ fn reset_state_for_page_load(state: &mut ProviderState) {
 
 fn reset_bridge_state(app: &AppHandle, provider: &str) {
     if let Ok(mut guard) = runtime().lock() {
+        if provider != "grok" {
+            guard.status_boot.remove(provider);
+            *guard.title_epoch.entry(provider.into()).or_default() += 1;
+        }
         guard.engine_boot.remove(provider);
         guard.bridge_boot.remove(provider);
         guard.last_push_ms.remove(provider);
@@ -3230,6 +3287,19 @@ mod tests {
         assert!(!provider_state_allows_control_eval(&state_with(
             "grok", "loaded", "ready", "blocked", false
         )));
+    }
+
+    #[test]
+    fn late_title_confirmation_cannot_adopt_a_superseded_boot() {
+        let mut guard = super::ProviderRuntime::default();
+        let current = |guard: &super::ProviderRuntime, epoch| {
+            super::title_boot_is_current(guard, "claude", epoch, Some("boot1234"))
+        };
+        assert!(current(&guard, 0));
+        guard.title_epoch.insert("claude".into(), 1);
+        assert!(!current(&guard, 0));
+        guard.status_boot.insert("claude".into(), "boot5678".into());
+        assert!(!current(&guard, 1));
     }
 
     #[test]
