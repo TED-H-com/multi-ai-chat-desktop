@@ -44,6 +44,8 @@ const STATUS_STALE_CHECK_MS: u64 = 30_000;
 const PULL_MAX_BYTES: usize = 1_048_576;
 const DIAGNOSTIC_MAX_BYTES: usize = 10 * 1024;
 const SIGNAL_MAX_BYTES: usize = 1024;
+const TITLE_CONFIRM_TIMEOUT: Duration = Duration::from_millis(400);
+const HELLO_RETRY_DELAY: Duration = Duration::from_millis(100);
 const STATUS_EXPIRED_MS: u64 = 40_000;
 const GROK_APP_TITLE_UNCONFIRMED_REASON: &str = "grok_app_title_unconfirmed";
 
@@ -171,7 +173,7 @@ fn handle_provider_document_title(
         return;
     };
     if provider == "grok" || expected.is_some() {
-        crate::bridge::ingest_title(app, provider, msg);
+        ingest_provider_title(app, provider, epoch, msg);
         return;
     }
 
@@ -182,18 +184,100 @@ fn handle_provider_document_title(
     };
     let script =
         format!("Boolean(window.__MAC_BRIDGE__ && window.__MAC_BRIDGE__.bootId === {boot})");
+    let first = submit_provider_eval(webview, &script, SIGNAL_MAX_BYTES);
+    let webview = webview.clone();
     let app = app.clone();
     let provider = provider.to_string();
-    let _ = webview.eval_with_callback(script, move |raw| {
-        if eval_callback_reports_true(&raw)
-            && current_url_matches_provider(&app, &provider).unwrap_or(false)
-            && runtime().lock().is_ok_and(|guard| {
-                title_boot_is_current(&guard, &provider, epoch, msg.boot_id.as_deref())
-            })
-        {
-            crate::bridge::ingest_title(&app, &provider, msg.clone());
+    tauri::async_runtime::spawn(async move {
+        let still_current = || {
+            runtime()
+                .lock()
+                .is_ok_and(|guard| title_is_live(&guard, &provider, epoch, msg.boot_id.as_deref()))
+        };
+        let answer = confirm_first_title(first, || {
+            if !still_current() {
+                return None;
+            }
+            let Ok(url) = webview.url() else {
+                return Some(Err("provider URL unavailable".into()));
+            };
+            if !adapters::url_matches_provider_app(&provider, &url).ok()? || !still_current() {
+                return None;
+            }
+            Some(submit_provider_eval(&webview, &script, SIGNAL_MAX_BYTES))
+        })
+        .await;
+        if answer == Some(false) || !still_current() {
+            return;
         }
+        // Keep title ingestion on the same thread as direct title events.
+        let _ = app.clone().run_on_main_thread(move || {
+            if !webview.url().is_ok_and(|url| {
+                adapters::url_matches_provider_app(&provider, &url).unwrap_or(false)
+            }) {
+                return;
+            }
+            if answer.is_none() {
+                eprintln!("No title confirmation for {provider} after retry, using title fallback");
+            }
+            ingest_provider_title(&app, &provider, epoch, msg);
+        });
     });
+}
+
+// None means neither attempt answered. A retired document, like an
+// explicit mismatch, must never take the fallback.
+async fn confirm_first_title(
+    first: Result<CallbackReceiver, String>,
+    retry: impl FnOnce() -> Option<Result<CallbackReceiver, String>>,
+) -> Option<bool> {
+    async fn answer(submission: Result<CallbackReceiver, String>) -> Option<bool> {
+        let raw = await_callback(submission.ok()?, TITLE_CONFIRM_TIMEOUT)
+            .await
+            .ok()?;
+        eval_callback_boolean(&raw)
+    }
+    if let Some(answer) = answer(first).await {
+        return Some(answer);
+    }
+    tokio::time::sleep(HELLO_RETRY_DELAY).await;
+    let Some(second) = retry() else {
+        return Some(false);
+    };
+    answer(second).await
+}
+
+// Serialize title adoption and its notifications with document retirement.
+// Never wait for native provider calls or the lifecycle lock in this section.
+static TITLE_UPDATES: Mutex<()> = Mutex::new(());
+
+fn apply_current_title<T>(
+    provider: &str,
+    epoch: u64,
+    boot: Option<&str>,
+    apply: impl FnOnce(bool) -> Option<T>,
+) -> Option<T> {
+    let _updates = TITLE_UPDATES.lock().ok()?;
+    let guard = runtime().lock().ok()?;
+    if !title_is_live(&guard, provider, epoch, boot) {
+        return None;
+    }
+    let first = provider != "grok" && !guard.status_boot.contains_key(provider);
+    drop(guard);
+    apply(first)
+}
+
+fn title_is_live(guard: &ProviderRuntime, provider: &str, epoch: u64, boot: Option<&str>) -> bool {
+    guard
+        .states
+        .get(provider)
+        .is_some_and(|state| state.webview != "none")
+        && if provider == "grok" {
+            // Grok's adopted boot is checked separately at ingestion.
+            guard.title_epoch.get(provider).copied().unwrap_or_default() == epoch
+        } else {
+            title_boot_is_current(guard, provider, epoch, boot)
+        }
 }
 
 fn title_boot_is_current(
@@ -1431,10 +1515,7 @@ fn close_explicitly(close: impl FnOnce() -> Result<(), String>) -> Result<(), St
 
 fn close_provider_locked(app: &AppHandle, provider: &str) -> Result<(), String> {
     retire_provider_child(app, provider)?;
-    set_state(
-        app,
-        state_with(provider, "none", "unknown", "unknown", false),
-    );
+    let _ = app.emit_to("main", "connections://update", current_state(provider));
     Ok(())
 }
 
@@ -1444,7 +1525,16 @@ fn retire_provider_child(app: &AppHandle, provider: &str) -> Result<(), String> 
     if let Some(webview) = app.get_webview(&label) {
         webview.close().map_err(|error| error.to_string())?;
     }
+    retire_provider_state(provider)
+}
+
+fn retire_provider_state(provider: &str) -> Result<(), String> {
+    let _updates = TITLE_UPDATES.lock().map_err(|_| "title state poisoned")?;
     if let Ok(mut guard) = runtime().lock() {
+        guard.states.insert(
+            provider.into(),
+            state_with(provider, "none", "unknown", "unknown", false),
+        );
         guard.engine_boot.remove(provider);
         guard.bridge_boot.remove(provider);
         guard.status_boot.remove(provider);
@@ -1571,6 +1661,10 @@ fn control_eval_script(
                     .is_some_and(provider_state_allows_control_eval)
         })
         .ok_or_else(|| format!("script evaluation is not ready for provider: {provider}"))?;
+    boot_guarded_script(boot, js)
+}
+
+fn boot_guarded_script(boot: &str, js: &str) -> Result<String, String> {
     let expected = serde_json::to_string(boot).map_err(|error| error.to_string())?;
     Ok(format!(
         "(() => {{ if (!window.__MAC_BRIDGE__ || window.__MAC_BRIDGE__.bootId !== {expected}) return false;\n{js}\nreturn true; }})()"
@@ -1943,16 +2037,50 @@ pub(crate) fn bridge_title_is_eligible(provider: &str, msg: &BridgeMessage) -> b
     msg.action != "STATUS_REPORT" || grok_bridge_boot_is_current(provider, msg.boot_id.as_deref())
 }
 
-pub(crate) fn handle_bridge_title(
-    app: &AppHandle,
-    provider: &str,
-    msg: &BridgeMessage,
-) -> Result<bool, String> {
+fn ingest_provider_title(app: &AppHandle, provider: &str, epoch: u64, msg: BridgeMessage) {
+    let Some(boot) = msg.boot_id.clone() else {
+        return;
+    };
+    let setup = apply_current_title(provider, epoch, Some(&boot), |first| {
+        let accepted = crate::bridge::ingest_title(app, provider, msg)?;
+        Some(title_needs_setup(accepted.payload.as_ref()?, first))
+    });
+    if setup != Some(true) {
+        return;
+    }
+    // Setup follows acceptance of the title. It can fail independently of
+    // transport deduplication, and bootstrap emits HELLO only once.
+    let app = app.clone();
+    let provider = provider.to_string();
+    push_hello_with_retry(move |retry| {
+        {
+            let guard = runtime().lock().map_err(|_| "provider state poisoned")?;
+            if !hello_push_is_current(&guard, &provider, epoch, &boot) {
+                return Ok(());
+            }
+        }
+        let result = if retry {
+            // Navigation can race the native URL check. Never replay setup in
+            // the replacement document, which has its own HELLO.
+            let script = boot_guarded_script(&boot, &engine_and_adapter_script(&provider)?)?;
+            eval_provider(&app, &provider, &script)
+        } else {
+            push_engine_and_adapter(&app, &provider)
+        };
+        let mut guard = runtime().lock().map_err(|_| "provider state poisoned")?;
+        if !title_is_live(&guard, &provider, epoch, Some(&boot)) {
+            return Ok(());
+        }
+        record_hello_push(&mut guard, &provider, &boot, result)
+    });
+}
+
+pub(crate) fn handle_bridge_title(app: &AppHandle, provider: &str, msg: &BridgeMessage) -> bool {
     if msg.action != "STATUS_REPORT" {
-        return Ok(true);
+        return true;
     }
     if !accept_status_for_session_reset(provider, msg.boot_id.as_deref()) {
-        return Ok(false);
+        return false;
     }
     if should_reset_bridge_on_boot_rotation(provider, msg.boot_id.as_deref()) {
         let mut state = current_state(provider);
@@ -1963,29 +2091,33 @@ pub(crate) fn handle_bridge_title(
         }
         set_state(app, state);
     }
-    let payload = msg.payload.as_ref();
     // A failed HELLO still means the document is no longer ready.
-    update_status_state(app, provider, payload, msg.boot_id.as_deref());
-    if let Some(payload) = payload {
-        let dom = payload.get("dom").and_then(|v| v.as_str());
-        if let Some("unknown") = dom {
-            let boot = msg.boot_id.clone().unwrap_or_default();
-            let should_push = current_url_matches_provider(app, provider)? && {
-                let guard = runtime()
-                    .lock()
-                    .map_err(|_| "provider state poisoned".to_string())?;
-                can_push_now(&guard, provider)
-            };
-            if should_push {
-                let result = push_engine_and_adapter(app, provider);
-                let mut guard = runtime()
-                    .lock()
-                    .map_err(|_| "provider state poisoned".to_string())?;
-                record_hello_push(&mut guard, provider, &boot, result)?;
+    update_status_state(app, provider, msg.payload.as_ref(), msg.boot_id.as_deref());
+    true
+}
+
+fn title_needs_setup(payload: &serde_json::Value, first: bool) -> bool {
+    // A route can confirm before HELLO, making its lower sequence stale.
+    payload.get("dom").and_then(|v| v.as_str()) == Some("unknown")
+        || (first && payload.get("dom").is_none() && payload.get("route").is_some())
+}
+
+fn hello_push_is_current(guard: &ProviderRuntime, provider: &str, epoch: u64, boot: &str) -> bool {
+    title_is_live(guard, provider, epoch, Some(boot))
+        && guard.status_boot.get(provider).map(String::as_str) == Some(boot)
+        && guard.states[provider].dom == "unknown"
+        && can_push_now(guard, provider)
+}
+
+fn push_hello_with_retry(mut push: impl FnMut(bool) -> Result<(), String> + Send + 'static) {
+    if push(false).is_err() {
+        tauri::async_runtime::spawn(async move {
+            tokio::time::sleep(HELLO_RETRY_DELAY).await;
+            if push(true).is_err() {
+                eprintln!("Provider HELLO setup submission failed after retry");
             }
-        }
+        });
     }
-    Ok(true)
 }
 
 fn record_hello_push(
@@ -2026,6 +2158,10 @@ fn bridge_resets_on_boot_rotation(
 }
 
 pub(crate) fn push_engine_and_adapter(app: &AppHandle, provider: &str) -> Result<(), String> {
+    eval_provider(app, provider, &engine_and_adapter_script(provider)?)
+}
+
+fn engine_and_adapter_script(provider: &str) -> Result<String, String> {
     let adapter = adapters::get_adapter(provider)?;
     let dispatch_adapter = serde_json::json!({
         "v": 1,
@@ -2044,7 +2180,7 @@ pub(crate) fn push_engine_and_adapter(app: &AppHandle, provider: &str) -> Result
         adapter_msg = serde_json::to_string(&dispatch_adapter).map_err(|error| error.to_string())?,
         check_msg = serde_json::to_string(&dispatch_check).map_err(|error| error.to_string())?,
     );
-    eval_provider(app, provider, &js)
+    Ok(js)
 }
 
 fn delayed_grok_bridge_script(provider: &str) -> Result<String, String> {
@@ -2348,15 +2484,6 @@ fn state_with(
     }
 }
 
-fn current_url_matches_provider(app: &AppHandle, provider: &str) -> Result<bool, String> {
-    let label = provider_label(provider);
-    let webview = app
-        .get_webview(&label)
-        .ok_or_else(|| format!("webview not found: {label}"))?;
-    let url = webview.url().map_err(|error| error.to_string())?;
-    adapters::url_matches_provider_app(provider, &url)
-}
-
 fn reset_state_for_page_load(state: &mut ProviderState) {
     state.dom = "unknown".into();
     state.thinking = false;
@@ -2366,6 +2493,9 @@ fn reset_state_for_page_load(state: &mut ProviderState) {
 }
 
 fn reset_bridge_state(app: &AppHandle, provider: &str) {
+    let Ok(_updates) = TITLE_UPDATES.lock() else {
+        return;
+    };
     if let Ok(mut guard) = runtime().lock() {
         if provider != "grok" {
             guard.status_boot.remove(provider);
@@ -2822,6 +2952,67 @@ mod tests {
             || panic!("must preserve a successfully created child"),
         )
         .unwrap();
+    }
+
+    #[test]
+    fn first_route_can_start_the_engine_when_it_overtakes_hello() {
+        let route = serde_json::json!({"route": "/chat", "bootId": "boot1234"});
+        assert!(super::title_needs_setup(&route, true));
+        assert!(!super::title_needs_setup(&route, false));
+        assert!(!super::title_needs_setup(
+            &serde_json::json!({"dom":"ready"}),
+            true
+        ));
+        assert!(super::title_needs_setup(
+            &serde_json::json!({"dom":"unknown"}),
+            false
+        ));
+    }
+
+    #[tokio::test]
+    async fn failed_hello_submission_retries_once_without_another_title() {
+        for retry_succeeds in [true, false] {
+            let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+            super::push_hello_with_retry(move |retry| {
+                tx.send(retry).unwrap();
+                if retry_succeeds && retry {
+                    Ok(())
+                } else {
+                    Err("eval failed".into())
+                }
+            });
+            assert_eq!(rx.recv().await, Some(false));
+            assert_eq!(rx.recv().await, Some(true));
+            assert_eq!(rx.recv().await, None);
+        }
+    }
+
+    #[test]
+    fn hello_retry_stops_after_close_rotation_reload_or_readiness() {
+        let provider = "chatgpt";
+        let mut guard = super::ProviderRuntime::default();
+        let eligible = |guard: &super::ProviderRuntime| {
+            super::hello_push_is_current(guard, provider, 0, "boot1234")
+        };
+        guard.status_boot.insert(provider.into(), "boot1234".into());
+        guard.states.insert(
+            provider.into(),
+            state_with(provider, "loaded", "unknown", "unknown", false),
+        );
+        assert!(eligible(&guard));
+        guard.title_epoch.insert(provider.into(), 1);
+        assert!(!eligible(&guard));
+        guard.title_epoch.remove(provider);
+        guard.status_boot.insert(provider.into(), "boot5678".into());
+        assert!(!eligible(&guard));
+        guard.status_boot.insert(provider.into(), "boot1234".into());
+        guard.states.get_mut(provider).unwrap().dom = "ready".into();
+        assert!(!eligible(&guard));
+        guard.states.insert(
+            provider.into(),
+            state_with(provider, "none", "unknown", "unknown", false),
+        );
+        assert!(!eligible(&guard));
     }
 
     #[test]
@@ -3587,6 +3778,101 @@ mod tests {
     }
 
     #[test]
+    fn title_publication_and_close_are_ordered_even_across_reopen() {
+        use std::{sync::mpsc, time::Duration};
+        let provider = "test-close-during-title";
+        let open = || {
+            runtime().lock().unwrap().states.insert(
+                provider.into(),
+                state_with(provider, "creating", "unknown", "unknown", false),
+            );
+        };
+        open();
+        let (started, ready) = mpsc::channel();
+        let (closed, observed) = mpsc::channel();
+        let worker = super::apply_current_title(provider, 0, Some("boot1234"), |first| {
+            assert!(first);
+            let worker = std::thread::spawn(move || {
+                started.send(()).unwrap();
+                super::retire_provider_state(provider).unwrap();
+                closed.send(()).unwrap();
+            });
+            ready.recv().unwrap();
+            let early = observed.recv_timeout(Duration::from_millis(100));
+            assert!(accept_status_for_session_reset(provider, Some("boot1234")));
+            Some((worker, early))
+        })
+        .unwrap();
+        worker.0.join().unwrap();
+        assert_eq!(worker.1, Err(mpsc::RecvTimeoutError::Timeout));
+        assert_eq!(super::current_state(provider).webview, "none");
+        open();
+        assert!(super::apply_current_title(provider, 0, Some("boot1234"), |_| Some(())).is_none());
+        let mut guard = runtime().lock().unwrap();
+        assert!(!guard.status_boot.contains_key(provider));
+        guard.states.remove(provider);
+        guard.title_epoch.remove(provider);
+    }
+
+    #[test]
+    fn first_title_cannot_publish_into_a_closed_pane() {
+        let provider = "test-closed-title";
+        {
+            let mut guard = runtime().lock().unwrap();
+            guard.states.insert(
+                provider.into(),
+                state_with(provider, "none", "unknown", "unknown", false),
+            );
+        }
+        let accepted = super::apply_current_title(provider, 0, Some("boot1234"), |_| Some(()));
+        runtime().lock().unwrap().states.remove(provider);
+        assert!(accepted.is_none());
+    }
+
+    #[tokio::test]
+    async fn first_title_retries_a_lost_callback_and_honors_refusal() {
+        let (late, first) = tokio::sync::oneshot::channel();
+        let result = super::confirm_first_title(Ok(first), || {
+            let (tx, rx) = tokio::sync::oneshot::channel();
+            tx.send(Ok("true".into())).unwrap();
+            Some(Ok(rx))
+        })
+        .await;
+        assert_eq!(result, Some(true));
+        assert!(late.send(Ok("true".into())).is_err());
+
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        tx.send(Ok("false".into())).unwrap();
+        assert_eq!(
+            super::confirm_first_title(Ok(rx), || panic!("must not retry false")).await,
+            Some(false)
+        );
+    }
+
+    #[tokio::test]
+    async fn first_title_distinguishes_no_answer_from_a_retired_document() {
+        let missed = || Err("submission failed".to_string());
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        tx.send(Ok("null".into())).unwrap();
+        assert_eq!(
+            super::confirm_first_title(missed(), || Some(Ok(rx))).await,
+            None
+        );
+        assert_eq!(
+            super::confirm_first_title(missed(), || None).await,
+            Some(false)
+        );
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        drop(tx);
+        let (tx, retry) = tokio::sync::oneshot::channel();
+        tx.send(Ok("false".into())).unwrap();
+        assert_eq!(
+            super::confirm_first_title(Ok(rx), || Some(Ok(retry))).await,
+            Some(false)
+        );
+    }
+
+    #[test]
     fn late_title_confirmation_cannot_adopt_a_superseded_boot() {
         let mut guard = super::ProviderRuntime::default();
         let current = |guard: &super::ProviderRuntime, epoch| {
@@ -3978,7 +4264,7 @@ mod tests {
             state_with(provider, "loaded", "ready", "logged_in", false),
         );
         guard.status_boot.insert(provider.into(), "boot1234".into());
-        for action in ["SEND_MESSAGE", "FILL_DRAFT"] {
+        for action in ["SEND_MESSAGE", "FILL_DRAFT", "ADAPTER_UPDATE"] {
             let js = format!(
                 r#"window.__MAC_BRIDGE__ && window.__MAC_BRIDGE__.dispatch({{action:"{action}"}});"#
             );

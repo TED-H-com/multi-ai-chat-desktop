@@ -81,7 +81,7 @@ pub(crate) fn ingest_title(
     }
     drop(guard);
 
-    if !webviews::handle_bridge_title(app, provider, &msg).unwrap_or(false) {
+    if !webviews::handle_bridge_title(app, provider, &msg) {
         if let Ok(mut guard) = state().lock() {
             restore_rejected_transport(&mut guard, provider, &boot_id, seq, previous);
         }
