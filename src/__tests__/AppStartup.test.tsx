@@ -253,6 +253,31 @@ it.each(['stop', 'blocked', 'error'] as const)('offers Stop throughout replay pr
   app.unmount();
 });
 
+it('keeps the replacement send locked when a stopped Free replay finishes teardown', async () => {
+  const app = await mountReadyApp();
+  let releaseStop!: () => void;
+  vi.spyOn(host.provider, 'stop').mockReturnValue(new Promise((resolve) => { releaseStop = resolve; }));
+  vi.mocked(host.provider.send).mockResolvedValueOnce(undefined);
+  const replay = replaySnapshot({ snapshot: getLastSnapshot()! }, app.render().replay).catch((error: Error) => error);
+  await vi.advanceTimersByTimeAsync(0);
+  expect(host.provider.send).toHaveBeenCalledTimes(2);
+  app.render().input.onCancel();
+  let finishLookup!: () => void;
+  vi.mocked(host.connections.get).mockReturnValueOnce(new Promise((resolve) => { finishLookup = () => resolve([]); }));
+  await app.render().input.onSend('replacement');
+  await vi.advanceTimersByTimeAsync(0);
+  releaseStop();
+  const outcome = await replay;
+  await vi.advanceTimersByTimeAsync(0);
+  const replacement = app.render();
+  finishLookup();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(replacement.input.isProcessing).toBe(true);
+  expect(replacement.focus.processTrace?.steps.at(-1)?.status).toBe('pending');
+  expect(outcome).toBeInstanceOf(Error);
+  app.unmount();
+});
+
 it('clears the active header and trace when a serial replay fails', async () => {
   vi.mocked(host.connections.get).mockResolvedValue(DEFAULT_FREE_TARGET_PROVIDERS.map((provider) => ({
     provider, webview: 'loaded', login: 'logged_in', dom: 'ready', thinking: false, lastStatusAt: 1,

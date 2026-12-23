@@ -3,7 +3,7 @@ import type { AIProvider, ChatMode } from '../../../shared/types';
 import { publishBridgeMessage } from '../../bridge/bus';
 import type { Locale } from '../../i18n/resolve';
 import { formatI18n, t } from '../../i18n/t';
-import { abortWorkflow, checkAborted, getInFlightProviders } from '../cancel';
+import { abortWorkflow, checkAborted, getInFlightProviders, onWorkflowAbort } from '../cancel';
 import { awaitCheckpoint } from '../checkpoint';
 import { sendRoleAssignment, sendWorkflowStatus } from '../events';
 import { fillAndAwaitNativeSend } from '../nativeEdit';
@@ -109,6 +109,10 @@ export async function executeGraph(graph: WorkflowGraph, params: ExecuteGraphPar
     appVersion: options.appVersion,
   });
   const abortAware = graph.preflight.kind !== 'free';
+  // Free swallows individual rejections, including waiter teardown after Stop.
+  // Keep the cancellation scoped to the batch, before snapshot persistence.
+  let cancellation: Error | undefined;
+  const stopListening = abortAware ? undefined : onWorkflowAbort((reason) => { cancellation = reason; });
   let completedCleanly = false;
   try {
     options.onSnapshotStart?.(startedSnapshot);
@@ -134,9 +138,12 @@ export async function executeGraph(graph: WorkflowGraph, params: ExecuteGraphPar
       evaluateEdges(context);
     }
 
-    if (options.isCurrent?.() !== false) sendWorkflowStatus(graph.onComplete?.status ?? '');
+    // All steps settled, so keep clearing the checkpoint even on Free Stop.
     completedCleanly = true;
+    if (cancellation) throw cancellation;
+    if (options.isCurrent?.() !== false) sendWorkflowStatus(graph.onComplete?.status ?? '');
   } finally {
+    stopListening?.();
     const snapshot = completeSnapshot();
     if (snapshot) {
       try {
