@@ -153,22 +153,25 @@ fn grok_document_title_signal(
     GrokDocumentTitleSignal::Ignore
 }
 
+fn title_snapshot(provider: &str) -> Option<(u64, Option<String>)> {
+    let guard = runtime().lock().ok()?;
+    Some((
+        guard.title_epoch.get(provider).copied().unwrap_or_default(),
+        guard.status_boot.get(provider).cloned(),
+    ))
+}
+
 fn handle_provider_document_title(
     webview: &tauri::Webview,
     app: &AppHandle,
     provider: &str,
     title: &str,
     url: &tauri::Url,
+    epoch: u64,
+    expected: Option<&str>,
 ) {
-    let (epoch, expected) = {
-        let Ok(guard) = runtime().lock() else { return };
-        (
-            guard.title_epoch.get(provider).copied().unwrap_or_default(),
-            guard.status_boot.get(provider).cloned(),
-        )
-    };
     // Grok binds its boot through the delayed driver, independently of status.
-    let expected = expected.as_deref().filter(|_| provider != "grok");
+    let expected = expected.filter(|_| provider != "grok");
     let Some(msg) = crate::bridge::title_message(provider, title, url, expected) else {
         return;
     };
@@ -293,23 +296,31 @@ fn title_boot_is_current(
             .map_or(true, |current| Some(current.as_str()) == boot)
 }
 
-fn set_provider_challenge_blocked(app: &AppHandle, provider: &str) {
-    let mut state = current_state(provider);
-    if state.webview == "loaded"
-        && state.dom == "unknown"
-        && state.login == "blocked"
-        && !state.thinking
-        && state.bridge_reason.is_none()
-    {
-        return;
-    }
-    state.webview = "loaded".into();
-    state.dom = "unknown".into();
-    state.login = "blocked".into();
-    state.thinking = false;
-    state.last_status_at = now_ms();
-    state.bridge_reason = None;
-    set_state(app, state);
+fn set_provider_challenge_blocked(
+    provider: &str,
+    (epoch, boot): (u64, Option<String>),
+    publish: impl FnOnce(ProviderState),
+) {
+    apply_current_title(provider, epoch, boot.as_deref(), |_| {
+        set_grok_app_title_signal(provider, 0, false);
+        let mut state = current_state(provider);
+        if state.webview == "loaded"
+            && state.dom == "unknown"
+            && state.login == "blocked"
+            && !state.thinking
+            && state.bridge_reason.is_none()
+        {
+            return None;
+        }
+        state.webview = "loaded".into();
+        state.dom = "unknown".into();
+        state.login = "blocked".into();
+        state.thinking = false;
+        state.last_status_at = now_ms();
+        state.bridge_reason = None;
+        publish(state);
+        Some(())
+    });
 }
 
 fn clear_provider_challenge_blocked(app: &AppHandle, provider: &str) {
@@ -1301,21 +1312,33 @@ pub async fn provider_open(
         .background_throttling(BackgroundThrottlingPolicy::Disabled)
         .additional_browser_args(PROVIDER_BROWSER_ARGS)
         .on_document_title_changed(move |webview, title| {
+            let Some((epoch, boot)) = title_snapshot(&title_provider) else {
+                return;
+            };
             let document_epoch = current_grok_document_epoch(&title_provider);
             let Ok(url) = webview.url() else {
                 return;
             };
-            handle_provider_document_title(&webview, &title_app, &title_provider, &title, &url);
+            handle_provider_document_title(
+                &webview,
+                &title_app,
+                &title_provider,
+                &title,
+                &url,
+                epoch,
+                boot.as_deref(),
+            );
             let title_signal = grok_document_title_signal(&title_provider, &title, &url);
             match title_signal {
                 GrokDocumentTitleSignal::Ignore => return,
                 GrokDocumentTitleSignal::Challenge => {
-                    set_grok_app_title_signal(&title_provider, document_epoch, false);
                     // The title alone proves a challenge document is active. Mark it blocked from
                     // host state only — evaluating the probe script into the challenge document is
                     // itself the tampering Turnstile rejects, and each rejection reissues the
                     // challenge with a fresh Ray ID (an unrecoverable loop).
-                    set_provider_challenge_blocked(&title_app, &title_provider);
+                    set_provider_challenge_blocked(&title_provider, (epoch, boot), |state| {
+                        set_state(&title_app, state)
+                    });
                     return;
                 }
                 GrokDocumentTitleSignal::App => {
@@ -1374,7 +1397,11 @@ pub async fn provider_open(
                 return false;
             }
             if gemini_sorry_navigation_active(&nav_provider, url) {
-                set_provider_challenge_blocked(&nav_app, &nav_provider);
+                if let Some(snapshot) = title_snapshot(&nav_provider) {
+                    set_provider_challenge_blocked(&nav_provider, snapshot, |state| {
+                        set_state(&nav_app, state)
+                    });
+                }
                 return true;
             }
             if challenge_auxiliary_navigation_allowed(&nav_provider, url)
@@ -3880,6 +3907,77 @@ mod tests {
         assert!(!guard.status_boot.contains_key(provider));
         guard.states.remove(provider);
         guard.title_epoch.remove(provider);
+    }
+
+    #[test]
+    fn late_challenge_cannot_clear_the_reopened_grok_title() {
+        let _test_guard = GROK_RUNTIME_TEST_LOCK.lock().unwrap();
+        let provider = "grok";
+        let open = |document| {
+            let mut guard = runtime().lock().unwrap();
+            guard.states.insert(
+                provider.into(),
+                state_with(provider, "loaded", "ready", "logged_in", false),
+            );
+            guard.grok_document_epoch.insert(provider.into(), document);
+            guard.grok_app_title_epoch.insert(provider.into(), document);
+        };
+        open(9);
+        let snapshot = super::title_snapshot(provider).unwrap();
+        assert_eq!(
+            grok_document_title_signal(provider, "Just a moment...", &url("https://grok.com/")),
+            GrokDocumentTitleSignal::Challenge
+        );
+        super::retire_grok_document(provider);
+        super::retire_provider_state(provider).unwrap();
+        open(11);
+        let mut published = None;
+        super::set_provider_challenge_blocked(provider, snapshot, |state| published = Some(state));
+        let current = super::grok_app_title_signal_is_current(provider, 11);
+        let mut live = None;
+        super::set_provider_challenge_blocked(
+            provider,
+            super::title_snapshot(provider).unwrap(),
+            |state| live = Some(state),
+        );
+        let cleared = !super::grok_app_title_signal_is_current(provider, 11);
+        let mut guard = runtime().lock().unwrap();
+        guard.states.remove(provider);
+        guard.grok_document_epoch.remove(provider);
+        guard.grok_app_title_epoch.remove(provider);
+        guard.title_epoch.remove(provider);
+        drop(guard);
+        assert!(published.is_none());
+        assert!(current);
+        assert!(cleared);
+        assert_eq!(live.unwrap().login, "blocked");
+    }
+
+    #[test]
+    fn gemini_challenge_accepts_the_live_boot_but_cannot_revive_a_closed_pane() {
+        let provider = "gemini";
+        {
+            let mut guard = runtime().lock().unwrap();
+            guard.states.insert(
+                provider.into(),
+                state_with(provider, "loaded", "ready", "logged_in", false),
+            );
+            guard.status_boot.insert(provider.into(), "boot1234".into());
+        }
+        let snapshot = super::title_snapshot(provider).unwrap();
+        let mut live = None;
+        super::set_provider_challenge_blocked(provider, snapshot.clone(), |state| {
+            live = Some(state)
+        });
+        super::retire_provider_state(provider).unwrap();
+        let mut late = None;
+        super::set_provider_challenge_blocked(provider, snapshot, |state| late = Some(state));
+        let mut guard = runtime().lock().unwrap();
+        guard.states.remove(provider);
+        guard.title_epoch.remove(provider);
+        drop(guard);
+        assert_eq!(live.unwrap().login, "blocked");
+        assert!(late.is_none());
     }
 
     #[test]
