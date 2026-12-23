@@ -1657,7 +1657,10 @@ export default function App() {
       }
     }
 
-    const workflowTargets = serialGraph ? undefined : freeModeTargets(targets, statesRef.current);
+    // A selected provider can become ready while another provider resets.
+    // Leave it pending for its own reset before sharing this conversation.
+    const workflowTargets = serialGraph ? undefined : freeModeTargets(targets, statesRef.current)
+      .filter((provider) => !pendingProviderResetRef.current.has(provider));
     if (workflowTargets?.length === 0) {
       setWorkflowStatus(translate('input.sendFailed'));
       setIsProcessing(false);

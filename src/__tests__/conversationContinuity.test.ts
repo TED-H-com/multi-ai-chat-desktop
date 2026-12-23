@@ -5,7 +5,8 @@ import App from '../App';
 import { InputBar } from '../ui/InputBar';
 import { ReplayPanel, type ReplayPanelProps } from '../ui/ReplayPanel';
 import { workflowGraphs } from '../workflow/graph';
-import { runWorkflow } from '../workflow';
+import { isSendable, runWorkflow } from '../workflow';
+import * as continuity from '../ui/conversationContinuity';
 import { ConversationSidebar } from '../ui/ConversationSidebar';
 import { createConversationSession, loadConversationSessions, saveConversationSessions } from '../ui/conversationSessions';
 import {
@@ -133,7 +134,7 @@ describe('conversation continuity', () => {
 const processingChanges = vi.hoisted(() => [] as boolean[]);
 vi.mock('../workflow', async (importOriginal) => ({
   ...await importOriginal<typeof import('../workflow')>(),
-  isSendable: () => true,
+  isSendable: vi.fn(() => true),
   runWorkflow: vi.fn(),
 }));
 
@@ -184,6 +185,31 @@ it('keeps a newer send processing if replay finishes saving after the workflow s
   finish();
   await Promise.resolve();
   expect(processingChanges).toEqual([true, false]);
+});
+
+it('keeps a newly ready Free target out of the send until its own session reset', async () => {
+  const input = childProps<Parameters<typeof InputBar>[0]>(App(), InputBar)!;
+  const pending = vi.spyOn(continuity, 'pendingProviderSessionResets');
+  const ready = vi.mocked(isSendable);
+  ready.mockImplementation((state) => state.provider === 'claude');
+  pending.mockImplementationOnce((resets, participants) => {
+    expect(participants).toEqual(['claude']);
+    (resets as Set<string>).add('grok');
+    ready.mockImplementation((state) => ['claude', 'grok'].includes(state.provider));
+    return ['claude'];
+  });
+  const reset = vi.spyOn(continuity, 'ensureFreshProviderSessions').mockResolvedValueOnce();
+  vi.mocked(runWorkflow).mockResolvedValueOnce({ ok: true });
+  try {
+    expect(await input.onSend('follow up')).toBe(true);
+    expect(runWorkflow).toHaveBeenLastCalledWith(expect.objectContaining({ targets: ['claude'] }));
+    expect(reset).toHaveBeenCalledWith(['claude'], expect.anything());
+  } finally {
+    pending.mockRestore();
+    reset.mockRestore();
+    ready.mockReset();
+    vi.mocked(runWorkflow).mockClear();
+  }
 });
 
 describe('pending conversation persistence', () => {
