@@ -37,10 +37,10 @@ The two Skill instruction bodies are intentionally identical and tested for drif
 
 ### Source execution warning
 
-Source launch executes code from the checked-out repository and its locked dependencies:
+Source launch runs code from the checkout and its dependencies.
 
-- `pnpm install --frozen-lockfile` may execute JavaScript dependency lifecycle scripts.
-- Cargo compilation may execute Rust build scripts and procedural macros.
+- For a new run, the launcher runs `pnpm install --frozen-lockfile` only if `node_modules/.modules.yaml` is missing. It does not check an existing installation against the lockfile. Installation can run JavaScript dependency lifecycle scripts.
+- Cargo can execute Rust build scripts and procedural macros. The launcher does not pass `--locked` to Cargo.
 - `tauri dev` runs this checkout as a native desktop application.
 
 Review and trust the checkout before invoking the Skill. The lifecycle is auditable, but it is not a sandbox.
@@ -48,10 +48,11 @@ Review and trust the checkout before invoking the Skill. The lifecycle is audita
 ### Allowed without another host-change approval
 
 - Read repository files and run version/prerequisite checks.
-- Install locked JavaScript dependencies into this project when absent.
+- Install project JavaScript dependencies with `pnpm install --frozen-lockfile` when `node_modules/.modules.yaml` is missing.
 - Use the user's existing pnpm and Cargo caches.
 - Write the repository-local generated paths declared in the manifest.
-- Start, inspect, and stop only the identity-verified launcher process tree for this checkout.
+- Start and inspect this checkout's launcher. If writing the launch record fails, `launch` tries to terminate the child it just started.
+- On an explicit stop request, verify the recorded live launcher before stopping its process tree.
 
 ### Requires a separate, explicit approval
 
@@ -59,42 +60,49 @@ Review and trust the checkout before invoking the Skill. The lifecycle is audita
 - Running `winget`, `brew`, `apt`, `rustup`, a global package install, `sudo`, or an elevated installer.
 - Changing `PATH`, shell profiles, OS security settings, Gatekeeper policy, or execution policy.
 
-The Skill reports a missing prerequisite and stops. If the user separately asks an agent to modify the host, that is a new operation: disclose the exact commands and side effects, obtain explicit approval, and audit before and after. The Skill never automatically uninstalls tools or attempts a machine-wide rollback.
+The Skill stops and reports failed `doctor` checks. Doctor needs Node.js to run. It checks selected prerequisites and does not verify WebView2, the Rust release channel or every native library. For a separate host-change request, disclose the exact commands and side effects, obtain explicit approval and audit before and after. The Skill never automatically uninstalls tools or attempts a machine-wide rollback.
 
 ### Always prohibited in this lane
 
 - Implicit execution merely because the repository was opened.
 - Installer/release generation (`pnpm tauri build`) or release-asset download.
 - Reading, exporting, deleting, or uploading provider credentials, cookies, storage, or profiles.
-- Stopping an unverified PID.
+- Stopping a recorded process without verifying its identity.
 - Uploading logs or audit receipts automatically.
 - Weakening OS security to make the app launch.
 
 ## Stable Lifecycle
 
-All commands use exit code `0` for success, `1` for a prerequisite/runtime/operation failure, `2` for invalid usage or contract data, and `3` for a readiness timeout. `--json` produces one versioned JSON object on stdout; command/build progress is kept off JSON stdout.
+Put `--json` before the other flags so that an argument error is also reported as JSON. For a valid command the position does not matter; the README form `launch.mjs --wait --timeout-ms 600000 --json` behaves the same. After the command recognizes `--json`, normal results and handled errors produce one versioned JSON object on stdout. An argument error before `--json`, or a malformed manifest, can prevent JSON output.
+
+Exit code `0` means success. Code `1` covers prerequisite, runtime and operational failures, including refusal of invalid runtime state. Code `2` means a handled usage error. Code `3` means the readiness wait timed out. The launcher stays running after a timeout. Check status before retrying.
 
 ```sh
-node scripts/agent/audit.mjs --phase before --write --json
+node scripts/agent/audit.mjs --json --phase before --write
 node scripts/agent/doctor.mjs --json
-node scripts/agent/launch.mjs --dry-run --json
-node scripts/agent/launch.mjs --wait --timeout-ms 600000 --json
+node scripts/agent/launch.mjs --json --dry-run
+node scripts/agent/launch.mjs --json --wait --timeout-ms 600000
+node scripts/agent/audit.mjs --json --phase after --write
 node scripts/agent/status.mjs --json --lines 80
-node scripts/agent/audit.mjs --phase after --write --json
-node scripts/agent/stop.mjs --json
 ```
 
-If state is corrupt, normal launch/stop fails closed. After inspecting the local state and log, the user may explicitly request `node scripts/agent/stop.mjs --clear-invalid-state --json`; it removes only the corrupt state file and never terminates an unknown process.
+If inspection reports `invalid_state`, normal launch and stop refuse the operation. Inspect `.agent-runtime/tauri-dev.json` and `.agent-runtime/tauri-dev.log` first. Only on an explicit recovery request, run `node scripts/agent/stop.mjs --json --clear-invalid-state`. It removes the state file without stopping any process.
+
+If inspection reports `foreign_process`, the recorded PID is running but does not belong to this repository's launcher, for example because the system reused the PID after a restart. Launch and stop refuse, and `--clear-invalid-state` does not apply. Confirm that the PID is not this repository's launcher. Then, only on an explicit recovery request, delete `.agent-runtime/tauri-dev.json`. Never stop that process.
+
+If the state file contains JSON `null`, inspection throws before it can report `invalid_state`. With `--json`, `launch` reports `stage: "internal"`. The `status`, `stop` and `audit` commands exit with a Node.js error and no JSON. Even `stop --clear-invalid-state` fails. On an explicit recovery request, inspect the state file and log, then manually delete only `.agent-runtime/tauri-dev.json`.
+
+For a live launcher, `stop` rechecks identity before termination and matches the PID and start time before removing state. If the launcher has already exited, `stop` removes the state file directly.
 
 Recommended agent sequence:
 
 1. Read `agent-release.json` and confirm a local graphical session.
 2. Write the before-audit receipt.
-3. Run doctor. Stop and report exact missing checks if it fails.
-4. Launch with `--wait`; do not equate process creation with readiness.
+3. Run doctor. If it fails, report the failed checks and stop. Its `ready` state covers prerequisites only.
+4. Launch with `--wait`.
 5. Write the after-audit receipt even when launch fails or times out.
-6. Report `ready` only when the current run emitted the deterministic control-pane marker.
-7. Stop only after an explicit request.
+6. For `launch --wait`, require `ok: true`, `outcome: "ready"` and `runtime.state: "ready"`. For `status`, require top-level `state: "ready"` and `identityVerified: true`.
+7. Run `node scripts/agent/stop.mjs --json` only after an explicit stop request.
 
 `launch --dry-run` performs prerequisite checks and reports its plan without creating, deleting, or rewriting runtime state.
 
@@ -107,8 +115,8 @@ Recommended agent sequence:
 | `ready` | The current launch segment contains `[MAC_AGENT] READY control-pane` and its verified process is alive |
 | `failed` | The launcher exited before readiness and the current log segment contains a build/runtime failure |
 | `exited` | The recorded launcher is no longer alive |
-| `invalid_state` | State JSON, repository identity, PID, timestamp, or log path violates the contract |
-| `foreign_process` | The recorded PID is alive but no longer matches this repository runner and token |
+| `invalid_state` | Inspection could not read or parse the state file, or rejected the checkout path, PID, runner token, start time or log path |
+| `foreign_process` | The PID is alive, but inspection could not verify the `runner.mjs` filename and token. This includes an unreadable command line. |
 
 The READY marker is emitted from the mounted React control pane through a debug-only Tauri command. A marker from an older append-only log segment cannot satisfy a newer run. `accepted` means only that a launcher PID was recorded; it never means the UI is ready or visible in front of other windows.
 
@@ -125,15 +133,19 @@ The runner token prevents accidental PID-reuse termination. It is process identi
 | `.agent-runtime/audit-before.json` | Explicit pre-launch environment/artifact receipt |
 | `.agent-runtime/audit-after.json` | Explicit post-launch receipt and comparison |
 
-Declared repository-local effects are `node_modules/`, `src-tauri/gen/injected/`, `src-tauri/target/`, and `.agent-runtime/`. pnpm and Cargo may also populate their existing user caches. Once the Tauri app runs, it can create normal local settings and provider WebView profiles.
+Declared repository-local effects are `node_modules/`, `src-tauri/gen/injected/`, `src-tauri/target/` and `.agent-runtime/`. Launch writes runtime state and logs. Audit writes receipts only with `--write`. Status reads existing state and logs.
+
+`privacy.localOnly` applies to lifecycle records. Dependency installation can use the network and populate pnpm and Cargo caches. The app contacts providers and automatically checks for adapter updates.
+
+The app writes settings, cached adapters and recovery checkpoints under the app data directory. If you turn on **Durable snapshots**, it also saves workflow snapshots in `<app-data>/snapshots/`. Depending on the [redaction tier](../SECURITY.md#security-boundaries), these files can contain prompts and provider replies in clear text. The control pane saves conversation history in `localStorage`. Provider WebViews can create or reuse local data when opened manually or restored at startup.
 
 Audits record declared checks, repository artifact metadata, and contract-declared evidence-file metadata (dependency marker, generated bundles, development binary, and runtime receipts). They are not a recursive file hash, full operating-system inventory, or proof that unrelated host state never changed. Logs and receipts remain local and may contain usernames, local paths, or compiler diagnostics; inspect them before sharing.
 
 ## Cross-Platform Evidence
 
-`pnpm agent:verify` checks the manifest/schema, entrypoints, package-script alignment, Skill-body parity, explicit invocation policy, source-change boundary, JSON command shape, dry-run non-mutation, current-run READY segmentation, and PID identity matching.
+`pnpm agent:verify` checks the manifest against its schema, entrypoints against package scripts, Skill bodies and explicit invocation settings. It tests JSON output, dry-run state preservation, current-run READY detection and PID identity checks. It also scans five lifecycle scripts for selected host installation and elevation commands.
 
-CI runs these tests on Windows, macOS, and Linux alongside real Tauri/Rust compilation. This proves contract portability and compilation, not that a GUI was manually observed on every OS. Real-device launch evidence belongs in [`docs/COMPATIBILITY.md`](./COMPATIBILITY.md).
+CI runs these checks and compiles the Rust app on Windows, macOS and Linux. The tests cover specific lifecycle behavior. Record actual desktop launches in [`docs/COMPATIBILITY.md`](./COMPATIBILITY.md).
 
 ## Why There Is No Docker Lane
 
@@ -150,9 +162,9 @@ Projects adopting an “agent-ready source release” pattern should provide all
 5. Stable commands, JSON output, and documented exit codes.
 6. A dry-run that is tested not to mutate lifecycle state.
 7. Separate “process accepted,” “building,” and application-level “ready” evidence, bound to one launch identity.
-8. A launch mutex plus identity-checked stop behavior that re-verifies and refuses stale or foreign PIDs.
+8. A launch mutex, identity checks before stopping a live process, and separate cleanup rules for exited and invalid state.
 9. Local before/after receipts with no automatic upload or host rollback.
-10. Cross-platform tests that prevent manifest, script, package, and Skill drift.
+10. Cross-platform tests that detect differences between the manifest, scripts, package commands and Skills.
 11. A clear distinction between automated CI evidence and real-device GUI evidence.
 12. Explicit non-goals that keep the source lane from becoming a package manager, daemon, or hidden control plane.
 
@@ -161,10 +173,10 @@ Projects adopting an “agent-ready source release” pattern should provide all
 1. 一般使用者請下載正式 Release；Agent Skill 是需要本機開發環境的原始碼通道。
 2. 打開 repo 不會自動執行。只有使用者明確呼叫 `$launch-multi-ai-chat` 或 `/launch-multi-ai-chat` 才能開始。
 3. Skill 會先寫入 before audit、執行 doctor、啟動並等待 React control pane 的 READY 訊號，再寫 after audit。
-4. `accepted`／`building` 不等於 ready；舊 log 的 READY 也不能算新一次啟動成功。
-5. Skill 可以安裝此 repo 的 locked JavaScript dependencies，但不會安裝／移除系統工具、全域套件、PATH 或安全設定。
-6. 若缺少 Node、Rust、MSVC、Xcode tools 或 Linux 套件，Skill 只會精確報告並停止；任何 host 安裝都必須是另一個獨立、明確同意的工作。
-7. Lifecycle script 永遠不讀 provider credential/profile、不自動上傳 log、不自動 rollback host，也不會停止無法驗證身分的 process。
-8. `pnpm agent:verify` 會在三個 OS 的 CI 防止 manifest、script 與兩套 Skill 漂移。
+4. 只有本次啟動的 READY 訊號才有效。`launch --wait` 成功時，`ok` 為 `true`，`outcome` 和 `runtime.state` 都是 `"ready"`。查詢 `status` 時，請確認最外層的 `state` 是 `"ready"`，且 `identityVerified` 為 `true`。逾時後啟動程序仍會繼續執行，請先查詢狀態。
+5. 只有缺少 `node_modules/.modules.yaml` 時，啟動腳本才會執行 `pnpm install --frozen-lockfile`。腳本不會比對已安裝的套件與鎖定檔，也不會安裝或移除系統工具、全域套件，或變更 PATH 和安全設定。
+6. `doctor` 需要 Node.js 才能執行。檢查失敗時，Skill 會回報並停止。WebView2、Rust 工具鏈版本及其他原生套件仍需另行確認。安裝系統工具須另行取得明確同意。
+7. 生命週期腳本不會讀取服務提供者的登入資料或設定檔，也不會自動上傳紀錄或還原系統設定。`stop` 會先驗證執行中的程序身分。若無法寫入啟動紀錄，`launch` 會嘗試終止剛啟動的子程序。
+8. 三個平台的 CI 都會執行 `pnpm agent:verify`，檢查 manifest、入口指令、兩套 Skill 的內容及測試涵蓋的生命週期行為。
 9. Audit 是可檢查的 repo-level receipt，不是 sandbox 或完整作業系統鑑識。
 10. 不提供 Docker，因為這是需要本機圖形 session、native WebView 與 local provider profile 的桌面程式。

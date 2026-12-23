@@ -7,7 +7,9 @@ body:
   - type: markdown
     attributes:
       value: |
-        Use the in-app **Report broken adapter** preview when possible. Never paste cookies, tokens, account details, conversation text, provider HTML, or local profile files.
+        In the provider pane header, click **⋯** (accessible name “More provider actions”) and choose **Report**. Review the **Report preview** before sharing diagnostics. In v1.9.9 the provider page covers this menu in **Real page** view, so on Windows and macOS click **Text** in the pane header first. Report needs a loaded page that is not reported as blocked, for example by a security check; if the app says it couldn't prepare the report, fill out this form by hand.
+
+        Never paste cookies, tokens, account details, conversation text, provider HTML, or local profile files.
   - type: checkboxes
     id: privacy
     attributes:
@@ -24,6 +26,7 @@ body:
         - Claude
         - Gemini
         - Grok
+        - Meta AI (experimental)
     validations:
       required: true
   - type: dropdown
