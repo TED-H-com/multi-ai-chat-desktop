@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { BridgeMessage } from '../../shared/types';
 import { POLL_PULL_MS } from '../../shared/constants';
+import { decodeTitleFrame } from '../../injected/codec';
 import { onBridgeMessage, resetBusForTests } from '../bridge/bus';
 import {
   DONE_WATCHDOG_MS,
@@ -205,6 +206,46 @@ describe('pull lifecycle races', () => {
         ? { transport: 'pull', payload: 'answer' }
         : { transport: 'local', payload: '[Error: bridge degraded]' }),
     ]);
+  });
+
+  it('names the triggering DONE even if another entry is queued before the title is written', async () => {
+    vi.stubGlobal('location', { protocol: 'https:', hostname: 'grok.com', pathname: '/' });
+    vi.stubGlobal('document', { head: {}, title: '', readyState: 'complete', querySelector: () => null });
+    vi.stubGlobal('window', { __MAC_APP_HOSTS__: ['grok.com'], addEventListener: vi.fn(), setTimeout, clearTimeout });
+    try {
+      await import('../../injected/bootstrap');
+      const bridge = window.__MAC_BRIDGE__!;
+      bridge.emit({ action: 'RESPONSE_CHUNK' });
+      bridge.emit({ action: 'RESPONSE_DONE' });
+      bridge.emit({ action: 'RESPONSE_CHUNK' });
+      await vi.advanceTimersByTimeAsync(10); // HELLO restored, immediate DONE hint visible.
+      expect(document.title.length).toBeLessThanOrEqual(900);
+      expect(decodeTitleFrame(document.title)?.json).toMatchObject({
+        action: 'STATUS_REPORT', payload: { bulkReady: 3, doneReady: true, doneMid: 2 },
+      });
+    } finally {
+      vi.clearAllTimers();
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it.each([true, false])('ignores a delayed DONE hint after a poll delivered the previous answer (HELLO seen: %s)', async (hello) => {
+    const replies: unknown[] = [];
+    onBridgeMessage((message) => { if (message.action === 'RESPONSE_DONE') replies.push(message.payload); });
+    if (hello) title();
+    setProviderAwaiting('chatgpt', true);
+    vi.mocked(host.provider.evalWithCallback).mockResolvedValueOnce(JSON.stringify([done()]));
+    await vi.advanceTimersByTimeAsync(POLL_PULL_MS);
+    setProviderAwaiting('chatgpt', true);
+    title('boot-a', { bulkReady: 1, doneReady: true, doneMid: 1 });
+    await vi.advanceTimersByTimeAsync(DONE_WATCHDOG_MS);
+    expect(host.provider.stop).not.toHaveBeenCalled();
+    expect(replies).toEqual(['answer']);
+
+    title('boot-a', { bulkReady: 1, doneReady: true, doneMid: 2 });
+    await vi.advanceTimersByTimeAsync(DONE_WATCHDOG_MS);
+    expect(host.provider.stop).toHaveBeenCalledTimes(1);
+    expect(replies).toEqual(['answer', '[Error: bridge degraded]']);
   });
 
   it('does not postpone the first DONE deadline on a repeated hint', async () => {

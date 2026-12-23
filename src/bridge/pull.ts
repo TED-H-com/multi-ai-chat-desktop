@@ -69,7 +69,9 @@ export function onProviderBootRotation(listener: (provider: AIProvider) => void)
 
 export function handleTitleMessage(message: BridgeMessage): void {
   if (message.transport === 'title' && message.action !== 'STATUS_REPORT') return;
+  const payload = message.payload as { bulkReady?: number; doneReady?: boolean; doneMid?: number } | undefined;
   if (message.provider && message.bootId) {
+    const consumed = lastConsumed.get(message.provider);
     const current = activeBoot.get(message.provider);
     if (current !== message.bootId) {
       // The first boot the host ever sees is startup. A reset clears activeBoot, so fall back to the
@@ -79,17 +81,19 @@ export function handleTitleMessage(message: BridgeMessage): void {
       bootEpoch.set(message.provider, (bootEpoch.get(message.provider) ?? 0) + 1);
       activeBoot.set(message.provider, message.bootId);
       lastSeenBoot.set(message.provider, message.bootId);
-      lastConsumed.delete(message.provider);
+      // Polling can beat even the first title for this document.
+      if (consumed?.bootId !== message.bootId) lastConsumed.delete(message.provider);
       recoverProvider(message.provider);
       if (rotated) {
         abandoned.delete(message.provider);
         notifyProviderBootRotation(message.provider);
       }
     }
+    if (payload?.doneReady === true && typeof payload.doneMid === 'number' &&
+        consumed?.bootId === message.bootId && payload.doneMid <= consumed.mid) return;
   }
   publish(message);
   if (!message.provider) return;
-  const payload = message.payload as { bulkReady?: number; doneReady?: boolean } | undefined;
   if (typeof payload?.bulkReady === 'number' && payload.bulkReady > 0) {
     void pullProvider(message.provider);
     if (payload.doneReady === true) armDoneWatchdog(message.provider);
