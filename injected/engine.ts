@@ -616,12 +616,16 @@ class InactiveSendOperationError extends Error {
     return queryFirst(activeAdapter.inputSelectors);
   }
 
+  function visibleStopButton(activeAdapter: AdapterConfig): Element | null {
+    const liveGrokButton =
+      usesGrokLiveControls(activeAdapter) ? queryFirstVisible([GROK_LIVE_STOP_BUTTON_SELECTOR]) : null;
+    return liveGrokButton ?? queryFirstVisible(activeAdapter.stopButtonSelectors);
+  }
+
   function stop() {
     try {
       if (adapter && !abortAutomationForChallenge(adapter.provider, false, 'stop')) {
-        const liveGrokButton =
-          usesGrokLiveControls(adapter) ? queryFirstVisible([GROK_LIVE_STOP_BUTTON_SELECTOR]) : null;
-        const button = liveGrokButton ?? queryFirstVisible(adapter.stopButtonSelectors ?? []);
+        const button = visibleStopButton(adapter);
         if (button && typeof (button as HTMLElement).click === 'function') {
           (button as HTMLElement).click();
           passivelyCancelled = false;
@@ -1816,8 +1820,8 @@ class InactiveSendOperationError extends Error {
   function providerStillGeneratingBeforeSend(providerHint?: AIProvider): boolean {
     if (!adapter) return false;
     if (providerHint && providerHint !== adapter.provider) return false;
-    // Activity left by an abandoned wait could falsely confirm the new send.
-    if (passivelyCancelled && isThinking()) return true;
+    // Passive indicators like a completed progress bar can outlive the abandoned turn.
+    if (passivelyCancelled && visibleStopButton(adapter)) return true;
     return adapter.provider === 'chatgpt' && chatGptHasStrongActivity();
   }
 

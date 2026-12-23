@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import chatgptAdapterSeed from '../../adapters/chatgpt.json';
 import claudeAdapterSeed from '../../adapters/claude.json';
+import geminiAdapterSeed from '../../adapters/gemini.json';
 import grokAdapterSeed from '../../adapters/grok.json';
 import type { AIProvider, BridgeMessage } from '../../shared/types';
 
@@ -2353,14 +2354,16 @@ describe('injected engine input hardening', () => {
     expect(errorDone(env)).toBeUndefined();
   });
 
-  it.each(['grok', 'claude', 'gemini', 'meta'] as const)('rejects a new %s send only while a passively cancelled turn is busy', async (provider) => {
+  it.each(['grok', 'claude', 'gemini', 'meta'] as const)('rejects a new %s send while a passively cancelled turn shows Stop', async (provider) => {
     vi.useFakeTimers();
     const env = createEnv({ inputKind: 'textarea' });
     const handler = await installEngine(env);
-    dispatchAdapter(handler, { provider, thinkingDetectors: ['.thinking'] });
+    dispatchAdapter(handler, { provider, thinkingDetectors: ['.thinking'], stopButtonSelectors: ['.stop'] });
     send(handler, 'first', provider);
     await vi.advanceTimersByTimeAsync(PRE_SEND_DELAY_MS);
     env.input.setVisibleText('');
+    const stopButton = new FakeElement(env.document, 'button');
+    env.detectorElements.set('.stop', [stopButton]);
     env.thinking = true;
     handler({ v: 1, action: 'CANCEL_WORKFLOW', provider });
     for (const prompt of ['next', 'retry']) {
@@ -2374,13 +2377,45 @@ describe('injected engine input hardening', () => {
       expect(env.input.textContent).toBe('');
       expect(env.sendButton?.clickCount).toBe(1);
     }
+    stopButton.hidden = true;
     env.thinking = false;
     handler({ v: 1, action: 'CHECK_STATUS', provider });
-    // An unrelated stale detector after an observed idle sample must not block sends.
+    // Stale controls after an observed idle sample must not block sends.
+    stopButton.hidden = false;
     env.thinking = true;
     send(handler, 'after idle', provider);
     await vi.advanceTimersByTimeAsync(PRE_SEND_DELAY_MS);
     expect(env.input.textContent).toBe('after idle');
+    expect(env.sendButton?.clickCount).toBe(2);
+  });
+
+  it('allows the next Gemini send when a completed progress bar persists after timeout', async () => {
+    vi.useFakeTimers();
+    const env = createEnv({ inputKind: 'textarea' });
+    const handler = await installEngine(env);
+    dispatchAdapter(handler, {
+      provider: 'gemini',
+      thinkingDetectors: geminiAdapterSeed.thinkingDetectors,
+      stopButtonSelectors: geminiAdapterSeed.stopButtonSelectors,
+    });
+    send(handler, 'first', 'gemini');
+    await vi.advanceTimersByTimeAsync(PRE_SEND_DELAY_MS);
+    env.input.setVisibleText('');
+    const stopButton = new FakeElement(env.document, 'button');
+    stopButton.setAttribute('aria-label', 'Stop response');
+    const bar = new FakeElement(env.document, 'mat-progress-bar');
+    bar.setAttribute('role', 'progressbar');
+    bar.setAttribute('aria-valuenow', '100');
+    bar.setAttribute('aria-valuemax', '100');
+    handler({ v: 1, action: 'CANCEL_WORKFLOW', provider: 'gemini' });
+    stopButton.hidden = true;
+    handler({ v: 1, action: 'CHECK_STATUS', provider: 'gemini' });
+    expect(env.emitted.at(-1)).toMatchObject({ payload: { thinking: true } });
+
+    send(handler, 'next', 'gemini');
+    await vi.advanceTimersByTimeAsync(PRE_SEND_DELAY_MS);
+    expect(errorDone(env)).toBeUndefined();
+    expect(env.input.textContent).toBe('next');
     expect(env.sendButton?.clickCount).toBe(2);
   });
 
