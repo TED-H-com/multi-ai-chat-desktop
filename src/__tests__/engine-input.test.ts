@@ -682,6 +682,41 @@ describe('injected engine input hardening', () => {
       .toEqual([expected, expected]);
   });
 
+  it.each(['thinking', 'loading', 'broken', 'invisible'])('ignores a %s Meta image until a finished asset appears', async (phase) => {
+    vi.useFakeTimers();
+    const env = createEnv({ inputKind: 'textarea' });
+    const handler = await installEngine(env);
+    dispatchAdapter(handler, {
+      provider: 'meta', responseSelectors: metaAdapter().responseSelectors,
+      timing: { doneDelayMs: 50, chunkDebounceMs: 0, backupPollMs: 100, statusIntervalMs: 10000 },
+    });
+    send(handler, 'draw a beach', 'meta');
+    await vi.advanceTimersByTimeAsync(PRE_SEND_DELAY_MS);
+    env.input.setVisibleText('');
+    const row = new ReplyElement(env.document, 'div');
+    row.setAttribute('data-message-item', '');
+    const status = new ReplyElement(env.document, 'div', phase === 'thinking' ? 'Thinking...' : '');
+    status.setAttribute('data-testid', 'thinking-status');
+    row.appendChild(status);
+    const body = new ReplyElement(env.document, 'div');
+    body.setAttribute('data-testid', 'assistant-message');
+    const placeholder = new FakeImageElement(env.document, 'Placeholder', {
+      complete: phase !== 'loading', naturalWidth: phase === 'broken' ? 0 : 100,
+    });
+    if (phase === 'invisible') Object.assign(placeholder, { getClientRects: () => [] });
+    body.appendChild(placeholder);
+    row.appendChild(body);
+    env.document.body.appendChild(row);
+    await vi.advanceTimersByTimeAsync(300);
+    expect(env.emitted.filter(m => m.action.startsWith('RESPONSE_'))).toEqual([]);
+    status.setVisibleText(' ');
+    if (phase === 'thinking') placeholder.remove();
+    body.appendChild(new FakeImageElement(env.document, 'Beach'));
+    await vi.advanceTimersByTimeAsync(300);
+    expect(env.emitted.filter(m => m.action.startsWith('RESPONSE_')).map(m => m.payload))
+      .toEqual(['[Image generated: Beach]', '[Image generated: Beach]']);
+  });
+
   it.each(['button', 'div'])('captures a Meta image in a %s zoom control', async (tag) => {
     vi.useFakeTimers();
     const env = createEnv({ inputKind: 'textarea' });

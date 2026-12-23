@@ -203,6 +203,8 @@ const CHATGPT_ACTIONS_AND_THINKING = [
   REPLY_ACTIONS,
 ].join(', ');
 const CHATGPT_REPLY_OMISSIONS = `${CHATGPT_ACTIONS_AND_THINKING}, [role="status"]`;
+const META_HIDDEN = '.hidden, [hidden], [aria-hidden="true"]';
+const META_THINKING_STATUS = '[data-testid="thinking-status"]';
 const CHATGPT_EXTERNAL_STATUS_SELECTORS = ['[role="status"]'];
 const CHATGPT_EXTERNAL_LIVE_REGION_SELECTORS = ['[aria-live]'];
 const CHATGPT_VERIFIED_SIDECAR_SELECTORS = ['[data-testid*="thinking"]', '[data-testid*="reasoning"]'];
@@ -1448,14 +1450,20 @@ class InactiveSendOperationError extends Error {
     // code blocks, with a hidden preview alongside the expanded code.
     const meta = adapter?.provider === 'meta';
     const chatGpt = adapter?.provider === 'chatgpt';
-    const omitSelector = meta ? '.hidden, [hidden], [data-testid="thinking-status"]'
+    const omitSelector = meta ? `.hidden, [hidden], ${META_THINKING_STATUS}`
       : chatGpt ? CHATGPT_REPLY_OMISSIONS : undefined;
     if (meta && omitSelector && response.closest(omitSelector)) return null;
     if (chatGpt && response.closest(CHATGPT_ACTIONS_AND_THINKING)) return null;
     // A live region can wrap the entire answer. Filter its internal status rows only.
     const text = serializeResponseText(response, omitSelector, chatGpt ? isChatGptCopyControl : undefined);
     if (text) return text;
-    const asset = responseMedia(response, omitSelector)[0];
+    if (meta) {
+      // The thinking row can be a sibling of the matched assistant body.
+      const row = response.closest('[data-message-item]') ?? response;
+      if (queryFirstVisibleWithin(row, [META_THINKING_STATUS], status =>
+        !status.closest(META_HIDDEN) && Boolean(status.textContent?.trim()))) return null;
+    }
+    const asset = meta ? loadedGeneratedMedia(response, omitSelector) : responseMedia(response, omitSelector)[0];
     if (!asset) return null;
     const alt = asset instanceof HTMLImageElement ? asset.alt.trim() : '';
     return alt ? `[Image generated: ${alt}]` : '[Image generated]';
@@ -1490,8 +1498,8 @@ class InactiveSendOperationError extends Error {
     return [...standalone, ...clickable];
   }
 
-  function loadedGeneratedMedia(response: Element): Element | null {
-    return responseMedia(response, CHATGPT_REPLY_OMISSIONS)
+  function loadedGeneratedMedia(response: Element, omitSelector = CHATGPT_REPLY_OMISSIONS): Element | null {
+    return responseMedia(response, omitSelector)
       .find((media) => isElementVisible(media) && generatedMediaIsLoaded(media)) ?? null;
   }
 
