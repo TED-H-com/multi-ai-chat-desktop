@@ -587,6 +587,40 @@ describe('injected engine input hardening', () => {
     expect(reply).not.toContain('folded preview');
   });
 
+  it.each(['owner', 'descendant'])('waits for the Meta %s streaming marker on a nested reply', async (marker) => {
+    vi.useFakeTimers();
+    const env = createEnv({ inputKind: 'textarea' });
+    const handler = await installEngine(env);
+    dispatchAdapter(handler, {
+      provider: 'meta',
+      responseSelectors: metaAdapter().responseSelectors,
+      timing: { doneDelayMs: 5000, chunkDebounceMs: 0, backupPollMs: 100, statusIntervalMs: 10000 },
+    });
+    send(handler, 'question', 'meta');
+    await vi.advanceTimersByTimeAsync(PRE_SEND_DELAY_MS);
+    expect(env.sendButton?.clickCount).toBe(1);
+    env.input.setVisibleText('');
+    const row = new ReplyElement(env.document, 'div');
+    row.setAttribute('data-message-item', '');
+    row.setAttribute('data-streaming-state', 'DONE');
+    const body = new ReplyElement(env.document, 'div');
+    body.setAttribute('data-testid', 'assistant-message');
+    body.setAttribute('data-streaming-state', 'DONE');
+    const text = new ReplyElement(env.document, 'p', 'Partial');
+    const active = marker === 'owner' ? row : text;
+    active.setAttribute('data-streaming-state', 'STREAMING');
+    body.appendChild(text);
+    row.appendChild(body);
+    env.document.body.appendChild(row);
+    await vi.advanceTimersByTimeAsync(6500);
+    expect(env.emitted.filter(m => m.action === 'RESPONSE_CHUNK').map(m => m.payload)).toEqual(['Partial']);
+    expect(env.emitted.filter(m => m.action === 'RESPONSE_DONE')).toEqual([]);
+    text.setVisibleText('Complete');
+    active.setAttribute('data-streaming-state', 'DONE');
+    await vi.advanceTimersByTimeAsync(6500);
+    expect(env.emitted.filter(m => m.action === 'RESPONSE_DONE').map(m => m.payload)).toEqual(['Complete']);
+  });
+
   it('waits for Meta streaming to end and captures visible answer fragments without thinking UI', async () => {
     vi.useFakeTimers();
     const env = createEnv({ inputKind: 'textarea' });

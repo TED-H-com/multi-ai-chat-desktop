@@ -1790,10 +1790,14 @@ class InactiveSendOperationError extends Error {
   function lastTurnIncomplete(): boolean {
     if (!waitingForResponse || !adapter || !lastResponseText) return false;
     if (adapter.provider === 'meta') {
-      const row = getLatestResponseCandidate()?.element;
-      const state = row?.getAttribute('data-streaming-state')
-        ?? row?.querySelector('[data-streaming-state]')?.getAttribute('data-streaming-state');
-      return Boolean(state && state !== 'DONE');
+      const response = getLatestResponseCandidate()?.element;
+      if (!response) return false;
+      const row = response.closest('[data-message-item]') ?? response;
+      // The body can finish before its owner or a later fragment in the same row.
+      return [row, ...row.querySelectorAll('[data-streaming-state]')].some(element => {
+        const state = element.getAttribute('data-streaming-state');
+        return Boolean(state && state !== 'DONE');
+      });
     }
     const signal = TURN_COMPLETION_SIGNALS[adapter.provider];
     if (!signal) return false;
