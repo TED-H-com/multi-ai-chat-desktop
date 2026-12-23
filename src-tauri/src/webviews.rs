@@ -1854,6 +1854,8 @@ pub(crate) fn handle_bridge_title(
         set_state(app, state);
     }
     let payload = msg.payload.as_ref();
+    // A failed HELLO still means the document is no longer ready.
+    update_status_state(app, provider, payload, msg.boot_id.as_deref());
     if let Some(payload) = payload {
         let dom = payload.get("dom").and_then(|v| v.as_str());
         if let Some("unknown") = dom {
@@ -1862,21 +1864,35 @@ pub(crate) fn handle_bridge_title(
                 let guard = runtime()
                     .lock()
                     .map_err(|_| "provider state poisoned".to_string())?;
-                let already_pushed = guard.engine_boot.get(provider) == Some(&boot);
-                (!already_pushed || can_push_now(&guard, provider))
-                    && can_push_now(&guard, provider)
+                can_push_now(&guard, provider)
             };
             if should_push {
-                let _ = push_engine_and_adapter(app, provider);
-                if let Ok(mut guard) = runtime().lock() {
-                    guard.engine_boot.insert(provider.to_string(), boot);
-                    guard.last_push_ms.insert(provider.to_string(), now_ms());
-                }
+                let result = push_engine_and_adapter(app, provider);
+                let mut guard = runtime()
+                    .lock()
+                    .map_err(|_| "provider state poisoned".to_string())?;
+                record_hello_push(&mut guard, provider, &boot, result)?;
             }
         }
     }
-    update_status_state(app, provider, payload, msg.boot_id.as_deref());
     Ok(true)
+}
+
+fn record_hello_push(
+    guard: &mut ProviderRuntime,
+    provider: &str,
+    boot: &str,
+    result: Result<(), String>,
+) -> Result<(), String> {
+    result?;
+    if guard.status_boot.get(provider).map(String::as_str) != Some(boot) {
+        return Err("provider document changed during HELLO".into());
+    }
+    guard
+        .engine_boot
+        .insert(provider.to_string(), boot.to_string());
+    guard.last_push_ms.insert(provider.to_string(), now_ms());
+    Ok(())
 }
 
 fn should_reset_bridge_on_boot_rotation(provider: &str, incoming_boot: Option<&str>) -> bool {
@@ -2564,6 +2580,23 @@ mod tests {
         assert!(challenge_check < first_provider_write);
         serde_json::from_str::<serde_json::Value>(CHALLENGE_SIGNALS_JSON)
             .expect("shared challenge signals must remain valid JSON");
+    }
+
+    #[test]
+    fn failed_hello_push_does_not_suppress_a_retry() {
+        let mut guard = super::ProviderRuntime::default();
+        let provider = "chatgpt";
+        guard.status_boot.insert(provider.into(), "boot1234".into());
+        let result =
+            super::record_hello_push(&mut guard, provider, "boot1234", Err("eval failed".into()));
+        assert!(!guard.engine_boot.contains_key(provider));
+        assert!(super::can_push_now(&guard, provider));
+        assert!(result.is_err());
+        assert!(super::record_hello_push(&mut guard, provider, "previous", Ok(())).is_err());
+        assert!(!guard.last_push_ms.contains_key(provider));
+        super::record_hello_push(&mut guard, provider, "boot1234", Ok(())).unwrap();
+        assert_eq!(guard.engine_boot[provider], "boot1234");
+        assert!(guard.last_push_ms.contains_key(provider));
     }
 
     #[test]
