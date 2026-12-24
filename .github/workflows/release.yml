@@ -99,6 +99,21 @@ jobs:
       - name: Build Tauri bundle
         run: pnpm tauri build
 
+      # src-tauri/.appimageignore leaves the client library to the host.
+      # Bundling Ubuntu 24.04's copy breaks Mesa 26 on Ubuntu 26.04.
+      - name: Verify the AppImage uses the system Wayland client
+        if: matrix.platform == 'linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          images=(src-tauri/target/release/bundle/appimage/*.AppImage)
+          test "${#images[@]}" -eq 1
+          image="$(realpath "${images[0]}")"
+          cd "$(mktemp -d)"
+          "$image" --appimage-extract > /dev/null
+          test -x squashfs-root/usr/bin/multi-ai-chat-desktop
+          test -z "$(find squashfs-root -name 'libwayland-client.so*' -print -quit)"
+
       # Apple Silicon requires a valid code signature for browser-downloaded apps.
       # tauri.conf.json uses Tauri's documented ad-hoc identity (`-`) until a
       # Developer ID certificate and notarization credentials are available.

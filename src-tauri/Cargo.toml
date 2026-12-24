@@ -6,30 +6,27 @@ authors = ["Ted Huang"]
 license = "MIT"
 repository = ""
 edition = "2021"
-rust-version = "1.78"
+rust-version = "1.92"
 
 [lib]
 name = "multi_ai_chat_desktop_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
 [build-dependencies]
-tauri-build = { version = "=2.6.3", features = [] }
+tauri-build = { version = "=2.8.1", features = [] }
 
 [dependencies]
-tauri = { version = "=2.11.5", features = ["unstable"] }
+tauri = { version = "=2.13.1", features = ["unstable"] }
 # Inactive compatibility dependency (SPEC §2): no updater is registered.
 # Keep archive extraction disabled; the frozen app only opens GitHub Releases.
 tauri-plugin-updater = { version = "=2.10.1", default-features = false, features = ["rustls-tls"] }
-tauri-plugin-dialog = "=2.7.1"
+tauri-plugin-dialog = "=2.9.0"
 tauri-plugin-opener = "=2.5.4"
 reqwest = { version = "0.12.12", features = ["json", "rustls-tls"], default-features = false }
 serde = { version = "1.0.217", features = ["derive"] }
 serde_json = "1.0.134"
 tokio = { version = "1.42.0", features = ["rt-multi-thread", "macros", "sync", "time"] }
 thiserror = "2.0.9"
-
-[target.'cfg(target_os = "linux")'.dependencies]
-gtk = "0.18"
 
 # windows: still used by settings.rs `replace_file` (MoveFileExW). webview2-com was removed in M7 —
 # the title watcher now uses Tauri's cross-platform WebviewBuilder::on_document_title_changed.

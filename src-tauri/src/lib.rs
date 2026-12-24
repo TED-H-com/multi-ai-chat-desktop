@@ -1,7 +1,5 @@
 mod adapters;
 mod bridge;
-#[cfg(target_os = "linux")]
-mod linux_webviews;
 mod session_checkpoint;
 mod settings;
 mod snapshots;
@@ -13,9 +11,6 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         // The feature-frozen edition intentionally uses GitHub Releases instead of a self-updater.
         .setup(|app| {
-            #[cfg(target_os = "linux")]
-            linux_webviews::setup(app);
-
             // SPEC §5 hot-update: refresh adapters at startup and every 6h (best-effort, off the UI thread).
             let handle = app.handle().clone();
             tauri::async_runtime::spawn(async move {
