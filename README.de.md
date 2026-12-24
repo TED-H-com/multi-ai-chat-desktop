@@ -4,21 +4,21 @@
 
 Stelle deine Frage einmal, und vier KI-Dienste – jeweils mit deinem eigenen Konto angemeldet – antworten, prüfen, hinterfragen und verfeinern die Ergebnisse der anderen. **ChatGPT, Claude, Gemini und Grok bilden die Standardauswahl; Meta AI ist eine experimentelle fünfte Option, die du in den „Einstellungen“ einwechseln kannst.** Multi-AI Chat Desktop ist eine Workflow-App auf Basis von Tauri 2, nicht einfach vier nebeneinander gelegte Chatfenster.
 
-[**Offizielle Website besuchen →**](https://ted-h-com.github.io/multi-ai-chat-desktop/?lang=de) · [v1.9.10 herunterladen](https://github.com/TED-H-com/multi-ai-chat-desktop/releases/tag/v1.9.10) · [Alle Versionen](https://github.com/TED-H-com/multi-ai-chat-desktop/releases) · MIT · keine API-Schlüssel · keine Nutzungsanalyse
+[**Offizielle Website besuchen →**](https://ted-h-com.github.io/multi-ai-chat-desktop/?lang=de) · [v1.9.11 herunterladen](https://github.com/TED-H-com/multi-ai-chat-desktop/releases/tag/v1.9.11) · [Alle Versionen](https://github.com/TED-H-com/multi-ai-chat-desktop/releases) · MIT · keine API-Schlüssel · keine Nutzungsanalyse
 
 > Die App automatisiert Anbieter-Webseiten, die du ohnehin nutzt. Ändert ein Anbieter seine Seite, kann die Automatisierung ausfallen, bis ein Adapter-Update oder eine neue App-Version erscheint; zudem kann die automatisierte Nutzung den Bedingungen des jeweiligen Anbieters unterliegen. Verwende nur Konten und Inhalte, zu deren Nutzung du berechtigt bist. Die App umgeht niemals Anmelde-, Abonnement-, Alters-, Ratenlimit- oder Sicherheitsprüfungen.
 
-> **Projektstatus:** Der Funktionsumfang ist eingefroren: sechs Presets, fünf Workflow-Modi, Snapshot- und Wiederholungswerkzeuge sowie das optionale Design „AI-Sister Gedenkausgabe“. v1.9.10 behebt die beiden nach der Veröffentlichung von v1.9.9 gefundenen Probleme: Unter Linux bleiben Anbieterseiten nun innerhalb ihrer Bereiche, und in der Ansicht **Originalseite** öffnet sich das Menü **⋯** des Bereichs nicht mehr hinter der Anbieterseite.
+> **Projektstatus:** Der Funktionsumfang ist eingefroren: sechs Presets, fünf Workflow-Modi, Snapshot- und Wiederholungswerkzeuge sowie das optionale Design „AI-Sister Gedenkausgabe“. v1.9.11 startet unter Ubuntu 26.04 ohne Preload. Das Eingabefeld erhält mehr Platz und gespeicherte Gespräche sind bei knappem Speicher besser geschützt.
 
 ## Installation
 
-Lade die aktuelle Version von der [**Release-Seite für v1.9.10**](https://github.com/TED-H-com/multi-ai-chat-desktop/releases/tag/v1.9.10) herunter.
+Lade die aktuelle Version von der [**Release-Seite für v1.9.11**](https://github.com/TED-H-com/multi-ai-chat-desktop/releases/tag/v1.9.11) herunter.
 
 | Plattform | Datei | Hinweise |
 |---|---|---|
-| **Windows 10/11 x64** | `Multi-AI.Chat.Desktop_1.9.10_x64-setup.exe` (Installationsprogramm) oder `Multi-AI-Chat-Desktop-1.9.10-windows-portable.zip` | Die Dateien sind nicht code-signiert, daher kann SmartScreen warnen. Das Installationsprogramm lädt WebView2 nach, falls es fehlt. Das portable ZIP setzt ein bereits installiertes WebView2 voraus; entpacke das gesamte Archiv und behalte die Datei `PORTABLE` neben dem Programm. |
-| **macOS Apple Silicon** | `Multi-AI.Chat.Desktop_1.9.10_aarch64.dmg` | Ad-hoc-signiert, nicht von Apple notarisiert. Es gibt keinen Intel-Build. Siehe [macOS](#macos). |
-| **Linux x86_64** | `Multi-AI.Chat.Desktop_1.9.10_amd64.AppImage` | Erfordert Ubuntu 24.04, Debian 13 oder neuer (glibc 2.38 oder höher); Debian 12 und Ubuntu 22.04 sind zu alt. Siehe [Linux](#linux). |
+| **Windows 10/11 x64** | `Multi-AI.Chat.Desktop_1.9.11_x64-setup.exe` (Installationsprogramm) oder `Multi-AI-Chat-Desktop-1.9.11-windows-portable.zip` | Die Dateien sind nicht code-signiert, daher kann SmartScreen warnen. Das Installationsprogramm lädt WebView2 nach, falls es fehlt. Das portable ZIP setzt ein bereits installiertes WebView2 voraus; entpacke das gesamte Archiv und behalte die Datei `PORTABLE` neben dem Programm. |
+| **macOS Apple Silicon** | `Multi-AI.Chat.Desktop_1.9.11_aarch64.dmg` | Ad-hoc-signiert, nicht von Apple notarisiert. Es gibt keinen Intel-Build. Siehe [macOS](#macos). |
+| **Linux x86_64** | `Multi-AI.Chat.Desktop_1.9.11_amd64.AppImage` | Erfordert Ubuntu 24.04, Debian 13 oder neuer (glibc 2.38 oder höher); Debian 12 und Ubuntu 22.04 sind zu alt. Siehe [Linux](#linux). |
 
 Öffne jeden Anbieterbereich einmal und melde dich direkt auf der Seite des Anbieters an. Multi-AI Chat Desktop fragt niemals nach deinem Passwort. Schließe für das experimentelle Meta AI die Anmeldung innerhalb des Meta-Bereichs mit einer der von Meta angebotenen Methoden ab; eine Anmeldung in einem anderen Browser wird nicht in die App übernommen.
 
@@ -35,17 +35,11 @@ Dank der Ad-hoc-Signatur kann macOS prüfen, dass die App nicht verändert wurde
 1. Mache die Datei ausführbar und starte sie:
 
    ```sh
-   chmod +x Multi-AI.Chat.Desktop_1.9.10_amd64.AppImage
-   ./Multi-AI.Chat.Desktop_1.9.10_amd64.AppImage
+   chmod +x Multi-AI.Chat.Desktop_1.9.11_amd64.AppImage
+   ./Multi-AI.Chat.Desktop_1.9.11_amd64.AppImage
    ```
 
-2. Schließt sich die App sofort wieder oder bleibt ihr Fenster leer (beobachtet unter Ubuntu 26.04), starte sie mit vorab geladener Wayland-Client-Bibliothek deines Systems (das gilt auch dann, wenn deine Desktop-Umgebung kein Wayland nutzt). Das AppImage bringt eine ältere Kopie dieser Bibliothek mit, als neuere Mesa-Grafiktreiber benötigen.
-
-   ```sh
-   LD_PRELOAD=/usr/lib/x86_64-linux-gnu/libwayland-client.so.0 ./Multi-AI.Chat.Desktop_1.9.10_amd64.AppImage
-   ```
-
-   Der obige Pfad gilt für Ubuntu und Debian. Fedora verwendet `/usr/lib64/libwayland-client.so.0` und Arch verwendet `/usr/lib/libwayland-client.so.0`; `ldconfig -p | grep libwayland-client` zeigt den Pfad auf deinem System.
+2. Falls du unter Ubuntu 26.04 bisher `LD_PRELOAD` verwendet hast, entferne den Präfix aus dem Startbefehl. Das System muss `libwayland-client.so.0` bereitstellen.
 
 In v1.9.8 und v1.9.9 wurden Anbieterseiten unter Linux nicht innerhalb ihrer Bereiche platziert und verdeckten den Großteil des App-Fensters einschließlich des Eingabefelds. v1.9.10 behebt dies ([#159](https://github.com/TED-H-com/multi-ai-chat-desktop/pull/159)). Die Korrektur wurde auf einem virtuellen Bildschirm (Xvfb) geprüft, noch nicht in einer Linux-Desktop-Sitzung; bitte berichte in [#156](https://github.com/TED-H-com/multi-ai-chat-desktop/issues/156), was du siehst.
 
@@ -53,20 +47,22 @@ In v1.9.8 und v1.9.9 wurden Anbieterseiten unter Linux nicht innerhalb ihrer Ber
 
 - **App-Updates erfolgen manuell.** Installierte Versionen können über **Einstellungen → Nach Updates suchen** bei GitHub nachsehen und die Downloadseite öffnen. Der portable Windows-Build blendet diese Prüfung aus; lade neue Versionen über [GitHub Releases](https://github.com/TED-H-com/multi-ai-chat-desktop/releases/latest) herunter. Die App lädt oder installiert niemals selbstständig eine neue Version.
 - **Adapter-Updates erfolgen automatisch.** Adapter sind kleine JSON-Dateien, die der App mitteilen, wie sie mit der Seite des jeweiligen Anbieters arbeiten soll. Die App sucht beim Start und alle sechs Stunden nach neueren Versionen; siehe [Datenschutz und Sicherheit](#datenschutz-und-sicherheit).
-- Wenn du eine neue Version über eine ältere installierst, sollten deine Einstellungen, Anmeldungen und gespeicherten Unterhaltungen erhalten bleiben, weil sie in deinem Benutzerprofil liegen und nicht neben dem Programm. Für v1.9.10 wurde unter Xvfb das Starten des Linux-AppImage mit einem von v1.9.9 geschriebenen Datenordner geprüft: Die Einstellungen und die vier Anbieterprofile blieben erhalten (kein Konto war angemeldet). Fordert ein Anbieter eine erneute Anmeldung, melde dich in seinem Bereich an.
+- Wenn du eine neue Version über eine ältere installierst, sollten deine Einstellungen, Anmeldungen und gespeicherten Unterhaltungen erhalten bleiben, weil sie in deinem Benutzerprofil liegen und nicht neben dem Programm. Für v1.9.11 wurde unter Xvfb das Starten des Linux-AppImage mit einem von v1.9.10 geschriebenen Datenordner geprüft: Die Einstellungen und die vier Anbieterprofile blieben erhalten (kein Konto war angemeldet). Fordert ein Anbieter eine erneute Anmeldung, melde dich in seinem Bereich an.
 
-## Neuerungen in v1.9.10
+## Neuerungen in v1.9.11
 
-- **Anbieterseiten bleiben unter Linux in ihren Bereichen.** In v1.9.8 und v1.9.9 waren die Seiten quer über das Fenster gestapelt und verdeckten den Großteil der App einschließlich des Eingabefelds. Jede Seite wird nun innerhalb ihres Bereichs platziert und folgt jeder Größenänderung des Fensters ([#159](https://github.com/TED-H-com/multi-ai-chat-desktop/pull/159)). Dies wurde auf einem virtuellen Bildschirm (Xvfb) geprüft, noch nicht in einer Linux-Desktop-Sitzung.
-- **Das Menü ⋯ ist in der Ansicht Originalseite erreichbar.** Das Menü **⋯** (Weitere Anbieteraktionen) des Bereichs öffnete sich hinter der Anbieterseite, sodass **Neu laden** und **Melden** nicht erreichbar waren. Die App blendet die Seite nun aus, solange das Menü geöffnet ist, und zeigt sie wieder an, wenn das Menü geschlossen wird ([#160](https://github.com/TED-H-com/multi-ai-chat-desktop/pull/160)). Dies wurde unter Linux beobachtet und geprüft; unter Windows und macOS stützt sich die Korrektur auf automatisierte Tests.
-- **Meta AI ist in den „Einstellungen“ als experimentell gekennzeichnet.** Die Liste **Anbieter in Reserve** und die Anbieter-Chips zeigen nun „Meta AI (experimentell)“ an.
+- **Linux-Start** — Das AppImage nutzt die Wayland-Clientbibliothek des Systems. Unter Ubuntu 26.04 kannst du LD_PRELOAD aus dem alten Startbefehl entfernen. Tauri platziert die Anbieterseiten jetzt direkt.
+- **Mehr Platz bei 960×640** — In schmalen Bereichen liegt das Eingabefeld über den Schaltflächen. Beim Vergrößern kehrt die gewählte Spaltenbreite zurück. Hinter dem ⋯-Menü erscheint kein Entwicklertext mehr.
+- **Stopp während der Vorbereitung** — Wenn ein Anbieter einen neuen Chat öffnet, gibt Stopp den Entwurf sofort frei. Verspätete Ergebnisse löschen den nächsten Entwurf nicht. Ein abgewiesener Sendeversuch allein zählt nicht als gesendet.
+- **Die letzten 30 Chats behalten** — Ein leerer Chat verdrängt erst mit der ersten Nachricht einen der 30 gespeicherten Chats. Bei vollem Speicher löscht ein Presetwechsel allein keine Chats. Vor einer Reparatur sichert die App die Einstellungen.
 
-Installiere v1.9.10, um diese Korrekturen zu erhalten; ein Adapter-Update kann sie nicht liefern. Die mitgelieferten Adapter sind dieselben wie in v1.9.9. Für v1.9.10 wurde auf keiner Plattform eine angemeldete Anbietersitzung getestet, und unter Windows sowie auf Apple Silicon liefen keine manuellen Tests.
+Installiere v1.9.11, um diese Korrekturen zu erhalten; ein Adapter-Update kann sie nicht liefern. Die mitgelieferten Adapter sind dieselben wie in v1.9.10. Für v1.9.11 wurde auf keiner Plattform eine angemeldete Anbietersitzung getestet, und unter Windows sowie auf Apple Silicon liefen keine manuellen Tests.
 
-[Release Notes zu v1.9.10](https://github.com/TED-H-com/multi-ai-chat-desktop/releases/tag/v1.9.10)
+[Release Notes zu v1.9.11](https://github.com/TED-H-com/multi-ai-chat-desktop/releases/tag/v1.9.11)
 
 ## Frühere Versionen
 
+- **v1.9.10** behob überlappende Linux-Seiten und machte das ⋯-Menü in der Ansicht Originalseite zugänglich.
 - **v1.9.9** aktualisiert die Antworterfassung für aktuelle Seiten von ChatGPT und Claude (auf simulierten Seiten getestet, noch nicht mit angemeldeten Konten), behält Teilantworten nach „Stopp“ oder einer Zeitüberschreitung, schützt den gespeicherten Verlauf bei vollem Speicher, verschärft Adapter-Updates und prüft lange Unterhaltungen schneller auf neue Antworten. [Release Notes](https://github.com/TED-H-com/multi-ai-chat-desktop/releases/tag/v1.9.9)
 - **v1.9.8** behält eine gültige ChatGPT-Antwort, wenn die zugehörige Nutzernachricht nicht gefunden wird, ergänzt Claude-Adapter v5 und verhindert, dass verspätete Bestätigungen aus einer älteren Runde die nächste beeinflussen. [Release Notes](https://github.com/TED-H-com/multi-ai-chat-desktop/releases/tag/v1.9.8)
 - **v1.9.6** erkennt das Chat/Work-Layout von ChatGPT sowie dessen neueres Eingabefeld und zeigt bei abgemeldetem Grok „Anmelden“ an. [Release Notes](https://github.com/TED-H-com/multi-ai-chat-desktop/releases/tag/v1.9.6)
@@ -140,8 +136,8 @@ Melde Sicherheitslücken vertraulich über [SECURITY.md](./SECURITY.md); stelle 
 
 - Anbieterseiten können sich ohne Vorankündigung ändern. Eine Änderung an einer Seite oder ihrem Anmeldeablauf kann die automatische Eingabe, das Senden oder die Antworterkennung unterbrechen, bis ein Adapter-Update oder eine neue App-Version erscheint.
 - Anbieterkonten, Abonnements, Nutzungslimits, regionale Verfügbarkeit, Nutzungsbedingungen und Sicherheitsprüfungen gelten weiterhin; die App automatisiert oder umgeht sie nicht. Claude erfordert ein angemeldetes Konto. Zeigt Google im Gemini-Bereich seine `/sorry`-Seite an, bietet die App an, Gemini in deinem Browser zu öffnen – dadurch wird die App jedoch nicht angemeldet. Schließe Sicherheitsprüfungen von Grok selbst in dessen Bereich ab.
-- **Linux x86_64:** Das v1.9.10-AppImage wurde auf einem virtuellen Bildschirm (Xvfb) ohne Desktop-Umgebung und ohne Grafikkarte unter Ubuntu 24.04, Debian 13, Ubuntu 25.10 und Ubuntu 26.04 (mit Preload) gestartet. In den Containern verdeckten die Anbieterseiten das Bedienfeld nicht. Unter Ubuntu 26.04 blieb die echte Seite im vorgesehenen Bereich. Einen Bericht von einem echten Linux-Desktop gibt es nicht.
-- **Windows x64:** Frühere Versionen wurden auf echten Windows-Geräten gestartet; v1.9.10 wurde nicht von Hand getestet. Die Dateien sind unsigniert und können SmartScreen auslösen.
+- **Linux x86_64** — Der Start wurde unter Xvfb auf Ubuntu 24.04, Debian 13, Ubuntu 25.10 und Ubuntu 26.04 geprüft.
+- **Windows x64:** Frühere Versionen wurden auf echten Windows-Geräten gestartet; v1.9.11 wurde nicht von Hand getestet. Die Dateien sind unsigniert und können SmartScreen auslösen.
 - **macOS Apple Silicon:** Ein Bericht zu v1.0.1 meldete erfolgreiche Anmeldungen bei ChatGPT, Claude und Gemini, während Grok bei seiner Cloudflare-Prüfung stehen blieb. Ein Bericht zu v1.9.8 ([#152](https://github.com/TED-H-com/multi-ai-chat-desktop/issues/152)) stellte fest, dass die ChatGPT-Anmeldung die App verließ und hängen blieb; seit v1.9.9 bleibt dieser Schritt im Bereich, dies wurde aber nicht von Hand getestet. Es gibt keinen Intel-Build.
 - **Noch nicht mit angemeldeten Konten bestätigt:** Antworterfassung bei ChatGPT ([#132](https://github.com/TED-H-com/multi-ai-chat-desktop/issues/132)) und Claude ([#154](https://github.com/TED-H-com/multi-ai-chat-desktop/issues/154)); ChatGPT-Anmeldung unter macOS ([#152](https://github.com/TED-H-com/multi-ai-chat-desktop/issues/152)); „Stopp“, das Zurücksetzen für neue Unterhaltungen und das Angemeldetbleiben bei Meta AI; sowie Grok Heavy.
 - Jeder Versuch eines Schritts wartet höchstens 10 Minuten ohne Anbieteraktivität und insgesamt höchstens 60 Minuten. Friert eine Anbieterseite ohne Neuladen ein, kann sie einen Schritt bis zu einer dieser Grenzen festhalten.
