@@ -194,6 +194,25 @@ describe('InputBar', () => {
     expect(onSend).toHaveBeenCalledWith('Hello world');
   });
 
+  it('releases a draft on Stop without letting a late reset clear or unlock the next send', async () => {
+    let finish!: (accepted: boolean) => void;
+    const pending = new Promise<boolean>((resolve) => { finish = resolve; });
+    const renderer = renderInputBar({ onSend: () => pending });
+    changeText(renderer, 'first');
+    sendButton(renderer).onClick?.();
+    renderer.update({ isProcessing: true });
+    buttonWithText(renderer, t('input.stop', 'en')).onClick?.();
+    renderer.update({ isProcessing: false, onSend: () => new Promise<boolean>(() => {}) });
+    expect(textarea(renderer).disabled).toBe(false);
+    expect(textarea(renderer).value).toBe('first');
+    changeText(renderer, 'second');
+    sendButton(renderer).onClick?.();
+    finish(true);
+    await pending;
+    expect(textarea(renderer).value).toBe('second');
+    expect(textarea(renderer).disabled).toBe(true);
+  });
+
   it('shows standard placeholder when enabled', () => {
     const renderer = renderInputBar();
     expect(textarea(renderer).placeholder).toBe(t('input.messagePlaceholder', 'en'));

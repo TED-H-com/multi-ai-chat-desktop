@@ -467,9 +467,9 @@ function FocusStage({
           centerTextFinal={centerTextFinal}
           idleText={showLoginCta ? t('provider.signInPrompt') : state.dom === 'ready' ? t('provider.centerReady') : t('provider.checking')}
         />
-      ) : state.webview === 'loaded' ? (
+      ) : hidden ? (
         <div className="grid flex-1 place-items-center p-3 text-xs text-zinc-500 dark:text-zinc-500">
-          {hidden ? t('provider.nativeWebviewHidden') : t('provider.nativeWebviewCentered')}
+          {t('provider.nativeWebviewHidden')}
         </div>
       ) : null}
       </div>

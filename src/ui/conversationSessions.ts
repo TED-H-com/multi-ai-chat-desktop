@@ -210,10 +210,21 @@ export function normalizeConversationSessions(value: unknown, activeSessionId?: 
   const now = Date.now();
   const sorted = Array.from(sessionsById.values()).sort((left, right) =>
     Number(left.updatedAt > now) - Number(right.updatedAt > now) || compareMostRecentFirst(left, right));
-  const retained = sorted.slice(0, MAX_CONVERSATION_SESSIONS);
-  const active = activeSessionId && sessionsById.get(activeSessionId);
-  if (active && !retained.includes(active)) retained[retained.length - 1] = active;
-  return retained;
+  // Prefer messages to unused placeholders. An active blank can stay in
+  // memory beside 30 real conversations until its first message arrives.
+  const active = activeSessionId ? sessionsById.get(activeSessionId) : undefined;
+  const retained = new Set(sorted.filter((entry) => entry.messages.length).slice(0, MAX_CONVERSATION_SESSIONS));
+  if (active && !retained.has(active)) {
+    if (active.messages.length && retained.size === MAX_CONVERSATION_SESSIONS) {
+      retained.delete([...retained][MAX_CONVERSATION_SESSIONS - 1]);
+    }
+    retained.add(active);
+  }
+  for (const entry of sorted) {
+    if (retained.size >= MAX_CONVERSATION_SESSIONS) break;
+    retained.add(entry);
+  }
+  return sorted.filter((entry) => retained.has(entry));
 }
 
 export function sessionContentChanged(
@@ -325,7 +336,9 @@ export function saveConversationSessionsWithQuotaRecovery(
     const evictedSessionIds: string[] = [];
     const unsaved = new Set<string>();
     let priorSessions: ConversationSession[] | undefined;
-    let available = normalized;
+    let available = normalized.length > MAX_CONVERSATION_SESSIONS
+      ? normalized.filter(({ messages }) => messages.length > 0)
+      : normalized;
     let candidate = available;
     for (;;) {
       try {
@@ -344,10 +357,15 @@ export function saveConversationSessionsWithQuotaRecovery(
           candidate = available;
           continue;
         }
+        // Changing only the mode or preset cannot justify losing a conversation.
+        priorSessions ??= normalizeConversationSessions(previous).filter(({ messages }) => messages.length > 0);
+        if (candidate.length && candidate.every((entry) => {
+          const prev = priorSessions?.find(({ id }) => id === entry.id);
+          return prev && !sessionContentChanged(prev, entry.messages, prev.mode, prev.presetId);
+        })) throw error;
         const oldest = [...candidate].reverse().find(({ id }) => id !== pinned && !protectedSessionIds.includes(id));
         // Keep the last good history if the protected chats or the last non-empty chat cannot fit.
         if (!oldest || candidate.length === 1) throw error;
-        priorSessions ??= normalizeConversationSessions(previous).filter(({ messages }) => messages.length > 0);
         const prior = priorSessions.find(({ id }) => id === oldest.id);
         if (!unsaved.has(oldest.id) && (!prior || sessionContentChanged(prior, oldest.messages, oldest.mode, oldest.presetId))) {
           // A just-archived answer cannot fit even without older sessions.

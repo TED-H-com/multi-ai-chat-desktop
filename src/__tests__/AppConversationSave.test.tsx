@@ -114,7 +114,10 @@ it.each([299, 301])('retains an answered future-dated chat when starting over af
   vi.advanceTimersByTime(delay);
   render().onNewConversation();
   const { sessions, activeSessionId } = render();
-  expect(sessions).toHaveLength(history.MAX_CONVERSATION_SESSIONS);
+  expect(sessions).toHaveLength(history.MAX_CONVERSATION_SESSIONS + 1);
+  const stored = history.loadConversationSessions();
+  expect(stored).toHaveLength(history.MAX_CONVERSATION_SESSIONS);
+  expect(stored).toEqual(sessions.filter(({ id }) => id !== activeSessionId));
   expect(sessions.find(({ id }) => id === activeSessionId)?.messages).toEqual([]);
   const answered = sessions.find(({ id }) => id === future.id);
   expect(answered?.messages.at(-1)?.content).toBe('final answer');

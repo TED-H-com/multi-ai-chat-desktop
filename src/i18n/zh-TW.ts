@@ -121,7 +121,6 @@ export const zhTW: Record<I18nKey, string> = {
   'provider.openInBrowser': '在瀏覽器開啟',
   'provider.nativeWebviewHidden': '原生 webview 已隱藏；背景活動會繼續。',
   'provider.nativeWebviewMounted': '原生 webview 已掛載於此',
-  'provider.nativeWebviewCentered': '原生 webview 已置中於此',
   'provider.centerIdle': '已可輸入下一則訊息。',
   'provider.centerReady': '準備完成，請在下方輸入訊息。',
   'provider.checking': '正在確認這個 AI 工作階段…',

@@ -186,7 +186,7 @@ describe('conversation sessions', () => {
     const { active, sessions } = beginNewConversationSession({
       sessions: future, activeSessionId: future[29].id, messages, mode: 'free', now,
     });
-    expect(sessions).toHaveLength(MAX_CONVERSATION_SESSIONS);
+    expect(sessions).toHaveLength(MAX_CONVERSATION_SESSIONS + 1);
     expect(sessions).toContainEqual(active);
     const answered = [...messages, { id: 'reply', role: 'ai' as const, content: 'final answer', final: true }];
     const next = upsertConversationSession(sessions, { ...active, messages: answered });
@@ -243,6 +243,37 @@ describe('conversation sessions', () => {
     expect(normalized).toHaveLength(MAX_CONVERSATION_SESSIONS);
     expect(normalized[0]).toMatchObject({ id: 's-34', title: 'newest duplicate', updatedAt: 50 });
     expect(normalized.at(-1)?.id).toBe('s-5');
+  });
+
+  it('keeps all 30 saved conversations until a new draft has a message', () => {
+    const messages = [{ id: 'q', role: 'user' as const, content: 'saved' }];
+    const full = Array.from({ length: MAX_CONVERSATION_SESSIONS }, (_, i) => session(String(i), 30 - i, { messages }));
+    const active = session('blank', 50);
+    const storage = memoryStorage();
+    const saved = saveConversationSessionsWithQuotaRecovery(upsertConversationSession(full, active), storage, active.id);
+    expect(saved.sessions).toContainEqual(active);
+    expect(loadConversationSessions(storage)).toEqual(full);
+    const next = upsertConversationSession(saved.sessions, { ...active, messages });
+    expect(next).toHaveLength(30);
+    expect(next[0].id).toBe(active.id);
+    expect(next).not.toContainEqual(full.at(-1));
+    expect(normalizeConversationSessions([active, ...full])).toEqual(full);
+  });
+
+  it('does not evict messages to save a mode change alone', () => {
+    const messages = [{ id: 'q', role: 'user' as const, content: 'saved' }];
+    const original = [session('active', 20, { messages }), session('older', 10, { messages })];
+    const storage = memoryStorage(JSON.stringify(original));
+    const quota = storage.value!.length;
+    const limited = { ...storage, setItem(key: string, value: string) {
+      if (value.length > quota) throw new DOMException('full', 'QuotaExceededError');
+      storage.setItem(key, value);
+    } };
+    const next = [{ ...original[0], mode: 'roundtable' as const }, original[1]];
+    expect(saveConversationSessionsWithQuotaRecovery(next, limited, 'active')).toMatchObject({
+      saved: false, sessions: next, evictedSessionIds: [], reason: 'quota',
+    });
+    expect(loadConversationSessions(storage)).toEqual(original);
   });
 
   it('pins the active session at the count limit even when it sorts last', () => {

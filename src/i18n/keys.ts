@@ -114,7 +114,6 @@ export const I18N_KEYS = [
   'provider.openInBrowser',
   'provider.nativeWebviewHidden',
   'provider.nativeWebviewMounted',
-  'provider.nativeWebviewCentered',
   'provider.centerIdle',
   'provider.centerReady',
   'provider.checking',

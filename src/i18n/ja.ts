@@ -133,7 +133,6 @@ export const ja: Record<I18nKey, string> = {
   'provider.openInBrowser': 'ブラウザーで開く',
   'provider.nativeWebviewHidden': 'ネイティブWebviewは非表示です。バックグラウンド処理は続行します。',
   'provider.nativeWebviewMounted': 'ネイティブWebviewをここに表示中',
-  'provider.nativeWebviewCentered': 'ネイティブWebviewを中央に表示中',
   'provider.centerIdle': '次のメッセージを入力できます。',
   'provider.centerReady': '準備完了 — 下にメッセージを入力してください。',
   'provider.checking': 'AIセッションを確認中…',

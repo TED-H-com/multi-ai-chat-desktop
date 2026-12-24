@@ -13,3 +13,10 @@ updates:
     commit-message:
       prefix: chore
       include: scope
+  # Keep Rust security updates enabled without routine version PRs against
+  # the exact Tauri pins. Update the GTK stack together when a fix needs it.
+  - package-ecosystem: cargo
+    directory: /src-tauri
+    schedule:
+      interval: monthly
+    open-pull-requests-limit: 0

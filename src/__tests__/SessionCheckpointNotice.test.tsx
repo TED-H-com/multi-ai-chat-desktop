@@ -136,6 +136,7 @@ describe('SessionCheckpointNotice', () => {
     { createdAt: '2026-07-05T00:00:00.000Z' },
     { createdAt: '2026-07-07T00:00:00.000Z' },
     { completedAt: 'invalid' },
+    { steps: [{ nodeId: 'a', inputRef: {}, outputRef: {}, status: 'done' }] },
     { snapshotId: 'other' },
   ])('withholds replay for unverifiable same-graph data %j', async (overrides) => {
     const { checkpoint, snapshot } = await recoveryFixture();

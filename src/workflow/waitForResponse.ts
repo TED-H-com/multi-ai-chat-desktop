@@ -3,7 +3,7 @@ import { AI_PROVIDERS } from '../../shared/constants';
 import { onBridgeMessage } from '../bridge/bus';
 import { AWAITING_ABSOLUTE_MAX_MS, AWAITING_MAX_MS, expireProviderResponse, onProviderBootRotation, setProviderAwaiting } from '../bridge/pull';
 import { ProviderPageReloadedError } from './providerResponse';
-import { clearActiveTurn } from './state';
+import { clearActiveTurn, confirmDispatch } from './state';
 
 export const STEP_TIMEOUT_MS = AWAITING_MAX_MS;
 export const STEP_ABSOLUTE_TIMEOUT_MS = AWAITING_ABSOLUTE_MAX_MS;
@@ -68,7 +68,11 @@ export function waitForResponse(provider: AIProvider, turn: number, dispatch?: (
     const waiter: Waiter = {
       provider,
       turn,
-      resolve,
+      resolve: (value) => {
+        // A reply can beat IPC completion. It also proves dispatch.
+        if (dispatch) confirmDispatch();
+        resolve(value);
+      },
       reject,
       settled: false,
       startedAt: now,
@@ -82,7 +86,9 @@ export function waitForResponse(provider: AIProvider, turn: number, dispatch?: (
       // number, so a late dispatch failure must target this exact waiter.
       const failed = (error: unknown) => settle(waiter, 'reject', error instanceof Error ? error : new Error(String(error)));
       try {
-        void dispatch().catch(failed);
+        void dispatch().then(() => {
+          if (!waiter.settled) confirmDispatch();
+        }, failed);
       } catch (error) {
         failed(error);
       }

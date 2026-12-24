@@ -131,7 +131,6 @@ export const en: Record<I18nKey, string> = {
   'provider.openInBrowser': 'Open in browser',
   'provider.nativeWebviewHidden': 'Native webview hidden; background activity continues.',
   'provider.nativeWebviewMounted': 'Native webview mounted here',
-  'provider.nativeWebviewCentered': 'Native webview centered here',
   'provider.centerIdle': 'Ready for your next message.',
   'provider.centerReady': 'Ready — type a message below.',
   'provider.checking': 'Checking this AI session…',

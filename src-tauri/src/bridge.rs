@@ -102,22 +102,22 @@ fn is_title_action_allowed(msg: &BridgeMessage) -> bool {
         return false;
     };
     let valid_enum = |name: &str, choices: &[&str]| {
-        payload.get(name).map_or(true, |value| {
-            value.as_str().is_some_and(|s| choices.contains(&s))
-        })
+        payload
+            .get(name)
+            .is_none_or(|value| value.as_str().is_some_and(|s| choices.contains(&s)))
     };
     boot.len() == 8
         && boot.bytes().all(|b| b.is_ascii_alphanumeric())
-        && payload.get("bootId").map_or(true, |value| value == boot)
+        && payload.get("bootId").is_none_or(|value| value == boot)
         && valid_enum("dom", &["unknown", "ready"])
         && valid_enum("login", &["unknown", "logged_in", "logged_out", "blocked"])
         && valid_enum("bridge", &["ok", "degraded"])
         && valid_enum("adapter", &["ok", "broken"])
         && ["thinking", "loggedIn", "doneReady"]
             .iter()
-            .all(|key| payload.get(*key).map_or(true, |v| v.is_boolean()))
-        && payload.get("bulkReady").map_or(true, |v| v.is_u64())
-        && payload.get("reason").map_or(true, |v| v.is_string())
+            .all(|key| payload.get(*key).is_none_or(|v| v.is_boolean()))
+        && payload.get("bulkReady").is_none_or(|v| v.is_u64())
+        && payload.get("reason").is_none_or(|v| v.is_string())
 }
 
 fn accept_seq(state: &mut BridgeState, provider: &str, boot_id: &str, seq: u64) -> bool {
@@ -219,7 +219,7 @@ fn base64_url_decode_to_string(value: &str) -> Result<String, String> {
 
 fn base64_url_decode(value: &str) -> Result<Vec<u8>, String> {
     let mut input = value.replace('-', "+").replace('_', "/");
-    while input.len() % 4 != 0 {
+    while !input.len().is_multiple_of(4) {
         input.push('=');
     }
     let mut output = Vec::new();

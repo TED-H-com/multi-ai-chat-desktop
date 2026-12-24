@@ -133,7 +133,6 @@ export const de: Record<I18nKey, string> = {
   'provider.openInBrowser': 'Im Browser öffnen',
   'provider.nativeWebviewHidden': 'Natives Webview ausgeblendet; die Hintergrundaktivität läuft weiter.',
   'provider.nativeWebviewMounted': 'Natives Webview wird hier angezeigt',
-  'provider.nativeWebviewCentered': 'Natives Webview ist hier zentriert',
   'provider.centerIdle': 'Bereit für deine nächste Nachricht.',
   'provider.centerReady': 'Bereit — gib unten eine Nachricht ein.',
   'provider.checking': 'KI-Sitzung wird geprüft…',
