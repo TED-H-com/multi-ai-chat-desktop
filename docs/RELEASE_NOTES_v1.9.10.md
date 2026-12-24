@@ -62,14 +62,14 @@ Checked on the release source (Linux, x86-64):
 
 Before merging, debug builds of the two fixes (#159, and #160 on top of it) ran under Xvfb, a virtual screen rather than a desktop session, on an Ubuntu 26.04 host. Each run used a new profile, so no account was signed in, and a settings file that opens the four default providers. The control pane filled the window at 1280×800, 960×640 and 1440×900. A page in **Real page** view stayed inside its pane and followed each resize. Opening Settings hid it, and closing Settings brought it back. The ⋯ menu was fully visible while the page was hidden, and each way of closing the menu that was tried (Escape, a click outside, **Reload**, a second click on **⋯**) brought the page back. After **Report**, the page stayed hidden while **Report preview** was open. The layout and menu code has not changed since those runs.
 
-The release downloads are checked against `SHA256SUMS.txt` and started under Xvfb before publication. The results are recorded in [COMPATIBILITY.md](https://github.com/TED-H-com/multi-ai-chat-desktop/blob/main/docs/COMPATIBILITY.md).
+Before publication, the release downloads were checked against `SHA256SUMS.txt`, and the Linux AppImage was started under Xvfb on Ubuntu 24.04, Debian 13, Ubuntu 25.10 and, with the preload below, Ubuntu 26.04. The control pane rendered, the pages of the four default providers loaded without covering it, and on Ubuntu 26.04 a page in **Real page** view stayed inside its pane and the ⋯ menu showed in full. Debian 12 cannot run it. The results are recorded in [COMPATIBILITY.md](https://github.com/TED-H-com/multi-ai-chat-desktop/blob/main/docs/COMPATIBILITY.md).
 
 Not checked:
 
 - No signed-in provider session was exercised on any platform, and no manual test was run on Windows or Apple Silicon, because no such device was available for this release. As with v1.9.8 and v1.9.9, the release was published without these checks. [#132](https://github.com/TED-H-com/multi-ai-chat-desktop/issues/132), [#152](https://github.com/TED-H-com/multi-ai-chat-desktop/issues/152) and [#154](https://github.com/TED-H-com/multi-ai-chat-desktop/issues/154) stay open until they are confirmed on real accounts.
 - The ⋯ menu fix was not checked by hand on Windows or macOS. There it rests on the frontend tests, which replace the native page with a stand-in, and on the hide and show calls that dialogs already use.
 - The Linux layout was checked under Xvfb only. A report from a Linux desktop session is still welcome in [#156](https://github.com/TED-H-com/multi-ai-chat-desktop/issues/156).
-- After the Settings dialog closed, ChatGPT's page (signed out) kept its compact layout until the next window resize (seen on Linux). WebKit reported the correct size throughout, so the page chose that layout; the pane itself was in the right place. The ⋯ menu hides and shows the page the same way, so this may also happen after the menu closes; that was not checked. Nor was it checked whether this happens on Windows and macOS, where the app makes the same hide and show calls.
+- After the Settings dialog closed, ChatGPT's page (signed out) kept its compact layout until the next window resize (seen on Linux). WebKit reported the correct size throughout, so the page chose that layout; the pane itself was in the right place. The ⋯ menu hides and shows the page the same way, so this may also happen after the menu closes; that was not checked. Nor was it checked whether this happens on Windows and macOS, where the app makes the same hide and show calls. While the menu is open, the hidden page leaves a visible placeholder (“Native webview centered here”).
 - The Windows installer and portable ZIP are unsigned, and the macOS build is ad-hoc signed and not notarized, as before. The GLib advisory GHSA-wrw7-89jp-8q8g stays open: the GTK3/Tauri line requires glib 0.18, and the fix is in 0.20.
 - The other known limitations of v1.9.9 still apply. They are listed in [#156](https://github.com/TED-H-com/multi-ai-chat-desktop/issues/156).
 
@@ -81,21 +81,21 @@ Not checked:
 
 合併前，兩項修正（#159，以及套用 #159 的 #160）的 Linux debug 版在 Ubuntu 26.04 主機的 Xvfb（虛擬畫面，不是桌面環境）下執行。每次都使用新的設定檔，因此沒有登入任何帳號，並以設定檔開啟四家預設 provider。控制面板在 1280×800、960×640 與 1440×900 下都填滿視窗；「真實頁面」檢視中的頁面留在自己的窗格內，並隨每次調整大小更新；開啟「設定」時頁面會隱藏，關閉後恢復。⋯ 選單開啟時完整可見、頁面同時隱藏；實際試過的關閉方式（Escape、點選單外、「重新載入」、再按一次 **⋯**）都讓頁面恢復；選「回報」後，「回報預覽」開啟期間頁面保持隱藏。之後版面與選單的程式碼都沒有再變動。
 
-發布檔案於發布前以 `SHA256SUMS.txt` 核對，並在 Xvfb 下啟動，結果記錄在 [COMPATIBILITY.md](https://github.com/TED-H-com/multi-ai-chat-desktop/blob/main/docs/COMPATIBILITY.md)。
+發布前，下載檔都以 `SHA256SUMS.txt` 核對過。Linux AppImage 也在 Xvfb 下於 Ubuntu 24.04、Debian 13、Ubuntu 25.10，以及加上下方 preload 的 Ubuntu 26.04 上啟動：控制面板正常顯示，四家預設 provider 的頁面載入後沒有蓋住控制面板；在 Ubuntu 26.04 上，「真實頁面」檢視中的頁面留在窗格內，⋯ 選單也完整顯示。Debian 12 無法執行。結果記錄在 [COMPATIBILITY.md](https://github.com/TED-H-com/multi-ai-chat-desktop/blob/main/docs/COMPATIBILITY.md)。
 
 **未驗證**：
 
 * 任何平台都沒有以已登入的帳號實測，也沒有在 Windows 或 Apple Silicon 上做任何人工測試，因為本版沒有可用的這類裝置。與 v1.9.8、v1.9.9 相同，本版沒有做這些檢查就發布。[#132](https://github.com/TED-H-com/multi-ai-chat-desktop/issues/132)、[#152](https://github.com/TED-H-com/multi-ai-chat-desktop/issues/152)、[#154](https://github.com/TED-H-com/multi-ai-chat-desktop/issues/154) 在實際帳號確認前維持開啟。
 * ⋯ 選單的修正沒有在 Windows 或 macOS 上人工確認。在這兩個平台上，依據只有前端測試（以替代元件代表原生頁面），以及對話框原本就使用的隱藏與顯示呼叫。
 * Linux 的版面只在 Xvfb 下確認過，歡迎在 [#156](https://github.com/TED-H-com/multi-ai-chat-desktop/issues/156) 回報實際桌面環境的結果。
-* 關閉「設定」後，ChatGPT 的頁面（未登入）維持了精簡版面，直到下一次調整視窗大小（在 Linux 上觀察到）；WebKit 回報的大小始終正確，因此是頁面自己選了這個版面，窗格本身的位置正確。⋯ 選單以相同方式隱藏與顯示頁面，所以關閉選單後也可能出現這個現象，但沒有確認。app 在 Windows 與 macOS 上也會做同樣的隱藏與顯示，同樣沒有確認這兩個平台是否也會如此。
+* 關閉「設定」後，ChatGPT 的頁面（未登入）維持了精簡版面，直到下一次調整視窗大小（在 Linux 上觀察到）；WebKit 回報的大小始終正確，因此是頁面自己選了這個版面，窗格本身的位置正確。⋯ 選單以相同方式隱藏與顯示頁面，所以關閉選單後也可能出現這個現象，但沒有確認。app 在 Windows 與 macOS 上也會做同樣的隱藏與顯示，同樣沒有確認這兩個平台是否也會如此。 選單開啟時，頁面原本的位置會露出「Native webview centered here」佔位文字。
 * Windows 安裝檔與免安裝 ZIP 仍未簽章，macOS 版仍為 ad-hoc 簽章、未經公證。GLib 公告 GHSA-wrw7-89jp-8q8g 仍未解決：GTK3／Tauri 需要 glib 0.18，修正在 0.20。
 * v1.9.9 的其他已知限制仍然適用，列在 [#156](https://github.com/TED-H-com/multi-ai-chat-desktop/issues/156)。
 
 ## Linux AppImage
 
 - The AppImage is built on Ubuntu 24.04, as in v1.9.8 and v1.9.9. Its bundled libraries need glibc 2.38 or newer, for example Ubuntu 24.04 or Debian 13. Ubuntu 22.04 and Debian 12 are too old.
-- The packaging has not changed, so on Ubuntu 26.04 (Mesa 26.0, libwayland 1.24) the app still needs the system's `libwayland-client` loaded first. Without it, v1.9.9 closed before a window appeared (`EGL_BAD_ALLOC`) under Xvfb. Start the app like this:
+- The packaging has not changed, so on Ubuntu 26.04 (Mesa 26.0, libwayland 1.24) the app still needs the system's `libwayland-client` loaded first. Without it, v1.9.10 closes before a window appears (`EGL_BAD_ALLOC`), as v1.9.9 did; this was checked under Xvfb. Start the app like this:
 
   ```sh
   LD_PRELOAD=/usr/lib/x86_64-linux-gnu/libwayland-client.so.0 ./Multi-AI.Chat.Desktop_1.9.10_amd64.AppImage
@@ -104,7 +104,7 @@ Not checked:
   Fedora keeps the library in `/usr/lib64` and Arch in `/usr/lib`; `ldconfig -p | grep libwayland-client` shows the path on your system. This is tracked in [#156](https://github.com/TED-H-com/multi-ai-chat-desktop/issues/156).
 
 * AppImage 與 v1.9.8、v1.9.9 一樣在 Ubuntu 24.04 上建置，內附的函式庫需要 glibc 2.38 或更新版本（例如 Ubuntu 24.04、Debian 13）；Ubuntu 22.04 與 Debian 12 太舊，無法執行。
-* 封裝方式沒有改變，因此在 Ubuntu 26.04（Mesa 26.0、libwayland 1.24）上仍需要讓 app 優先載入系統的 `libwayland-client`；不這麼做時，v1.9.9 在 Xvfb 下會在視窗出現前就關閉（`EGL_BAD_ALLOC`）。請用以下指令啟動：
+* 封裝方式沒有改變，因此在 Ubuntu 26.04（Mesa 26.0、libwayland 1.24）上仍需要讓 app 優先載入系統的 `libwayland-client`；不這麼做時，v1.9.10 與 v1.9.9 一樣會在視窗出現前就關閉（`EGL_BAD_ALLOC`，在 Xvfb 下確認）。請用以下指令啟動：
 
   ```sh
   LD_PRELOAD=/usr/lib/x86_64-linux-gnu/libwayland-client.so.0 ./Multi-AI.Chat.Desktop_1.9.10_amd64.AppImage
