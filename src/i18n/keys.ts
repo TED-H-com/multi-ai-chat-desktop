@@ -224,6 +224,7 @@ export const I18N_KEYS = [
   'settings.providersSelect',
   'settings.providerActive',
   'settings.providerStandby',
+  'settings.providerExperimentalName',
   'settings.modeRoles',
   'settings.modeRolesDescription',
   'settings.modeRoles.coding.planner',
