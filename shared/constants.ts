@@ -48,6 +48,8 @@ export const AI_PROVIDERS: Record<AIProvider, {
 export const DOCK_SLOT_PROVIDERS = ['chatgpt', 'claude', 'gemini', 'grok'] as const satisfies readonly AIProvider[];
 export const DEFAULT_FREE_TARGET_PROVIDERS = ['chatgpt', 'claude', 'gemini', 'grok'] as const satisfies readonly AIProvider[];
 export const DEFAULT_STANDBY_PROVIDER: AIProvider = 'meta';
+// Bundled but experimental (docs/SPEC.md §5.2). Settings shows this next to the provider name.
+export const EXPERIMENTAL_PROVIDERS: ReadonlySet<AIProvider> = new Set<AIProvider>(['meta']);
 
 // === Mode Definitions ===
 

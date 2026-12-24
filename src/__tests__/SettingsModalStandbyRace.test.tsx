@@ -189,3 +189,53 @@ describe('SettingsModal standby save ordering', () => {
     await vi.waitFor(() => expect(ui.onSaved).toHaveBeenCalledTimes(2));
   });
 });
+
+describe('SettingsModal experimental provider label', () => {
+  const textOf = (node: ReactNode): string => {
+    if (typeof node === 'string' || typeof node === 'number') return String(node);
+    if (!isValidElement<ControlProps>(node)) return '';
+    return Children.toArray(node.props.children).map(textOf).join('');
+  };
+  const providerChips = (tree: ReactNode) =>
+    Children.toArray(control(tree, (element) =>
+      (element.props as { role?: string }).role === 'group' &&
+      (element.props as { 'aria-label'?: string })['aria-label'] === t('settings.providers', 'en'))!.props.children)
+      .flat()
+      .map(textOf);
+  const experimental = 'Meta AI (experimental)';
+
+  it('marks Meta AI as experimental in the standby list and the standby chip', () => {
+    vi.stubGlobal('window', { setTimeout: vi.fn(), clearTimeout: vi.fn() });
+    const tree = harness(defaultSettings()).render();
+    const standbySelect = control(tree, (element) => element.type === 'select' && element.props.value === 'meta')!;
+    expect(Children.toArray(standbySelect.props.children).map(textOf)).toEqual([
+      'ChatGPT',
+      'Claude',
+      'Gemini',
+      'Grok',
+      `${experimental} — ${t('settings.providersDefault', 'en')}`,
+    ]);
+    expect(providerChips(tree)).toEqual([
+      `ChatGPT · ${t('settings.providerActive', 'en')}`,
+      `Claude · ${t('settings.providerActive', 'en')}`,
+      `Gemini · ${t('settings.providerActive', 'en')}`,
+      `Grok · ${t('settings.providerActive', 'en')}`,
+      `${experimental} · ${t('settings.providerStandby', 'en')}`,
+    ]);
+  });
+
+  it('keeps the label on Meta AI when it is active', () => {
+    vi.stubGlobal('window', { setTimeout: vi.fn(), clearTimeout: vi.fn() });
+    const tree = harness({ ...defaultSettings(), standbyProvider: 'grok' }).render();
+    const chips = providerChips(tree);
+    expect(chips).toContain(`${experimental} · ${t('settings.providerActive', 'en')}`);
+    expect(chips.at(-1)).toBe(`Grok · ${t('settings.providerStandby', 'en')}`);
+    expect(chips.filter((chip) => chip.includes('(experimental)'))).toHaveLength(1);
+  });
+
+  it('has a translated label with the provider placeholder in every language', () => {
+    expect(t('settings.providerExperimentalName', 'zh-TW')).toBe('{provider}（實驗性）');
+    expect(t('settings.providerExperimentalName', 'ja')).toBe('{provider}（実験的）');
+    expect(t('settings.providerExperimentalName', 'de')).toBe('{provider} (experimentell)');
+  });
+});

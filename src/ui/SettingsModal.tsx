@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { AI_PROVIDERS } from '../../shared/constants';
+import { AI_PROVIDERS, EXPERIMENTAL_PROVIDERS } from '../../shared/constants';
 import type { AIProvider, ProviderState } from '../../shared/types';
 import { buildAdapterPermissionSummary } from './adapterPermissions';
 import { AdapterAccessPanel } from './FocusPane';
@@ -106,6 +106,10 @@ export function SettingsModal({
   onSaved: (settings: AppSettings) => void;
 }) {
   const { t, setLanguage } = useI18n();
+  const providerLabel = (provider: AIProvider) =>
+    EXPERIMENTAL_PROVIDERS.has(provider)
+      ? formatI18n(t('settings.providerExperimentalName'), { provider: AI_PROVIDERS[provider].name })
+      : AI_PROVIDERS[provider].name;
   const roleModes = Object.keys(MODE_ROLE_FIELDS) as (keyof ModeRoleAssignments)[];
   const orderedRoleModes = activeModeRoleSettings
     ? [activeModeRoleSettings, ...roleModes.filter((roleMode) => roleMode !== activeModeRoleSettings)]
@@ -506,7 +510,7 @@ export function SettingsModal({
                 >
                   {PROVIDERS.map((provider) => (
                     <option key={provider} value={provider}>
-                      {AI_PROVIDERS[provider].name}{provider === 'meta' ? ` — ${t('settings.providersDefault')}` : ''}
+                      {providerLabel(provider)}{provider === 'meta' ? ` — ${t('settings.providersDefault')}` : ''}
                     </option>
                   ))}
                 </select>
@@ -519,11 +523,11 @@ export function SettingsModal({
               <div className="flex flex-wrap gap-1.5" role="group" aria-label={t('settings.providers')}>
                 {activeProvidersForStandby(draft.standbyProvider).map((provider) => (
                   <span key={provider} className="rounded-full border border-emerald-300 bg-emerald-50 px-2 py-1 text-xs text-emerald-800 dark:border-emerald-800 dark:bg-emerald-950 dark:text-emerald-200">
-                    {AI_PROVIDERS[provider].name} · {t('settings.providerActive')}
+                    {providerLabel(provider)} · {t('settings.providerActive')}
                   </span>
                 ))}
                 <span className="rounded-full border border-zinc-300 bg-zinc-100 px-2 py-1 text-xs text-zinc-600 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-300">
-                  {AI_PROVIDERS[draft.standbyProvider].name} · {t('settings.providerStandby')}
+                  {providerLabel(draft.standbyProvider)} · {t('settings.providerStandby')}
                 </span>
               </div>
             </section>
