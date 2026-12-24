@@ -409,19 +409,28 @@ fn save_settings(
     let bytes = serialized_settings(&settings)?;
     // Prepare and validate the complete write before retiring the new standby. The final atomic
     // replace happens only after the WebView close succeeds.
-    write_atomic_before_replace(path, &bytes, || {
+    let mut staged = None;
+    let result = write_atomic_before_replace(path, &bytes, || {
         close_standby(standby_provider)?;
         if repair {
             // Judge the file that is about to be replaced: it may have changed since the read
             // above. One that reads as blank or empty holds nothing to keep.
             let current = read_settings(path);
-            let readable = current.is_ok();
             if !current.is_ok_and(|value| value.as_object().is_some_and(Map::is_empty)) {
-                preserve_unreadable_settings(path, readable);
+                staged = Some(stage_backup(path, |from, to| std::fs::hard_link(from, to))?);
             }
         }
         Ok(())
-    })?;
+    });
+    if let Some(backup) = staged {
+        if result.is_ok() {
+            rotate_backup(path, &backup);
+        } else {
+            // Replacement failed. The original remains in place.
+            let _ = std::fs::remove_file(backup);
+        }
+    }
+    result?;
     fell_back.store(false, Ordering::Relaxed);
     let changed = !repair && adapter_source_changed(&previous, &settings);
     if repair || changed {
@@ -433,45 +442,43 @@ fn save_settings(
     Ok(())
 }
 
-// Normally rotate three generations. If rotation is blocked, try spare names
-// without reading or copying a potentially huge file.
-fn preserve_unreadable_settings(path: &Path, readable: bool) {
-    preserve_settings_with(path, readable, |from, to| std::fs::hard_link(from, to));
+// Stage before replacement, rotate only after it succeeds. Never rename the
+// live settings out of the way, even when the volume cannot create links.
+fn stage_backup(
+    path: &Path,
+    link: impl Fn(&Path, &Path) -> io::Result<()>,
+) -> Result<PathBuf, String> {
+    for generation in 4..=9 {
+        let dest = path.with_extension(format!("json.unreadable-{generation}"));
+        if link(path, &dest).is_ok() {
+            return Ok(dest);
+        }
+        let mut output = match std::fs::File::create_new(&dest) {
+            Ok(file) => file,
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,
+            Err(error) => return Err(error.to_string()),
+        };
+        let copied = std::fs::File::open(path)
+            .and_then(|input| io::copy(&mut input.take(SETTINGS_CAP as u64 + 1), &mut output));
+        drop(output);
+        if matches!(copied, Ok(bytes) if bytes <= SETTINGS_CAP as u64) {
+            return Ok(dest);
+        }
+        let _ = std::fs::remove_file(dest);
+        break;
+    }
+    Err("Could not back up existing settings. The original file was kept.".into())
 }
 
-fn preserve_settings_with(
-    path: &Path,
-    readable: bool,
-    link: impl Fn(&Path, &Path) -> std::io::Result<()>,
-) {
-    if !path.is_file() {
-        return;
-    }
+fn rotate_backup(path: &Path, staged: &Path) {
     let backup = |generation| path.with_extension(format!("json.unreadable-{generation}"));
     for generation in (1..3).rev() {
         let from = backup(generation);
         if from.is_file() && std::fs::rename(from, backup(generation + 1)).is_err() {
-            break;
+            return; // Keep the new backup in its spare slot.
         }
     }
-    for generation in 1..=9 {
-        let dest = backup(generation);
-        if link(path, &dest).is_ok() {
-            return;
-        }
-        // On volumes without links, reserve a free name first. A file that just passed the
-        // bounded read is copied, so a failed save still finds it in place. A file that
-        // cannot be read, or that there is no room to copy, is moved instead.
-        if std::fs::File::create_new(&dest).is_ok() {
-            if (readable && std::fs::copy(path, &dest).is_ok())
-                || std::fs::rename(path, &dest).is_ok()
-            {
-                return;
-            }
-            let _ = std::fs::remove_file(&dest);
-        }
-    }
-    eprintln!("[MAC settings] unable to preserve unreadable settings in any backup slot");
+    let _ = std::fs::rename(staged, backup(1));
 }
 
 fn adapter_source_changed(previous: &Value, settings: &Value) -> bool {
@@ -760,51 +767,31 @@ mod tests {
         Err(std::io::ErrorKind::Unsupported.into())
     }
 
-    #[cfg(unix)]
     #[test]
-    fn recovered_settings_are_moved_when_they_cannot_be_copied() {
-        use std::os::unix::fs::PermissionsExt;
-        let dir = unique_path("no-copy");
-        std::fs::create_dir(&dir).unwrap();
-        let path = dir.join("settings.json");
-        let recovered = br#"{"language":"ja"}"#;
-        std::fs::write(&path, recovered).unwrap();
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o000)).unwrap();
-        // Root ignores file modes, so the copy cannot be made to fail there.
-        if std::fs::read(&path).is_err() {
-            super::preserve_settings_with(&path, true, no_links);
-            assert!(!path.exists());
-            let backup = path.with_extension("json.unreadable-1");
-            std::fs::set_permissions(&backup, std::fs::Permissions::from_mode(0o600)).unwrap();
-            assert_eq!(std::fs::read(backup).unwrap(), recovered);
-        }
-        std::fs::remove_dir_all(dir).unwrap();
-    }
-
-    #[test]
-    fn recovered_settings_stay_in_place_on_a_volume_without_hard_links() {
+    fn staging_without_links_never_moves_the_original_or_rotates_an_older_backup() {
         let dir = unique_path("no-links");
         std::fs::create_dir(&dir).unwrap();
         let path = dir.join("settings.json");
-        let backup = |generation| path.with_extension(format!("json.unreadable-{generation}"));
-        let recovered = br#"{"language":"ja"}"#;
-        std::fs::write(&path, recovered).unwrap();
-        super::preserve_settings_with(&path, true, no_links);
-        // A failed final replacement must still find the recovered file.
-        assert_eq!(std::fs::read(&path).unwrap(), recovered);
-        assert_eq!(std::fs::read(backup(1)).unwrap(), recovered);
-
-        // An unreadable file is moved without being read.
+        let first = path.with_extension("json.unreadable-1");
+        std::fs::write(&first, b"prior").unwrap();
         std::fs::write(&path, b"{broken").unwrap();
-        super::preserve_settings_with(&path, false, no_links);
-        assert!(!path.exists());
-        assert_eq!(std::fs::read(backup(1)).unwrap(), b"{broken");
-        assert_eq!(std::fs::read(backup(2)).unwrap(), recovered);
+        let staged = super::stage_backup(&path, no_links).unwrap();
+        assert_eq!(std::fs::read(&staged).unwrap(), b"{broken");
+        assert_eq!(std::fs::read(&path).unwrap(), b"{broken");
+        assert_eq!(std::fs::read(&first).unwrap(), b"prior");
+        // If the replacement never happens, no generation is lost.
+        std::fs::remove_file(staged).unwrap();
+        let large = vec![42; super::SETTINGS_CAP + 1];
+        std::fs::write(&path, &large).unwrap();
+        assert!(super::stage_backup(&path, no_links).is_err());
+        assert_eq!(std::fs::read(&path).unwrap(), large);
+        assert_eq!(std::fs::read(&first).unwrap(), b"prior");
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 2);
         std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
-    fn settings_repair_uses_the_first_free_backup_and_still_saves_if_full() {
+    fn settings_repair_uses_a_free_backup_and_preserves_the_original_if_full() {
         let dir = unique_path("occupied-backups");
         std::fs::create_dir(&dir).unwrap();
         let path = dir.join("settings.json");
@@ -822,8 +809,11 @@ mod tests {
             std::fs::write(backup(generation), b"older").unwrap();
         }
         std::fs::write(&path, b"{broken again").unwrap();
-        super::save_settings(&path, &Default::default(), json!({}), |_| Ok(()), |_, _| {}).unwrap();
-        assert_eq!(read_settings(&path).unwrap()["standbyProvider"], "meta");
+        assert!(
+            super::save_settings(&path, &Default::default(), json!({}), |_| Ok(()), |_, _| {})
+                .is_err()
+        );
+        assert_eq!(std::fs::read(&path).unwrap(), b"{broken again");
         assert_eq!(std::fs::read(backup(4)).unwrap(), b"{broken");
         for generation in 5..=9 {
             assert_eq!(std::fs::read(backup(generation)).unwrap(), b"older");
