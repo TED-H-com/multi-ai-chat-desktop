@@ -49,7 +49,7 @@ node scripts/agent/stop.mjs --json
 - Windows 安裝版請執行 `*_x64-setup.exe`。若缺少 WebView2 Runtime，安裝程式可下載安裝。
 - Windows 免安裝版需要先安裝 WebView2 Evergreen Runtime。完整解壓縮 ZIP 後執行 `.exe`，並保留同一資料夾中的 `PORTABLE` 檔案。
 - macOS 請開啟 `.dmg`，將應用程式拖到「應用程式」資料夾。
-- Linux 請在下載目錄為 AppImage 加上執行權限，再啟動程式。以 v1.9.9 為例，先執行 `chmod +x Multi-AI.Chat.Desktop_1.9.9_amd64.AppImage`，再執行 `./Multi-AI.Chat.Desktop_1.9.9_amd64.AppImage`。需要 glibc 2.38 以上，例如 Ubuntu 24.04 或 Debian 13。v1.9.8 和 v1.9.9 的 Linux 版有已知問題：開啟 AI 服務的網頁後，網頁會蓋住應用程式大部分的畫面，所以還無法正常使用，修正會在下一版推出。在 Ubuntu 26.04 上，程式也可能立刻關閉或只顯示空白視窗，請改用 [README 的 Linux 說明](../README.zh-TW.md#linux)中的啟動指令。
+- Linux 請在下載目錄為 AppImage 加上執行權限，再啟動程式。以 v1.9.10 為例，先執行 `chmod +x Multi-AI.Chat.Desktop_1.9.10_amd64.AppImage`，再執行 `./Multi-AI.Chat.Desktop_1.9.10_amd64.AppImage`。需要 glibc 2.38 以上，例如 Ubuntu 24.04 或 Debian 13。v1.9.8 和 v1.9.9 的 Linux 版開啟 AI 服務的網頁後，網頁會蓋住應用程式大部分的畫面，v1.9.10 已修正這個問題。在 Ubuntu 26.04 上，程式可能立刻關閉或只顯示空白視窗，請改用 [README 的 Linux 說明](../README.zh-TW.md#linux)中的啟動指令。
 
 ## 更新方法
 
