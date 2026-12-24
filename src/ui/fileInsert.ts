@@ -191,7 +191,9 @@ export function fenceForContent(content: string): string {
 
 function formatInsertedFileBlock(file: InsertedTextFile): string {
   const language = file.language ? file.language : '';
-  const content = file.content.endsWith('\n') ? file.content : `${file.content}\n`;
+  // The replay textarea normalizes newlines. Record exactly what it can reproduce.
+  const text = file.content.replace(/\r\n?/g, '\n');
+  const content = text.endsWith('\n') ? text : `${text}\n`;
   const fence = fenceForContent(file.content);
   return [
     'Please use the attached file content below.',

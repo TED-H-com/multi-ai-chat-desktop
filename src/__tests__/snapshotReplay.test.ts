@@ -686,6 +686,7 @@ describe('snapshot replay', () => {
 
   it('rechecks recovered snapshots and any retyped question immediately before replay', async () => {
     const snapshot = buildSnapshot();
+    snapshot.steps.at(-1)!.status = 'error'; // Interrupted runs alone qualify for recovery.
     const checkpoint = {
       graphId: snapshot.graphId, graphVersion: snapshot.graphVersion, mode: 'debate' as const,
       questionHash: await sha256Hex('B'), stepIndex: 1, startedAt: snapshot.createdAt, updatedAt: snapshot.completedAt!,
@@ -702,6 +703,7 @@ describe('snapshot replay', () => {
 
   it('rechecks metadata-only recovery against the digest, the local link and the active conversation', async () => {
     const snapshot = buildSnapshot({ redactionTier: 'metadata-only', snapshotId: 'snapshot-linked-recovery' });
+    snapshot.steps.at(-1)!.status = 'error'; // Interrupted runs alone qualify for recovery.
     const checkpoint = {
       graphId: snapshot.graphId, graphVersion: snapshot.graphVersion, mode: 'debate' as const,
       questionHash: await sha256Hex('B'), stepIndex: 1, startedAt: snapshot.createdAt, updatedAt: snapshot.completedAt!,
@@ -871,15 +873,17 @@ describe('snapshot replay', () => {
     expect(await matches({ ...rejection, content: 'extra reply' }, pro)).toBe(false);
   });
 
-  it('accepts legacy first-step and later serial failures with a verifiable question and system error', async () => {
+  it('requires provider evidence for unlinked legacy failures even with a matching question and system error', async () => {
     const error = { ...step('failed', { provider: 'grok', output: inlineRef('[Error: stopped]') }), status: 'error' as const };
     const snapshot = buildSnapshot({ userQuestion: inlineRef('original'), steps: [error] });
     const user = { id: 'user-old', role: 'user' as const, content: 'original' };
     const system = { id: 'system', role: 'ai' as const, provider: 'system', content: 'Error: stopped', final: true };
     const session = { ...createConversationSession({ id: 'a', mode: 'debate', now: 1 }), updatedAt: Date.parse('2026-07-07') };
-    expect(await matchesReplayConversation(snapshot, 'original', 'a', [user, system], [session])).toBe(true);
-    expect(await matchesReplayConversation({ ...snapshot, steps: [] }, 'original', 'a', [user, system], [session])).toBe(true);
+    expect(await matchesReplayConversation(snapshot, 'original', 'a', [user, system], [session])).toBe(false);
+    expect(await matchesReplayConversation({ ...snapshot, steps: [] }, 'original', 'a', [user, system], [session])).toBe(false);
     expect(await matchesReplayConversation(snapshot, 'other', 'a', [{ ...user, content: 'other' }, system], [session])).toBe(false);
+    const failure = { ...system, id: 'failed', provider: 'grok', content: '[Error: stopped]' };
+    expect(await matchesReplayConversation(snapshot, 'original', 'a', [user, failure, system], [session])).toBe(true);
     snapshot.steps.unshift(step('pro', { provider: 'claude', output: inlineRef('answer') }));
     const answer = { ...system, id: 'ai', provider: 'claude', content: 'answer' };
     expect(await matchesReplayConversation(snapshot, 'original', 'a', [user, answer, system], [session])).toBe(true);

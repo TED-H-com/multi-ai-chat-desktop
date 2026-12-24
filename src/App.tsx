@@ -336,7 +336,11 @@ export default function App() {
   const [initialRestoreComplete, setInitialRestoreComplete] = useState(false);
   const [connectionRetrying, setConnectionRetrying] = useState(false);
   const [connectionSnapshotLoaded, setConnectionSnapshotLoaded] = useState(false);
-  const [focusPaneWidth, setFocusPaneWidth] = useState(() => defaultSettings().focusPaneWidth);
+  // A narrow window temporarily constrains the split. Only dragging or saving
+  // settings should change the preferred width we restore on the next resize.
+  const [preferredFocusWidth, setFocusPaneWidth] = useState(() => defaultSettings().focusPaneWidth);
+  const [layoutWidth, setLayoutWidth] = useState(() => typeof window === 'undefined' ? 1280 : window.innerWidth);
+  const focusPaneWidth = clampFocusPaneWidth(preferredFocusWidth, layoutWidth);
   const [stageExpanded, setStageExpanded] = useState(false);
   const [messagesMaximized, setMessagesMaximized] = useState(false);
   const [scrollFocusedProvider, setScrollFocusedProvider] = useState<AIProvider | undefined>();
@@ -1459,7 +1463,7 @@ export default function App() {
   useEffect(() => {
     const onResize = () => {
       const containerWidth = gridRef.current?.getBoundingClientRect().width ?? window.innerWidth;
-      setFocusPaneWidth((current) => clampFocusPaneWidth(current, containerWidth));
+      setLayoutWidth(containerWidth);
       resyncNativeBounds();
     };
     window.addEventListener('resize', onResize);
@@ -1694,6 +1698,7 @@ export default function App() {
     const skippedTargets = readyTargets?.filter((provider) => pendingProviderResetRef.current.has(provider)) ?? [];
     const workflowTargets = readyTargets?.filter((provider) => !skippedTargets.includes(provider));
     if (workflowTargets?.length === 0) {
+      if (skippedTargets.length) setProcessTrace(createProcessTrace(mode, [], localeRef.current, presetId, skippedTargets));
       setWorkflowStatus(translate('input.sendFailed'));
       setIsProcessing(false);
       return false;
@@ -2053,7 +2058,6 @@ export default function App() {
     setIsProcessing(processingAfterSettle());
   }, [finalizeInterruptedResponses, setManualFocusLock]);
 
-  const layoutWidth = gridRef.current?.getBoundingClientRect().width ?? (typeof window === 'undefined' ? 1280 : window.innerWidth);
   const focusPaneMaxWidth = Math.max(
     DEFAULT_FOCUS_LAYOUT_CONSTRAINTS.minFocusPaneWidth,
     layoutWidth - DEFAULT_FOCUS_LAYOUT_CONSTRAINTS.minCenterWidth - DEFAULT_FOCUS_LAYOUT_CONSTRAINTS.resizerWidth,
@@ -2100,7 +2104,7 @@ export default function App() {
             <section
               id="workflow-control-shelf"
               aria-label={translate('preset.catalog.aria')}
-              className={`ai-sister-workflow-shelf max-h-[42vh] shrink-0 overflow-auto border-b border-zinc-200 bg-zinc-50/80 p-3 dark:border-zinc-800 dark:bg-zinc-900/70 ${
+              className={`ai-sister-workflow-shelf max-h-[max(42vh,20rem)] shrink-0 overflow-auto border-b border-zinc-200 bg-zinc-50/80 p-3 dark:border-zinc-800 dark:bg-zinc-900/70 ${
                 stageExpanded && !checkpoint && !(stepTimeout && !stepTimeout.timedOut) ? 'hidden' : ''
               }`}
             >
@@ -2373,7 +2377,7 @@ export default function App() {
       <SettingsModal
         open={settingsOpen}
         openProviders={openProviders}
-        focusPaneWidth={focusPaneWidth}
+        focusPaneWidth={preferredFocusWidth}
         presentation={presentation}
         providerStates={states}
         providerSelectionDisabled={isProcessing}

@@ -29,7 +29,7 @@ import { sendAndWait } from '../workflow/sendAndWait';
 import { flushSessionCheckpointForTests, resetSessionCheckpointForTests } from '../workflow/sessionCheckpoint';
 import { getLastSnapshot, resetSnapshotRecorderForTests } from '../workflow/snapshot/recorder';
 import { runStep, SEND_REJECTION_RETRY_DELAY_MS } from '../workflow/stepRunner';
-import { getActiveTurn, reserveTurn, resetWorkflowStateForTests, SKIP_RESPONSE } from '../workflow/state';
+import { getActiveTurn, hasDispatched, onFirstDispatch, reserveTurn, resetWorkflowStateForTests, SKIP_RESPONSE } from '../workflow/state';
 import {
   chooseStepTimeoutAction,
   onStepTimeoutEvent,
@@ -674,6 +674,25 @@ describe('workflow engine', () => {
     expect(sentPrompt).toContain('Claude:\nStart with session continuity.');
     expect(sentPrompt).toContain('Current user question:\nWhat should we improve next?');
     expect(getLastSnapshot()?.userQuestion.text).toBe('What should we improve next?');
+  });
+
+  it('confirms dispatch only for a host acceptance or an early reply', async () => {
+    const listener = vi.fn();
+    const unsubscribe = onFirstDispatch(listener);
+    try {
+      vi.mocked(host.provider.send).mockRejectedValueOnce(new Error('refused'));
+      await expect(sendAndWait('chatgpt', 'failed')).rejects.toThrow('refused');
+      expect(hasDispatched()).toBe(false);
+      vi.mocked(host.provider.send).mockImplementationOnce(async (provider) => {
+        publishBridgeMessage(done(provider, 'Error: a literal answer'));
+        await new Promise<void>(() => {});
+      });
+      await runWorkflow({ text: 'example', mode: 'free', targets: ['claude'] });
+      expect(listener).toHaveBeenCalledTimes(1);
+      expect(getLastSnapshot()?.steps[0].status).toBe('done');
+    } finally {
+      unsubscribe();
+    }
   });
 
   it('send failures tear down their waiter and polling for serial and free-mode sends', async () => {

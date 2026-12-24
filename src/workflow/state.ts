@@ -36,7 +36,10 @@ export function reserveTurn(provider: AIProvider): number {
 export function activateTurn(provider: AIProvider, turn: number): void {
   nextTurn = Math.max(nextTurn, turn);
   activeTurns.set(provider, turn);
-  // The waiter activates the turn after any abandoned-response drain.
+}
+
+// A reserved or active turn can still be refused by the host.
+export function confirmDispatch(): void {
   if (!dispatched) {
     dispatched = true;
     for (const listener of dispatchListeners) listener();

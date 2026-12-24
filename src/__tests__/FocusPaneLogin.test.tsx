@@ -199,6 +199,7 @@ it.each(['toggle', 'Escape', 'outside click', 'Reload', 'Report', 'provider swit
     toggle(render());
     const menu = render();
     expect(ui.onMoreMenuOpenChange.mock.calls).toEqual([[true]]);
+    expect(renderToStaticMarkup(menu)).not.toContain('Native webview centered here');
     expect(findButton(menu, 'Reload')).toBeDefined();
     expect(findButton(menu, 'Report')).toBeDefined();
 

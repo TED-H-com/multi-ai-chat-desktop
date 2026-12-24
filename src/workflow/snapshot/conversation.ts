@@ -72,8 +72,8 @@ export async function matchesReplayConversation(
     if (message.role === 'user') break;
     if (message.final !== false) replies.push(message);
   }
-  // A first-step failure may have no provider bubble. In that case the
-  // snapshot itself must corroborate the unique question.
+  // A legacy question and a generic system error alone do not identify a
+  // conversation. Require at least one corroborating provider response.
   const omitted = snapshot.userQuestion?.kind === 'omitted';
   if (!snapshot.steps.some((step) => step.status === 'done') && (!snapshot.userQuestion || omitted)) return false;
   if (omitted) {
@@ -84,7 +84,8 @@ export async function matchesReplayConversation(
     if (recipients.some((provider) => provider !== undefined && !seen.has(provider))) return false;
   }
   if (snapshot.userQuestion && !(await matchesRef(snapshot.userQuestion, question))) return false;
-  let failed = snapshot.steps.length === 0;
+  let failed = false;
+  let matchedProvider = false;
   for (const { provider, outputRef, status } of snapshot.steps) {
     if (status !== 'done' && status !== 'error' && status !== 'cancelled') continue;
     const index = replies.findIndex((reply) => reply.provider === provider);
@@ -107,7 +108,9 @@ export async function matchesReplayConversation(
       if (/^\[Error:\s*[\s\S]*?\]$/.test(reply.content) || reply.content.startsWith('Error:')) return false;
     }
     if (!(await matchesRef(outputRef, reply.content))) return false;
+    if (provider && (status === 'done' || outputRef.kind !== 'omitted')) matchedProvider = true;
   }
+  if (!matchedProvider) return false;
   // Serial failures also emit a single terminal system error.
   return replies.length === 0 || (failed && replies.length === 1
     && replies[0].provider === 'system' && replies[0].content.startsWith('Error:'));

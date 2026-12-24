@@ -33,6 +33,14 @@ function fileFromText(name: string, text: string, type = 'text/plain'): FileLike
 }
 
 describe('file insert helpers', () => {
+  it('uses textarea line endings for a reproducible Windows attachment prompt', async () => {
+    const file = await readTextFileForInsert(fileFromText('notes.txt', 'one\r\ntwo\rthree'));
+    const prompt = formatInsertedFilesPrompt([file], 'question');
+    expect(prompt).toContain('one\ntwo\nthree\n');
+    expect(prompt).not.toContain('\r');
+    expect(prompt).toContain('Size: 14 bytes');
+  });
+
   it('formats file metadata, language fence, content, and current composer text deterministically', () => {
     const file: InsertedTextFile = {
       name: 'worker.ts',

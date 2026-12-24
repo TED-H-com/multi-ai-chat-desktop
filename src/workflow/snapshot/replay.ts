@@ -259,6 +259,10 @@ export async function matchesCheckpoint(
   const updated = Date.parse(checkpoint.updatedAt);
   if (!(Date.parse(checkpoint.startedAt) <= created && created <= updated)) return false;
   if (snapshot.completedAt !== undefined && !(Date.parse(snapshot.completedAt) >= updated)) return false;
+  // A process can exit after saving a successful snapshot but before the
+  // checkpoint clear reaches disk. Never suggest resending a finished turn.
+  if (snapshot.completedAt && snapshot.steps.length > 0
+    && snapshot.steps.every(({ status }) => status === 'done' || status === 'skipped')) return false;
   const ref = snapshot.userQuestion;
   if (ref.truncated) return false;
   if (ref.kind === 'omitted' && snapshot.redactionTier === 'metadata-only') {

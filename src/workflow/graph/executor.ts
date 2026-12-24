@@ -686,12 +686,9 @@ function snapshotTimestamp(): string {
 
 function snapshotStepStatus(output: string): ExecutionSnapshotStep['status'] {
   if (output === SKIP_RESPONSE) return 'skipped';
-  if (errorLikeResponse(output)) return 'error';
+  // Only a bracketed engine error is reserved. Plain “Error:” is valid prose.
+  if (/^\[Error:\s*[\s\S]*?\]$/.test(output.trim())) return 'error';
   return 'done';
-}
-
-function errorLikeResponse(text: string): boolean {
-  return /^\[Error:\s*[\s\S]*?\]$/.test(text) || text.startsWith('Error:');
 }
 
 function snapshotErrorText(error: unknown): string {

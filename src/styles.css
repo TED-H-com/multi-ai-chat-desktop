@@ -438,3 +438,18 @@ html.ai-sister .ai-sister-conversation-workspace button:not(:disabled):hover {
     animation-iteration-count: 1 !important;
   }
 }
+
+/* The splitter can make the composer narrow even in a wide window. */
+.composer {
+  container-type: inline-size;
+}
+
+@container (max-width: 30rem) {
+  .composer-row > textarea {
+    flex-basis: 100%;
+  }
+
+  .composer-row > button {
+    min-height: 2rem;
+  }
+}
