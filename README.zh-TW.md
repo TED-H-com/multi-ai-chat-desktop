@@ -4,21 +4,21 @@
 
 只要提問一次，四家各自以你本人帳號登入的 AI 服務就會分工回答、互相審查、提出質疑，並琢磨彼此的成果。**預設陣容為 ChatGPT、Claude、Gemini 與 Grok；Meta AI 則是實驗性的第五個選項，可從「設定」替換啟用。** Multi-AI Chat Desktop 是以 Tauri 2 打造的工作流程應用程式，而不只是將四個聊天視窗並排擺放。
 
-[**前往官方網站 →**](https://ted-h-com.github.io/multi-ai-chat-desktop/?lang=zh-TW) · [下載 v1.9.9](https://github.com/TED-H-com/multi-ai-chat-desktop/releases/tag/v1.9.9) · [所有版本](https://github.com/TED-H-com/multi-ai-chat-desktop/releases) · MIT · 免 API 金鑰 · 無分析追蹤
+[**前往官方網站 →**](https://ted-h-com.github.io/multi-ai-chat-desktop/?lang=zh-TW) · [下載 v1.9.10](https://github.com/TED-H-com/multi-ai-chat-desktop/releases/tag/v1.9.10) · [所有版本](https://github.com/TED-H-com/multi-ai-chat-desktop/releases) · MIT · 免 API 金鑰 · 無分析追蹤
 
 > 本應用程式會自動操作你平時使用的供應商網頁。當供應商更改網頁時，自動化功能可能會暫時失效，直到 adapter 更新或新版本應用程式發布為止；此外，自動化操作可能受各家供應商的使用條款規範。請僅使用你有權使用的帳號與內容。本應用程式絕不會繞過登入、訂閱、年齡、速率限制或安全驗證。
 
-> **專案狀態：** 功能範圍已凍結，包含六組預設方案、五種工作流程模式、快照與重播工具，以及選用的「AI-Sister 紀念版」主題。v1.9.9 更新了針對目前 ChatGPT 與 Claude 頁面的回覆擷取功能（已在模擬頁面上測試，尚未於已登入帳號實測）、修正了「停止」與逾時處理、保護已儲存的歷史紀錄，並強化了 adapter 更新限制。**在 Linux 上，v1.9.9 的供應商頁面會覆蓋在應用程式視窗上方；請參閱 [Linux](#linux)。**
+> **專案狀態：** 功能範圍已凍結，包含六組預設方案、五種工作流程模式、快照與重播工具，以及選用的「AI-Sister 紀念版」主題。v1.9.10 修正了 v1.9.9 發布後發現的兩個問題：在 Linux 上，供應商頁面現在會留在各自的窗格內；在「**真實頁面**」檢視中，窗格的「**⋯**」選單也不會再開在供應商頁面後方。
 
 ## 安裝
 
-請從 [**v1.9.9 發布頁面**](https://github.com/TED-H-com/multi-ai-chat-desktop/releases/tag/v1.9.9)下載目前版本。
+請從 [**v1.9.10 發布頁面**](https://github.com/TED-H-com/multi-ai-chat-desktop/releases/tag/v1.9.10)下載目前版本。
 
 | 平台 | 檔案 | 說明 |
 |---|---|---|
-| **Windows 10/11 x64** | `Multi-AI.Chat.Desktop_1.9.9_x64-setup.exe`（安裝版）或 `Multi-AI-Chat-Desktop-1.9.9-windows-portable.zip` | 檔案未經程式碼簽章，因此 SmartScreen 可能會顯示警告。若系統缺少 WebView2，安裝程式會自動下載。免安裝 ZIP 版需要系統已安裝 WebView2；請完整解壓縮，並將 `PORTABLE` 檔案保留在主程式旁邊。 |
-| **macOS Apple Silicon** | `Multi-AI.Chat.Desktop_1.9.9_aarch64.dmg` | 已做臨時簽章，未經 Apple 公證。沒有 Intel 版本。請參閱 [macOS](#macos)。 |
-| **Linux x86_64** | `Multi-AI.Chat.Desktop_1.9.9_amd64.AppImage` | 需要 Ubuntu 24.04、Debian 13 或更新版本（glibc 2.38 以上）；Debian 12 與 Ubuntu 22.04 版本過舊。請參閱 [Linux](#linux)。 |
+| **Windows 10/11 x64** | `Multi-AI.Chat.Desktop_1.9.10_x64-setup.exe`（安裝版）或 `Multi-AI-Chat-Desktop-1.9.10-windows-portable.zip` | 檔案未經程式碼簽章，因此 SmartScreen 可能會顯示警告。若系統缺少 WebView2，安裝程式會自動下載。免安裝 ZIP 版需要系統已安裝 WebView2；請完整解壓縮，並將 `PORTABLE` 檔案保留在主程式旁邊。 |
+| **macOS Apple Silicon** | `Multi-AI.Chat.Desktop_1.9.10_aarch64.dmg` | 已做臨時簽章，未經 Apple 公證。沒有 Intel 版本。請參閱 [macOS](#macos)。 |
+| **Linux x86_64** | `Multi-AI.Chat.Desktop_1.9.10_amd64.AppImage` | 需要 Ubuntu 24.04、Debian 13 或更新版本（glibc 2.38 以上）；Debian 12 與 Ubuntu 22.04 版本過舊。請參閱 [Linux](#linux)。 |
 
 請先將各個供應商窗格開啟一次，並直接在該供應商自己的頁面上登入。Multi-AI Chat Desktop 絕不會詢問你的密碼。若要使用實驗性的 Meta AI，請在 Meta 窗格內以 Meta 提供的任一方式完成登入；在其他瀏覽器中的登入狀態不會帶入本應用程式。
 
@@ -35,40 +35,39 @@
 1. 將檔案設為可執行並啟動：
 
    ```sh
-   chmod +x Multi-AI.Chat.Desktop_1.9.9_amd64.AppImage
-   ./Multi-AI.Chat.Desktop_1.9.9_amd64.AppImage
+   chmod +x Multi-AI.Chat.Desktop_1.9.10_amd64.AppImage
+   ./Multi-AI.Chat.Desktop_1.9.10_amd64.AppImage
    ```
 
 2. 若應用程式啟動後立刻關閉，或視窗維持一片空白（曾在 Ubuntu 26.04 出現），請先載入系統自帶的 Wayland 用戶端函式庫再啟動（即使你的桌面環境並未使用 Wayland 也一樣適用）。這是因為 AppImage 內附的該函式庫版本較舊，無法滿足新版 Mesa 顯示驅動程式的需求。
 
    ```sh
-   LD_PRELOAD=/usr/lib/x86_64-linux-gnu/libwayland-client.so.0 ./Multi-AI.Chat.Desktop_1.9.9_amd64.AppImage
+   LD_PRELOAD=/usr/lib/x86_64-linux-gnu/libwayland-client.so.0 ./Multi-AI.Chat.Desktop_1.9.10_amd64.AppImage
    ```
 
    上方路徑適用於 Ubuntu 與 Debian。Fedora 請改用 `/usr/lib64/libwayland-client.so.0`，Arch 則為 `/usr/lib/libwayland-client.so.0`；你也可以執行 `ldconfig -p | grep libwayland-client` 查看系統上的實際路徑。
 
-**v1.9.9 與 v1.9.8 的已知問題：** 供應商頁面不會固定在各自的窗格內，而是每個頁面都以橫條狀占滿整個視窗寬度，合起來會蓋住包含訊息輸入框在內的大半個應用程式畫面，因此一旦開啟任何供應商，在 Linux 上就無法正常使用。修正已合併至 [#159](https://github.com/TED-H-com/multi-ai-chat-desktop/pull/159)，將於下一個版本發布。Windows 與 macOS 不受影響。
+在 v1.9.8 與 v1.9.9 中，Linux 上的供應商頁面不會放在各自的窗格內，而會蓋住包含訊息輸入框在內的大半個應用程式視窗。v1.9.10 已修正這個問題（[#159](https://github.com/TED-H-com/multi-ai-chat-desktop/pull/159)）。這項修正是在虛擬螢幕（Xvfb）上確認的，尚未在實際的 Linux 桌面環境中確認；歡迎到 [#156](https://github.com/TED-H-com/multi-ai-chat-desktop/issues/156) 回報你看到的結果。
 
 ### 更新
 
 - **應用程式採手動更新。** 安裝版可從「**設定 → 檢查更新**」向 GitHub 查詢新版本並開啟下載頁。Windows 免安裝版會隱藏此檢查功能，請直接前往 [GitHub Releases](https://github.com/TED-H-com/multi-ai-chat-desktop/releases/latest) 取得新版本。應用程式絕不會自行下載或安裝新版本。
 - **Adapter 採自動更新。** Adapter 是小型 JSON 檔案，用來告訴應用程式如何操作各家供應商的頁面。應用程式會在啟動時以及每六小時檢查是否有較新版本；請參閱[隱私與安全](#隱私與安全)。
-- 在舊版上直接安裝新版，應會保留你的設定、登入狀態與已儲存的對話，因為這些資料都儲存在你的使用者設定檔資料夾中，而非主程式旁邊。v1.9.9 的升級只在 Linux 上確認過設定檔；若供應商要求重新登入，請在該供應商的窗格內登入。
+- 在舊版上直接安裝新版，應會保留你的設定、登入狀態與已儲存的對話，因為這些資料都儲存在你的使用者設定檔資料夾中，而非主程式旁邊。v1.9.10 在 Xvfb 下確認過：以 v1.9.9 寫入的資料資料夾啟動 Linux AppImage 時，設定與四家供應商的設定檔都有保留（沒有登入任何帳號）。若供應商要求重新登入，請在該供應商的窗格內登入。
 
-## v1.9.9 更新重點
+## v1.9.10 更新重點
 
-- **讀取目前 ChatGPT 與 Claude 頁面的回覆。** 應用程式現在可讀取 ChatGPT 目前頁面版面上的回覆，Claude adapter v6 也可讀取 Claude 的對話紀錄版面。ChatGPT 登入期間的額外安全驗證現在會留在窗格內。這些變更已以模擬頁面與自動化測試驗證，尚未於已登入帳號實測。
-- **保留部分回覆。** 按下「停止」或發生逾時後，對話紀錄會保留已收到的部分回覆並加以標示。該輪仍在佇列中的回覆會在下一輪開始前清除。
-- **保護已儲存的歷史紀錄。** 當應用程式的本機儲存空間已滿時，會先移除最舊的已儲存對話。你正在使用的對話絕不會被移除；若空間仍然不足，最新的變更將不會儲存，且應用程式會提示你將該對話匯出。遇到無法讀取的已儲存歷史紀錄時，只要空間足夠就會先複製備份；無法讀取的設定檔在被替換前，通常會先保留為 `settings.json.unreadable-1`。
-- **更嚴格的 adapter 更新機制。** Adapter 更新只會從「設定」中指定的 HTTPS 來源下載，每個檔案大小上限為 64 KiB，且無法讓供應商頁面開啟應用程式原本未允許的網站。切換至其他來源時，會捨棄從舊來源快取的 adapter。
-- **長篇對話處理更快。** 當供應商頁面一次重繪大量先前的回覆時，應用程式檢查新回覆的速度大幅提升：重繪 100 則回覆後比 v1.9.8 快約 20 倍；在重繪 200 則回覆的 Claude 頁面上則快約 80 倍（於同一台高負載機器上以無頭模式 Chromium 測試，九次執行的中位數分別為 29.9 → 1.4 毫秒與 168.7 → 2.0 毫秒）。此數據不含供應商的回應時間。
+- **Linux 上的供應商頁面會留在窗格內。** 在 v1.9.8 與 v1.9.9 中，這些頁面會橫跨整個視窗堆疊，蓋住包含訊息輸入框在內的大半個應用程式畫面。現在每個頁面都會放在自己的窗格內，並隨每次調整視窗大小更新位置（[#159](https://github.com/TED-H-com/multi-ai-chat-desktop/pull/159)）。這是在虛擬螢幕（Xvfb）上確認的，尚未在實際的 Linux 桌面環境中確認。
+- **在「真實頁面」檢視中也能使用「⋯」選單。** 窗格的「**⋯**」（更多 provider 操作）選單原本會開在供應商頁面後方，因此點不到「**重新載入**」與「**回報**」。現在選單開啟期間，應用程式會把頁面隱藏起來，選單關閉後再顯示（[#160](https://github.com/TED-H-com/multi-ai-chat-desktop/pull/160)）。這個問題是在 Linux 上發現並確認修正的；在 Windows 與 macOS 上，這項修正的依據是自動化測試。
+- **「設定」把 Meta AI 標示為實驗性。** 「**備用 AI**」清單與供應商標籤現在會顯示「Meta AI（實驗性）」。
 
-請安裝 v1.9.9 以取得上述修正。使用預設 adapter 來源的較早已安裝版本，也可透過自動 adapter 更新下載 Claude adapter v6（只以 v1.9.8 的 Linux AppImage 確認過），但部分 Claude 版面只有 v1.9.9 應用程式才能完整讀取。v1.9.9 在任何平台上皆未以已登入的供應商工作階段測試，也未在 Windows 或 Apple Silicon 上進行人工測試。
+請安裝 v1.9.10 以取得上述修正；adapter 更新無法提供這些修正。內建 adapter 與 v1.9.9 相同。v1.9.10 在任何平台上皆未以已登入的供應商工作階段測試，也未在 Windows 或 Apple Silicon 上進行人工測試。
 
-[v1.9.9 發布說明](https://github.com/TED-H-com/multi-ai-chat-desktop/releases/tag/v1.9.9)
+[v1.9.10 發布說明](https://github.com/TED-H-com/multi-ai-chat-desktop/releases/tag/v1.9.10)
 
 ## 先前版本
 
+- **v1.9.9** 更新了針對目前 ChatGPT 與 Claude 頁面的回覆擷取功能（已在模擬頁面上測試，尚未於已登入帳號實測），在按下「停止」或逾時後保留部分回覆，在儲存空間已滿時保護已儲存的歷史紀錄，強化了 adapter 更新限制，並加快了長篇對話中檢查新回覆的速度。[發布說明](https://github.com/TED-H-com/multi-ai-chat-desktop/releases/tag/v1.9.9)
 - **v1.9.8** 在找不到對應的使用者訊息時仍會保留有效的 ChatGPT 回覆、新增 Claude adapter v5，並防止舊回合延遲送達的確認訊號影響下一輪對話。[發布說明](https://github.com/TED-H-com/multi-ai-chat-desktop/releases/tag/v1.9.8)
 - **v1.9.6** 可辨識 ChatGPT 的 Chat/Work 版面與新版輸入框，並為未登入的 Grok 顯示「請登入」。[發布說明](https://github.com/TED-H-com/multi-ai-chat-desktop/releases/tag/v1.9.6)
 
@@ -135,15 +134,15 @@
 
 應用程式資料目錄存放 `settings.json`、adapter 快取、復原檔與已儲存的快照。已儲存的對話則位於應用程式本身的網頁儲存空間：在 Windows 上位於 `%LOCALAPPDATA%\com.tedh.multiaichat\` 下，在 Linux 上位於應用程式資料目錄內，在 macOS 上則位於應用程式的 WebKit 資料儲存區內。Windows 免安裝版使用相同的儲存位置，不會在解壓縮資料夾中寫入任何內容。
 
-請透過 [SECURITY.md](./SECURITY.md) 私下回報安全漏洞；切勿在公開的 Issue 中貼出 Cookie、權杖、帳號資料、對話內容、供應商 HTML 或本機設定檔。若某個供應商頁面無法與應用程式正常配合，請開啟該窗格的「**⋯**」（更多 provider 操作）選單並點選「**回報**」，檢視預覽內容後送出，或使用 **Adapter broken** 問題表單。在 v1.9.9 中，處於「**真實頁面**」檢視時供應商頁面會蓋住該選單，因此在 Windows 與 macOS 上請先點選「**文字**」。在 Linux 上這麼做沒有幫助，因為供應商頁面會蓋住整個應用程式（請參閱 [Linux](#linux)）。下一個版本將修正這兩個問題。
+請透過 [SECURITY.md](./SECURITY.md) 私下回報安全漏洞；切勿在公開的 Issue 中貼出 Cookie、權杖、帳號資料、對話內容、供應商 HTML 或本機設定檔。若某個供應商頁面無法與應用程式正常配合，請開啟該窗格的「**⋯**」（更多 provider 操作）選單並點選「**回報**」，檢視預覽內容後送出，或使用 **Adapter broken** 問題表單。在 v1.9.10 之前的版本中，處於「**真實頁面**」檢視時供應商頁面可能會蓋住該選單；請先把窗格切換到「**文字**」。
 
 ## 已知限制與驗證狀態
 
 - 供應商網站可能隨時改版而不另行通知。頁面或登入流程一旦變動，自動輸入、送出或回覆偵測就可能失效，直到 adapter 更新或新版本應用程式發布為止。
 - 供應商帳號、訂閱方案、用量上限、地區供應情形、使用條款與安全驗證依然適用；應用程式既不會代為處理，也不會繞過這些機制。Claude 需要登入帳號才能使用。若 Google 在 Gemini 窗格顯示 `/sorry` 頁面，應用程式會提供在瀏覽器中開啟 Gemini 的選項，但這不會讓應用程式內完成登入。Grok 的安全驗證請在該窗格內自行完成。
-- **Linux x86_64：** 在 v1.9.8 與 v1.9.9 中，供應商頁面會蓋住應用程式視窗（請參閱 [Linux](#linux)）。v1.9.9 AppImage 的啟動已在無桌面環境與無顯示卡的虛擬螢幕（Xvfb）上測試過，涵蓋 Ubuntu 24.04、Debian 13、Ubuntu 25.10 與 Ubuntu 26.04（搭配預先載入函式庫）。目前尚無實體 Linux 桌面環境的測試回報。
-- **Windows x64：** 較早版本曾在實體 Windows 裝置上啟動驗證；v1.9.9 未經人工測試。檔案未簽章，可能會觸發 SmartScreen。
-- **macOS Apple Silicon：** v1.0.1 的回報成功登入了 ChatGPT、Claude 與 Gemini，而 Grok 則停留在 Cloudflare 驗證畫面。v1.9.8 的回報（[#152](https://github.com/TED-H-com/multi-ai-chat-desktop/issues/152)）發現 ChatGPT 登入會跳離應用程式並卡住；v1.9.9 已將該步驟留在窗格內，但未經人工測試。沒有 Intel 版本。
+- **Linux x86_64：** v1.9.10 AppImage 已在無桌面環境與無顯示卡的虛擬螢幕（Xvfb）上啟動，涵蓋 Ubuntu 24.04、Debian 13、Ubuntu 25.10 與 Ubuntu 26.04（搭配預先載入函式庫）。容器中的供應商頁面沒有蓋住控制面板。在 Ubuntu 26.04 上，「真實頁面」檢視中的頁面留在自己的窗格內。目前尚無實體 Linux 桌面環境的測試回報。
+- **Windows x64：** 較早版本曾在實體 Windows 裝置上啟動驗證；v1.9.10 未經人工測試。檔案未簽章，可能會觸發 SmartScreen。
+- **macOS Apple Silicon：** v1.0.1 的回報成功登入了 ChatGPT、Claude 與 Gemini，而 Grok 則停留在 Cloudflare 驗證畫面。v1.9.8 的回報（[#152](https://github.com/TED-H-com/multi-ai-chat-desktop/issues/152)）發現 ChatGPT 登入會跳離應用程式並卡住；自 v1.9.9 起該步驟會留在窗格內，但未經人工測試。沒有 Intel 版本。
 - **尚未於已登入帳號上確認的項目：** ChatGPT（[#132](https://github.com/TED-H-com/multi-ai-chat-desktop/issues/132)）與 Claude（[#154](https://github.com/TED-H-com/multi-ai-chat-desktop/issues/154)）的回覆擷取；macOS 上的 ChatGPT 登入（[#152](https://github.com/TED-H-com/multi-ai-chat-desktop/issues/152)）；Meta AI 上的「停止」、新對話重設與保持登入狀態；以及 Grok Heavy。
 - 每個步驟的每次嘗試在供應商無活動時最多等待 10 分鐘，總計最多等待 60 分鐘。若供應商頁面凍結但未重新載入，可能會讓該步驟一直等待直到觸及上述時限。
 - 快照、重播與復原檢查點均維持現有形式繼續維護。除了實驗性的 Meta AI 選項之外，這個功能凍結版本不計畫推出市集、流程圖編輯器、更多供應商、新的儲存格式、內建終端機代理程式、遙測、Developer ID 簽章或公證，以及自動更新功能。

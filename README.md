@@ -4,21 +4,21 @@
 
 Ask once, and four AI services, each signed in with your own account, answer, review, challenge, and refine one another's work. **ChatGPT, Claude, Gemini, and Grok are the default lineup; Meta AI is an experimental fifth option you can swap in from Settings.** Multi-AI Chat Desktop is a Tauri 2 workflow app, not four chat windows placed side by side.
 
-[**Visit the official website →**](https://ted-h-com.github.io/multi-ai-chat-desktop/?lang=en) · [Download v1.9.9](https://github.com/TED-H-com/multi-ai-chat-desktop/releases/tag/v1.9.9) · [All releases](https://github.com/TED-H-com/multi-ai-chat-desktop/releases) · MIT · no API keys · no analytics
+[**Visit the official website →**](https://ted-h-com.github.io/multi-ai-chat-desktop/?lang=en) · [Download v1.9.10](https://github.com/TED-H-com/multi-ai-chat-desktop/releases/tag/v1.9.10) · [All releases](https://github.com/TED-H-com/multi-ai-chat-desktop/releases) · MIT · no API keys · no analytics
 
 > The app automates provider web pages you already use. When a provider changes its page, automation can break until an adapter update or a new app version ships, and automated use may be subject to each provider's terms. Use only accounts and content you are authorized to use. The app never bypasses login, subscription, age, rate-limit, or security checks.
 
-> **Project status:** the feature set is frozen: six presets, five workflow modes, snapshot and replay tools, and the optional AI-Sister Commemorative Edition theme. v1.9.9 updates reply capture for current ChatGPT and Claude pages (tested on simulated pages, not yet on signed-in accounts), fixes Stop and timeouts, protects saved history, and tightens adapter updates. **On Linux, v1.9.9 shows provider pages over the app window; see [Linux](#linux).**
+> **Project status:** the feature set is frozen: six presets, five workflow modes, snapshot and replay tools, and the optional AI-Sister Commemorative Edition theme. v1.9.10 fixes the two problems found after v1.9.9 was published: on Linux, provider pages now stay inside their panes, and in **Real page** view the pane's **⋯** menu no longer opens behind the provider page.
 
 ## Install
 
-Download the current release from the [**v1.9.9 release page**](https://github.com/TED-H-com/multi-ai-chat-desktop/releases/tag/v1.9.9).
+Download the current release from the [**v1.9.10 release page**](https://github.com/TED-H-com/multi-ai-chat-desktop/releases/tag/v1.9.10).
 
 | Platform | File | Notes |
 |---|---|---|
-| **Windows 10/11 x64** | `Multi-AI.Chat.Desktop_1.9.9_x64-setup.exe` (installer) or `Multi-AI-Chat-Desktop-1.9.9-windows-portable.zip` | The files are not code-signed, so SmartScreen may warn. The installer downloads WebView2 if it is missing. The portable ZIP needs WebView2 already installed; extract all of it and keep the `PORTABLE` file next to the program. |
-| **macOS Apple Silicon** | `Multi-AI.Chat.Desktop_1.9.9_aarch64.dmg` | Ad-hoc signed, not notarized by Apple. There is no Intel build. See [macOS](#macos). |
-| **Linux x86_64** | `Multi-AI.Chat.Desktop_1.9.9_amd64.AppImage` | Needs Ubuntu 24.04, Debian 13, or newer (glibc 2.38 or later); Debian 12 and Ubuntu 22.04 are too old. See [Linux](#linux). |
+| **Windows 10/11 x64** | `Multi-AI.Chat.Desktop_1.9.10_x64-setup.exe` (installer) or `Multi-AI-Chat-Desktop-1.9.10-windows-portable.zip` | The files are not code-signed, so SmartScreen may warn. The installer downloads WebView2 if it is missing. The portable ZIP needs WebView2 already installed; extract all of it and keep the `PORTABLE` file next to the program. |
+| **macOS Apple Silicon** | `Multi-AI.Chat.Desktop_1.9.10_aarch64.dmg` | Ad-hoc signed, not notarized by Apple. There is no Intel build. See [macOS](#macos). |
+| **Linux x86_64** | `Multi-AI.Chat.Desktop_1.9.10_amd64.AppImage` | Needs Ubuntu 24.04, Debian 13, or newer (glibc 2.38 or later); Debian 12 and Ubuntu 22.04 are too old. See [Linux](#linux). |
 
 Open each provider pane once and sign in on the provider's own page. Multi-AI Chat Desktop never asks for your password. For the experimental Meta AI, finish sign-in inside the Meta pane with whichever method Meta offers; a sign-in in another browser does not carry over to the app.
 
@@ -35,40 +35,39 @@ The ad-hoc signature lets macOS check that the app was not altered, which avoids
 1. Make the file executable and start it:
 
    ```sh
-   chmod +x Multi-AI.Chat.Desktop_1.9.9_amd64.AppImage
-   ./Multi-AI.Chat.Desktop_1.9.9_amd64.AppImage
+   chmod +x Multi-AI.Chat.Desktop_1.9.10_amd64.AppImage
+   ./Multi-AI.Chat.Desktop_1.9.10_amd64.AppImage
    ```
 
 2. If the app closes right away or its window stays empty (seen on Ubuntu 26.04), start it with your system's Wayland client library loaded first (this applies even if your desktop does not use Wayland). The AppImage carries an older copy of this library than newer Mesa graphics drivers need.
 
    ```sh
-   LD_PRELOAD=/usr/lib/x86_64-linux-gnu/libwayland-client.so.0 ./Multi-AI.Chat.Desktop_1.9.9_amd64.AppImage
+   LD_PRELOAD=/usr/lib/x86_64-linux-gnu/libwayland-client.so.0 ./Multi-AI.Chat.Desktop_1.9.10_amd64.AppImage
    ```
 
    The path above is for Ubuntu and Debian. Fedora uses `/usr/lib64/libwayland-client.so.0` and Arch uses `/usr/lib/libwayland-client.so.0`; `ldconfig -p | grep libwayland-client` shows the path on your system.
 
-**Known problem in v1.9.9 and v1.9.8:** provider pages are not placed inside their panes. Each page fills the window width as a strip, and together they cover most of the app, including the message box, so the app cannot be used normally on Linux once a provider is open. The fix is merged in [#159](https://github.com/TED-H-com/multi-ai-chat-desktop/pull/159) and ships in the next release. Windows and macOS are not affected.
+In v1.9.8 and v1.9.9, provider pages were not placed inside their panes on Linux and covered most of the app window, including the message box. v1.9.10 fixes this ([#159](https://github.com/TED-H-com/multi-ai-chat-desktop/pull/159)). The fix was checked on a virtual screen (Xvfb), not yet in a Linux desktop session; please report what you see in [#156](https://github.com/TED-H-com/multi-ai-chat-desktop/issues/156).
 
 ### Updates
 
 - **App updates are manual.** Installed builds can check GitHub from **Settings → Check for updates** and open the download page. The portable Windows build hides this check; get new versions from [GitHub Releases](https://github.com/TED-H-com/multi-ai-chat-desktop/releases/latest). The app never downloads or installs a new version by itself.
 - **Adapter updates are automatic.** Adapters are small JSON files that tell the app how to work with each provider's page. The app checks for newer ones at startup and every six hours; see [Privacy and security](#privacy-and-security).
-- Installing a new version over an older one should keep your settings, sign-ins, and saved conversations, because they are stored in your user profile, not next to the program. For v1.9.9 only the settings file was checked across an upgrade (on Linux). If a provider asks you to sign in again, sign in inside its pane.
+- Installing a new version over an older one should keep your settings, sign-ins, and saved conversations, because they are stored in your user profile, not next to the program. For v1.9.10, starting the Linux AppImage on a data folder written by v1.9.9 was checked under Xvfb: the settings and the four provider profiles were kept (no account was signed in). If a provider asks you to sign in again, sign in inside its pane.
 
-## What's new in v1.9.9
+## What's new in v1.9.10
 
-- **Replies from current ChatGPT and Claude pages.** The app now reads replies on ChatGPT's current page layout, and Claude adapter v6 reads Claude's transcript layout. ChatGPT's extra security check during sign-in now stays inside the pane. These changes were tested with simulated pages and automated tests, not yet on signed-in accounts.
-- **Partial replies are kept.** After Stop or a timeout, the transcript keeps the partial reply and labels it. Replies still queued from that turn are discarded before the next turn starts.
-- **Saved history is protected.** When the app's local storage is full, the oldest saved conversations are removed first. The conversation you are working in is never removed; if it still does not fit, its newest changes are not saved and the app asks you to export it. Unreadable saved history is copied aside first when there is room, and an unreadable settings file is normally kept as `settings.json.unreadable-1` before it is replaced.
-- **Stricter adapter updates.** Adapter updates are downloaded only from the HTTPS source set in Settings, are limited to 64 KiB each, and cannot let a provider page open sites the app does not already allow. Switching to another source drops the adapters cached from the old one.
-- **Faster on long conversations.** When a provider page redraws many earlier replies at once, the app checks it for a new reply much faster: about 20 times faster than v1.9.8 after 100 replies are redrawn, and about 80 times faster for a Claude page that redraws 200 (headless Chromium on one busy machine, median of nine runs: 29.9 → 1.4 ms and 168.7 → 2.0 ms). Provider response time is not included.
+- **Provider pages stay in their panes on Linux.** In v1.9.8 and v1.9.9 the pages were stacked across the window and covered most of the app, including the message box. Each page is now placed inside its pane and follows every window resize ([#159](https://github.com/TED-H-com/multi-ai-chat-desktop/pull/159)). This was checked on a virtual screen (Xvfb), not yet in a Linux desktop session.
+- **The ⋯ menu can be reached in Real page view.** The pane's **⋯** (More provider actions) menu opened behind the provider page, so **Reload** and **Report** could not be reached. The app now hides the page while the menu is open and shows it again when the menu closes ([#160](https://github.com/TED-H-com/multi-ai-chat-desktop/pull/160)). This was seen and checked on Linux; on Windows and macOS the fix rests on automated tests.
+- **Meta AI is marked experimental in Settings.** The **Standby provider** list and the provider chips now show "Meta AI (experimental)".
 
-Install v1.9.9 to get these fixes. Earlier installed versions that use the default adapter source can also download Claude adapter v6 through their automatic adapter refresh (confirmed only with the v1.9.8 Linux AppImage), but some Claude layouts are read in full only by the v1.9.9 app. No signed-in provider session was tested for v1.9.9 on any platform, and no manual tests ran on Windows or Apple Silicon.
+Install v1.9.10 to get these fixes; an adapter update cannot deliver them. The bundled adapters are the same as in v1.9.9. No signed-in provider session was tested for v1.9.10 on any platform, and no manual tests ran on Windows or Apple Silicon.
 
-[v1.9.9 release notes](https://github.com/TED-H-com/multi-ai-chat-desktop/releases/tag/v1.9.9)
+[v1.9.10 release notes](https://github.com/TED-H-com/multi-ai-chat-desktop/releases/tag/v1.9.10)
 
 ## Earlier releases
 
+- **v1.9.9** updates reply capture for current ChatGPT and Claude pages (tested on simulated pages, not yet on signed-in accounts), keeps partial replies after Stop or a timeout, protects saved history when storage fills up, tightens adapter updates, and checks long conversations for new replies faster. [Release notes](https://github.com/TED-H-com/multi-ai-chat-desktop/releases/tag/v1.9.9)
 - **v1.9.8** keeps a valid ChatGPT reply when the matching user message cannot be found, adds Claude adapter v5, and stops late acknowledgements from an older turn from affecting the next one. [Release notes](https://github.com/TED-H-com/multi-ai-chat-desktop/releases/tag/v1.9.8)
 - **v1.9.6** recognizes ChatGPT's Chat/Work layout and its newer composer, and shows Sign in for signed-out Grok. [Release notes](https://github.com/TED-H-com/multi-ai-chat-desktop/releases/tag/v1.9.6)
 
@@ -135,15 +134,15 @@ After a workflow finishes, keep typing in the bottom composer to continue the sa
 
 The app data folder holds `settings.json`, the adapter cache, the recovery file, and saved snapshots. Saved conversations are in the app's own web storage: on Windows under `%LOCALAPPDATA%\com.tedh.multiaichat\`, on Linux inside the app data folder, and on macOS in the app's WebKit data store. The portable Windows build uses the same locations and writes nothing to the folder you extracted.
 
-Report vulnerabilities privately through [SECURITY.md](./SECURITY.md); never put cookies, tokens, account data, conversations, provider HTML, or local profile files in a public issue. If a provider page stops working with the app, use **Report** in the pane's **⋯** (More provider actions) menu, review the preview, and file it, or use the **Adapter broken** issue form. In v1.9.9 the page covers that menu in **Real page** view, so on Windows and macOS click **Text** first. On Linux that does not help, because provider pages cover the app there (see [Linux](#linux)). The next release fixes both.
+Report vulnerabilities privately through [SECURITY.md](./SECURITY.md); never put cookies, tokens, account data, conversations, provider HTML, or local profile files in a public issue. If a provider page stops working with the app, use **Report** in the pane's **⋯** (More provider actions) menu, review the preview, and file it, or use the **Adapter broken** issue form. In versions before v1.9.10, the page can cover that menu in **Real page** view; switch the pane to **Text** first.
 
 ## Known limits and verification status
 
 - Provider sites can change without notice. A change to a page or its sign-in flow can break automatic input, sending, or reply detection until an adapter update or a new app version ships.
 - Provider accounts, subscriptions, usage limits, regional availability, terms, and security checks still apply; the app neither automates nor bypasses them. Claude needs a signed-in account. If Google shows its `/sorry` page in the Gemini pane, the app offers to open Gemini in your browser, which does not sign in the app. Complete Grok's security checks yourself in its pane.
-- **Linux x86_64:** in v1.9.8 and v1.9.9 provider pages cover the app window (see [Linux](#linux)). Starts of the v1.9.9 AppImage were checked on a virtual screen (Xvfb) without a desktop or graphics card on Ubuntu 24.04, Debian 13, Ubuntu 25.10, and Ubuntu 26.04 (with the preload). There is no report from a real Linux desktop.
-- **Windows x64:** earlier versions were launched on real Windows devices; v1.9.9 was not tested by hand. The files are unsigned and can trigger SmartScreen.
-- **macOS Apple Silicon:** a v1.0.1 report signed in to ChatGPT, Claude, and Gemini, while Grok stayed on its Cloudflare check. A v1.9.8 report ([#152](https://github.com/TED-H-com/multi-ai-chat-desktop/issues/152)) found that ChatGPT sign-in left the app and stalled; v1.9.9 keeps that step in the pane but was not tested by hand. There is no Intel build.
+- **Linux x86_64:** the v1.9.10 AppImage was started on a virtual screen (Xvfb) without a desktop or graphics card on Ubuntu 24.04, Debian 13, Ubuntu 25.10, and Ubuntu 26.04 (with the preload). In containers the pages loaded without covering the control pane. On Ubuntu 26.04, Real page view stayed inside its pane. There is no report from a real Linux desktop.
+- **Windows x64:** earlier versions were launched on real Windows devices; v1.9.10 was not tested by hand. The files are unsigned and can trigger SmartScreen.
+- **macOS Apple Silicon:** a v1.0.1 report signed in to ChatGPT, Claude, and Gemini, while Grok stayed on its Cloudflare check. A v1.9.8 report ([#152](https://github.com/TED-H-com/multi-ai-chat-desktop/issues/152)) found that ChatGPT sign-in left the app and stalled; since v1.9.9 that step stays in the pane, but this was not tested by hand. There is no Intel build.
 - **Not yet confirmed on signed-in accounts:** reply capture on ChatGPT ([#132](https://github.com/TED-H-com/multi-ai-chat-desktop/issues/132)) and Claude ([#154](https://github.com/TED-H-com/multi-ai-chat-desktop/issues/154)); ChatGPT sign-in on macOS ([#152](https://github.com/TED-H-com/multi-ai-chat-desktop/issues/152)); Stop, new-conversation reset, and staying signed in on Meta AI; and Grok Heavy.
 - Each attempt at a step waits at most 10 minutes without provider activity and 60 minutes in total. A provider page that freezes without reloading can hold a step until one of these limits.
 - Snapshots, replay, and recovery checkpoints are maintained in their current form. Beyond the experimental Meta AI option, this feature-frozen edition plans no marketplace, graph editor, further providers, new persistence schema, embedded terminal agent, telemetry, Developer ID signing or notarization, or self-updater.
