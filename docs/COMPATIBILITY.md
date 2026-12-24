@@ -1,5 +1,35 @@
 # Compatibility and Smoke-Test Matrix / 相容性與人工測試矩陣
 
+## 2026-12-24 v1.9.10 release
+
+These checks cover the v1.9.10 source at `e7abadb`, which the `v1.9.10` tag points to, and the published downloads. v1.9.10 fixes the two problems found after v1.9.9 was published: on Linux, provider pages now stay inside their panes ([#159](https://github.com/TED-H-com/multi-ai-chat-desktop/pull/159)), and in **Real page** view the provider page no longer covers the pane's **⋯** menu ([#160](https://github.com/TED-H-com/multi-ai-chat-desktop/pull/160)). Settings also marks Meta AI as experimental. The engine that runs inside provider pages, the bundled adapters (ChatGPT v9, Claude v6, Gemini v2, Grok v8 and experimental Meta v3), the workflows, saved history and the adapter update channel are the same as in v1.9.9, so the provider table in the v1.9.9 section below still applies. Open limitations are tracked in [#156](https://github.com/TED-H-com/multi-ai-chat-desktop/issues/156).
+
+### Reproduction and limits
+
+1. Source checks on Linux: on the tree of `e7abadb`, `pnpm verify` passed 1,129 frontend tests in 75 files and 22 agent tests, along with the type check, ESLint and the adapter schema, seed and SPEC table checks, and `pnpm build` produced a production JS chunk of 539.39 kB (161.16 kB gzip). `src-tauri/` has not changed since #159 was merged. On that code, `cargo test --locked --manifest-path src-tauri/Cargo.toml --lib` passed 154 Rust tests, `cargo fmt --check` and Clippy with warnings denied passed, and the GTK layout test that needs a display (`cargo test --lib linux_webviews -- --ignored --test-threads=1`) passed under Xvfb. CI passed on the pull request ([#163](https://github.com/TED-H-com/multi-ai-chat-desktop/pull/163)) and on `main`.
+2. Published artifacts, built from the `v1.9.10` tag by [release run 51473300768](https://github.com/TED-H-com/multi-ai-chat-desktop/actions/runs/51473300768): each platform job repeated `pnpm verify` (1,129 frontend and 22 agent tests) and the Rust unit tests: 154 on Linux, 152 on macOS and 151 on Windows. Two tests of the Linux placement code run only on Linux, one Unix-only test does not apply on Windows, and CI skips the GTK test that needs a display. The four downloads match their GitHub digests and `SHA256SUMS.txt`. Every binary contains the engine, bootstrap and five adapters of the tagged commit and references the frontend assets of a build from it. The portable ZIP passed its CRC check, contains the `PORTABLE` marker, and its README links to the latest release. Windows versions are 1.9.10.0, and both macOS bundle versions are 1.9.10. CI verified the ad-hoc signature of the app inside the DMG. The minimum-system fields match v1.9.9: macOS 11.0 for the arm64 binary and Windows subsystem version 6.0. The AppImage's bundled libraries need glibc 2.38, as in v1.9.9.
+3. Starts of the v1.9.10 AppImage from the draft release under Xvfb, without an account and without a GPU. The containers have no FUSE, so they ran the AppImage's extracted contents (`AppRun`). The host ran the `.AppImage` file itself. "Four providers" means a settings file that opens the four default providers; their pages load signed out.
+
+   | System | glibc | Mesa | libwayland | Result |
+   | --- | --- | --- | --- | --- |
+   | Ubuntu 24.04.5 (container) | 2.39 | 25.2.8 | 1.22.0 | New profile: the control pane rendered. With the four providers, their pages loaded and the control pane stayed fully visible. On a profile that v1.9.9 had written with the same settings file, v1.9.10 started the same way, left the settings file unchanged and kept the four providers' web data folders. |
+   | Debian 13 (container) | 2.41 | 25.0.7 | 1.23.1 | New profile: the control pane rendered. With the four providers, their pages loaded and the control pane stayed fully visible. |
+   | Ubuntu 25.10 (container) | 2.42 | 25.2.8 | 1.24.0 | New profile: the control pane rendered, with and without the preload. With the four providers, their pages loaded and the control pane stayed fully visible. |
+   | Debian 12 (container) | 2.36 | 22.3.6 | 1.21.0 | The app does not start, because `GLIBC_2.38` is missing. |
+   | Ubuntu 26.04.1 (host) | 2.43 | 26.0.8 | 1.24.0 | Without the preload the app does not open a window (item 4). With the preload, a new profile shows the control pane, and with the four providers a page in **Real page** view stays inside its pane (item 5). |
+
+   In the containers no pane was switched to **Real page** view, so every page stayed parked off screen. Gemini reported a ready page, and ChatGPT, Claude and Grok asked for sign-in. The containers share the host kernel and have no desktop session. These are start results, not desktop reports.
+4. Documented Linux steps, run on the Ubuntu 26.04.1 host before publishing: Xvfb, no GPU, FUSE 3 only (no `libfuse2`), a new profile and D-Bus session each time, and no other environment variables.
+   - `chmod +x Multi-AI.Chat.Desktop_1.9.10_amd64.AppImage`, then `./Multi-AI.Chat.Desktop_1.9.10_amd64.AppImage`: no window appeared. The app stopped with `Could not create surfaceless EGL display: EGL_BAD_ALLOC. Aborting...`, as v1.9.9 did.
+   - `LD_PRELOAD=/usr/lib/x86_64-linux-gnu/libwayland-client.so.0 ./Multi-AI.Chat.Desktop_1.9.10_amd64.AppImage`: the full control pane rendered, and the app kept running.
+
+   No AppImage mount or app process was left behind.
+5. On-screen checks on the host, from screenshots, with the preload and the four providers. ChatGPT's pane was switched to **Real page** view. The page stayed inside its pane at 1280×800, after resizing the window to 960×640 and 1440×900, and back at 1280×800. Clicking **⋯** showed the whole menu (**Reload**, **Report**) and hid the page, at 1280×800 and at 960×640; Escape closed the menu and the page came back in its pane. **Settings** showed "Meta AI (experimental) — Default standby" in the standby list and "Meta AI (experimental) · Standby" among the provider chips; the page was hidden while Settings was open and came back after it closed. The app kept running in every run, and no GTK warnings were logged. While the menu is open, the pane shows the placeholder text "Native webview centered here" where the page was.
+
+No signed-in provider session was exercised on any platform, and no manual Windows or Apple Silicon smoke test was run. The maintainer waived that gate for this release, as for v1.9.8 and v1.9.9.
+
+Dependency alerts: no dependency version changed in this release. Linux builds now depend directly on `gtk` 0.18, which Tauri already used, so the lock file gained only that edge. One GitHub Dependabot alert stays open: the GLib advisory GHSA-wrw7-89jp-8q8g (medium), because the GTK3/Tauri line requires glib 0.18 and the fix is in 0.20. No separate `pnpm audit` result was recorded for this release.
+
 ## 2026-12-23 v1.9.9 release
 
 These checks cover the v1.9.9 source at `964744b` and the published downloads. The `v1.9.9` tag points to `69f0ffb`, which adds only documentation and the pinned Linux build image. Bundled adapters: ChatGPT v9, Claude v6, Gemini v2, Grok v8 and experimental Meta v3. Claude v6 is also published in `adapters/` on `main`, so an earlier installed version can download it at its next adapter refresh if it can reach its adapter source and the file passes its checks. That download was confirmed only on the v1.9.8 Linux AppImage (item 5). Adapter v6 on an older engine does not get every v1.9.9 capture fix (see the Claude row). Open limitations are tracked in [#156](https://github.com/TED-H-com/multi-ai-chat-desktop/issues/156).
@@ -8,7 +38,7 @@ These checks cover the v1.9.9 source at `964744b` and the published downloads. T
 
 This was found after publishing. In the v1.9.8 and v1.9.9 Linux builds, open provider pages are stacked one above another at full window width on top of the control pane. Only a strip at the top of the control pane stays visible, so the app cannot be used normally. Windows and macOS are not affected.
 
-The cause is in the Tauri runtime these versions use. `tauri-runtime-wry` 2.11.4 packs every webview of a window into one vertical GTK box, and `wry` 0.55.1 ignores the position and size the app sets for a webview in that box. [#159](https://github.com/TED-H-com/multi-ai-chat-desktop/pull/159) moves the webviews into one container and places each provider page where the app asks. The fix reaches users in the next release; see [After the release: the Linux layout fix (#159)](#after-the-release-the-linux-layout-fix-159) for how it was checked.
+The cause is in the Tauri runtime these versions use. `tauri-runtime-wry` 2.11.4 packs every webview of a window into one vertical GTK box, and `wry` 0.55.1 ignores the position and size the app sets for a webview in that box. [#159](https://github.com/TED-H-com/multi-ai-chat-desktop/pull/159) moves the webviews into one container and places each provider page where the app asks. The fix shipped in v1.9.10. See [After the release: the Linux layout fix (#159)](#after-the-release-the-linux-layout-fix-159) for how it was checked.
 
 | Path | Automated evidence | Live check still needed |
 | --- | --- | --- |
@@ -51,7 +81,7 @@ Dependency alerts: the dependency updates in this release (merged with #155) clo
 
 ### After the release: the Linux layout fix (#159)
 
-[#159](https://github.com/TED-H-com/multi-ai-chat-desktop/pull/159) was merged into `main` on 2026-12-23 as `c946fb7`. It is not in a published download yet. These checks ran on the fix branch on the Ubuntu 26.04.1 host, with debug builds under Xvfb.
+[#159](https://github.com/TED-H-com/multi-ai-chat-desktop/pull/159) was merged into `main` on 2026-12-23 as `c946fb7`. It shipped in v1.9.10. These checks ran on the fix branch on the Ubuntu 26.04.1 host, with debug builds under Xvfb.
 
 - With a settings file that opens the four default providers, the control pane filled the window at 1280×800, 960×640 and 1440×900. A provider page shown with **Real page** sat inside its frame and followed each resize. Opening Settings hid it, and closing Settings put it back. No GTK warnings were logged.
 - A GTK test runs a window under Xvfb. It checks that the control pane fills the window through three resizes, that a provider keeps its position and size, that parking moves it off screen, that closing and reopening work, that keyboard focus survives the move into the container, and that a 1×1 allocation leaves the control pane's size alone.
@@ -60,7 +90,7 @@ Dependency alerts: the dependency updates in this release (merged with #155) clo
 
 ### After the release: the ⋯ menu in Real page view (#160)
 
-[#160](https://github.com/TED-H-com/multi-ai-chat-desktop/pull/160) was merged into `main` on 2026-12-23 as `b90df05`. It is not in a published download yet.
+[#160](https://github.com/TED-H-com/multi-ai-chat-desktop/pull/160) was merged into `main` on 2026-12-23 as `b90df05`. It shipped in v1.9.10.
 
 - The problem: in **Real page** view the provider page is a native layer that sits above the control pane on every platform. The pane's **⋯** (More provider actions) menu opened behind it, so **Reload** and **Report** could not be reached. On the Linux fix build only a 1-pixel edge of the menu showed. **Text** view was not affected.
 - The fix: while the menu is open, the app hides the provider page in the center pane, as it already does for dialogs. The page comes back when the menu closes: clicking **⋯** again, Escape, a click outside the menu, **Reload**, **Report**, switching to another provider, or the pane being removed. After **Report**, the page stays hidden until the report preview closes.
