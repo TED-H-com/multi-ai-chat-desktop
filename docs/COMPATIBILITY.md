@@ -1,5 +1,52 @@
 # Compatibility and Smoke-Test Matrix / 相容性與人工測試矩陣
 
+## 2026-12-24 v1.9.11 release
+
+[PR #166](https://github.com/TED-H-com/multi-ai-chat-desktop/pull/166) · [CI on main](https://github.com/TED-H-com/multi-ai-chat-desktop/actions/runs/51521837870) · [Release build 51522899544](https://github.com/TED-H-com/multi-ai-chat-desktop/actions/runs/51522899544) · [Changes since v1.9.10](https://github.com/TED-H-com/multi-ai-chat-desktop/compare/v1.9.10...v1.9.11)
+
+The tag points to [`9d3fb61c8d03a10316e19425ca3061289caea138`](https://github.com/TED-H-com/multi-ai-chat-desktop/commit/9d3fb61c8d03a10316e19425ca3061289caea138). All three builds passed 1,136 frontend and 22 agent tests. Rust tests passed on Linux (151), macOS (151) and Windows (151). Checks covered the downloaded files, GitHub digests, `SHA256SUMS.txt`, embedded engine, bootstrap, five adapters and frontend asset names. CI verified the ad-hoc signature inside the DMG.
+
+The three build jobs passed. The separate draft job returned HTTP 403 on both attempts, so the linked run shows a failure. A maintainer-authorized upload used the original build artifacts and the four SHA-256 values printed by both attempts. All five assets were downloaded again for verification.
+
+三平台建置均成功。自動建立與更新草稿兩次都收到 HTTP 403，因此工作流程顯示失敗。依維護者授權，改用原建置產物與兩次工作記錄一致的四筆校驗值上傳，並重新下載全部五個附件核對。
+
+On Ubuntu 26.04.1 under Xvfb, the AppImage opened without `LD_PRELOAD`. The ⋯ menu opened at 960×640, Escape restored the page and enlarging the window restored the preferred split. The extracted app also ran in Ubuntu 24.04, Ubuntu 25.10 and Debian 13 containers. Debian 12 lacks the required glibc 2.38.
+
+Ubuntu 26.04.1 的 Xvfb 測試確認 AppImage 可直接啟動，960×640 下能開啟 ⋯ 選單，按 Escape 可回到原頁，放大後恢復偏好欄寬。在 Ubuntu 24.04 上沿用 v1.9.10 的未登入資料夾，設定內容與四個供應商目錄均保留。
+
+### Test conditions
+
+- Local `pnpm verify` covered type checking, lint, 75 frontend test files, agent tests, adapter schemas, seeds and the SPEC tables. Linux passed `cargo fmt --check`, Clippy with warnings denied and `cargo test --locked --lib`. Separate Chromium fixtures exercised two text sends per provider and one image reply each for ChatGPT and Meta AI. These pages used local test data. The provider adapters remain ChatGPT v9, Claude v6, Gemini v2, Grok v8 and experimental Meta AI v3.
+- The Windows ZIP passed its CRC check and contains the portable marker. The Windows files identify version 1.9.11.0. Both macOS bundle versions are 1.9.11. The AppImage excludes `libwayland-client.so*` and relies on the system copy. GitHub marked the GLib advisory fixed after the upgrade to glib 0.22.11.
+- Each container used Xvfb and the extracted `AppRun`. The host ran the downloaded AppImage. No v1.9.11 launch used the Wayland preload. The upgrade check compared the settings file byte for byte and checked provider directories. No login state was tested.
+
+| System | glibc | Profile and result |
+| --- | --- | --- |
+| Ubuntu 24.04 (container) | 2.39 | The control pane rendered with a new profile and with four providers configured. The v1.9.10 profile also opened with unchanged settings and retained all four provider directories. |
+| Debian 13 (container) | 2.41 | The control pane rendered with a new profile and with four providers configured. The controls remained visible. |
+| Ubuntu 25.10 (container) | 2.42 | The control pane rendered with a new profile and with four providers configured. The controls remained visible. |
+| Debian 12 (container) | 2.36 | Bundled libraries failed to load with missing `GLIBC_2.38`. The executable also references `GLIBC_2.39` weakly. Ubuntu 22.04 is also below baseline and was not run. |
+| Ubuntu 26.04.1 (host) | 2.43 | Four providers, Real page, ⋯ menu, Escape, resizing and Settings checked under Xvfb. |
+
+### Window startup and build size
+
+| Measure | v1.9.10 | v1.9.11 |
+| --- | ---: | ---: |
+| Time to first visible window, median | 1007 ms | 1141 ms |
+| Production JS chunk, gzip | 161.16 kB | 161.39 kB |
+
+On the same Ubuntu 26.04.1 host with a 1440×900 Xvfb display, each AppImage had one warm-up, then five timed launches in alternating order with fresh profiles. Timing starts at process launch and ends when xdotool first detects a visible window titled “Multi-AI Chat Desktop”. The polling loop waits 10 ms between checks. v1.9.10 needed the system Wayland preload. v1.9.11 ran directly. These small samples exclude page readiness and signed-in responses.
+
+同一台主機的虛擬螢幕上，兩版各暖機一次，再交錯使用新設定檔各啟動五次。計時到視窗出現為止。v1.9.10 需要預載函式庫，v1.9.11 可直接執行。數字不代表頁面載入或 AI 回答速度。
+
+Individual times in milliseconds, in launch order for each version, were 1007, 980, 1430, 1144, 1000 for v1.9.10 and 1056, 1141, 1297, 1160, 1065 for v1.9.11. The uncompressed JS chunk grew from 539.39 to 539.72 kB.
+
+### Verification limits
+
+The maintainer waived signed-in tests and manual Windows and Apple Silicon checks. Linux checks used a virtual screen. A real desktop report is pending. [#132](https://github.com/TED-H-com/multi-ai-chat-desktop/issues/132), [#152](https://github.com/TED-H-com/multi-ai-chat-desktop/issues/152) and [#154](https://github.com/TED-H-com/multi-ai-chat-desktop/issues/154) remain open. See [#156](https://github.com/TED-H-com/multi-ai-chat-desktop/issues/156) for the list and the [release notes](RELEASE_NOTES_v1.9.11.md) for behaviour changes.
+
+依維護者指示，v1.9.11 比照 v1.9.10 豁免登入後實測、Windows 與 Apple Silicon 人工啟動。Linux 僅在 Xvfb 驗證，仍待實際桌面回報。Windows 檔案未簽章，macOS 採 ad-hoc 簽章且未經公證。
+
 ## 2026-12-24 v1.9.10 release
 
 These checks cover the v1.9.10 source at `e7abadb`, which the `v1.9.10` tag points to, and the published downloads. v1.9.10 fixes the two problems found after v1.9.9 was published: on Linux, provider pages now stay inside their panes ([#159](https://github.com/TED-H-com/multi-ai-chat-desktop/pull/159)), and in **Real page** view the provider page no longer covers the pane's **⋯** menu ([#160](https://github.com/TED-H-com/multi-ai-chat-desktop/pull/160)). Settings also marks Meta AI as experimental. The engine that runs inside provider pages, the bundled adapters (ChatGPT v9, Claude v6, Gemini v2, Grok v8 and experimental Meta v3), the workflows, saved history and the adapter update channel are the same as in v1.9.9, so the provider table in the v1.9.9 section below still applies. Open limitations are tracked in [#156](https://github.com/TED-H-com/multi-ai-chat-desktop/issues/156).

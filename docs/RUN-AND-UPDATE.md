@@ -6,7 +6,7 @@
 
 以下工具供原始碼開發使用。使用正式版請直接參考方法三。
 
-- 各平台都需要 Node.js `^22.13.0 || >=24.0.0`、pnpm 和 Rust 穩定版。`package.json` 指定 `pnpm@11.0.0`。若已安裝 Corepack，可先執行 `corepack enable`，再到專案目錄執行 `pnpm --version` 確認版本。`doctor` 只檢查 pnpm 能否執行，不比對版本。
+- 各平台都需要 Node.js `^22.13.0 || >=24.0.0`、pnpm 和 Rust 穩定版（1.92 以上）。`package.json` 指定 `pnpm@11.0.0`。若已安裝 Corepack，可先執行 `corepack enable`，再到專案目錄執行 `pnpm --version` 確認版本。`doctor` 只檢查 pnpm 能否執行，不比對版本。
 - Windows 需要 MSVC、Visual Studio Build Tools 的「使用 C++ 的桌面開發」工作負載和 WebView2 Runtime。
 - macOS 需要 Xcode Command Line Tools。
 - Linux 需要 `pkg-config`、WebKitGTK 4.1 等開發套件，以及 X11 或 Wayland 圖形環境。Ubuntu 的套件清單見 [CI 設定](../.github/workflows/ci.yml)。
@@ -49,7 +49,7 @@ node scripts/agent/stop.mjs --json
 - Windows 安裝版請執行 `*_x64-setup.exe`。若缺少 WebView2 Runtime，安裝程式可下載安裝。
 - Windows 免安裝版需要先安裝 WebView2 Evergreen Runtime。完整解壓縮 ZIP 後執行 `.exe`，並保留同一資料夾中的 `PORTABLE` 檔案。
 - macOS 請開啟 `.dmg`，將應用程式拖到「應用程式」資料夾。
-- Linux 請在下載目錄為 AppImage 加上執行權限，再啟動程式。以 v1.9.10 為例，先執行 `chmod +x Multi-AI.Chat.Desktop_1.9.10_amd64.AppImage`，再執行 `./Multi-AI.Chat.Desktop_1.9.10_amd64.AppImage`。需要 glibc 2.38 以上，例如 Ubuntu 24.04 或 Debian 13。v1.9.8 和 v1.9.9 的 Linux 版開啟 AI 服務的網頁後，網頁會蓋住應用程式大部分的畫面，v1.9.10 已修正這個問題。在 Ubuntu 26.04 上，程式可能立刻關閉或只顯示空白視窗，請改用 [README 的 Linux 說明](../README.zh-TW.md#linux)中的啟動指令。
+- Linux 請在下載目錄執行 `chmod +x Multi-AI.Chat.Desktop_1.9.11_amd64.AppImage`，再執行 `./Multi-AI.Chat.Desktop_1.9.11_amd64.AppImage`。建議使用 Ubuntu 24.04、Debian 13 或更新版本，需要 glibc 2.38 以上及系統的 Wayland 用戶端函式庫。Ubuntu 26.04 可移除舊啟動指令前的 `LD_PRELOAD`。
 
 ## 更新方法
 
