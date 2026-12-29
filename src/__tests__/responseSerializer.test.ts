@@ -64,6 +64,39 @@ describe('serializeResponseText', () => {
     expect(serialize(root)).toBe('- one\n- two\n  1. nested');
   });
 
+  it('preserves list starts and the order of prose around nested lists, skipping hidden entries', () => {
+    const root = element('ol', [
+      element('li', [text('preview')], { 'aria-hidden': 'true' }),
+      element('li', [
+        text('intro'),
+        element('ul', [element('li', [text('nested')])]),
+        element('ol', [element('li', [text('preview')])], { 'aria-hidden': 'true' }),
+        text('conclusion'),
+      ]),
+      element('li', [text('next')]),
+    ], { start: '9' });
+    expect(serialize(root)).toBe('9. intro\n   - nested\n\n   conclusion\n10. next');
+  });
+
+  it('keeps the entire code fence in its blockquote and list', () => {
+    const code = element('pre', [element('code', [text('one\n  two')])]);
+    const list = element('ul', [element('li', [code])]);
+    const fence = '```';
+    expect(serialize(element('blockquote', [list]))).toBe(
+      '> - ' + fence + '\n>   one\n>     two\n>   ' + fence,
+    );
+  });
+
+  it('excludes hidden rows and sections without discarding visible table cells', () => {
+    const row = element('tr', [element('td', [text('preview')])], { 'aria-hidden': 'true' });
+    const table = element('table', [
+      element('tbody', [element('tr', [element('td', [text('hidden')])])], { 'aria-hidden': 'true' }),
+      element('tr', [element('th', [text('title')])]), row,
+      element('tr', [element('td', [text('value')])]),
+    ]);
+    expect(serialize(table)).toBe('| title |\n| --- |\n| value |');
+  });
+
   it('converts only direct table rows and cells, escaping pipes without duplicating nested rows', () => {
     const nested = element('table', [element('tbody', [element('tr', [element('td', [text('inner|value')])])])]);
     const root = element('table', [

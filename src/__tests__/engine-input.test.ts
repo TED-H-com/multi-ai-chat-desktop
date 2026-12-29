@@ -1529,6 +1529,7 @@ describe('injected engine input hardening', () => {
     vi.useFakeTimers();
     const env = createEnv({ inputKind: 'textarea', sendButton: null });
     const activeChild = new FakeElement(env.document, 'span');
+    env.input.appendChild(activeChild);
     env.input.focusTarget = activeChild;
     const handler = await installEngine(env);
     dispatchAdapter(handler);
@@ -1541,6 +1542,19 @@ describe('injected engine input hardening', () => {
     await vi.advanceTimersByTimeAsync(1);
     expect(keyEventCount(activeChild)).toBe(3);
     expect(keyEventCount(env.input)).toBe(0);
+  });
+
+  it('does not dispatch Enter to another editor that took focus', async () => {
+    vi.useFakeTimers();
+    const env = createEnv({ inputKind: 'textarea', sendButton: null });
+    const other = new FakeTextAreaElement(env.document, 'textarea');
+    env.input.focusTarget = other;
+    const handler = await installEngine(env);
+    dispatchAdapter(handler);
+    send(handler, 'hello');
+    await vi.advanceTimersByTimeAsync(PRE_SEND_DELAY_MS + SEND_BUTTON_SELECTOR_TIMEOUT_MS);
+    expect(keyEventCount(other)).toBe(0);
+    expect(keyEventCount(env.input)).toBe(3);
   });
 
   it('uses the current ChatGPT composer submit control when the frozen adapter selector misses', async () => {
@@ -1563,6 +1577,7 @@ describe('injected engine input hardening', () => {
     const env = createEnv({ inputKind: 'textarea', sendButton: null });
     const activeChild = new FakeElement(env.document, 'span');
     activeChild.dispatchThrowTypes.add('keydown');
+    env.input.appendChild(activeChild);
     env.input.focusTarget = activeChild;
     const handler = await installEngine(env);
     dispatchAdapter(handler);
@@ -5006,6 +5021,279 @@ describe('injected engine input hardening', () => {
     expectChatWorkCaptured(env, CHAT_WORK_ANSWER);
   });
 
+  it.each([
+    ['chatgpt', 9, '停止'],
+    ['chatgpt', 9, 'Stoppen'],
+    ['claude', 6, '回答を停止'],
+    ['gemini', 2, '停止回覆'],
+  ] as const)('finds the %s Stop action (%i, %s) only in the live composer', async (provider, adapterVersion, label) => {
+    vi.useFakeTimers();
+    const env = createEnv({ inputKind: 'textarea' });
+    const addStop = (container: FakeElement) => {
+      const button = new FakeElement(env.document, 'button');
+      button.setAttribute('aria-label', label);
+      if (provider === 'chatgpt') button.setAttribute('data-composer-primary-action', '');
+      container.appendChild(button);
+      return button;
+    };
+    const dialog = new FakeElement(env.document, 'dialog');
+    const other = addStop(dialog);
+    const form = new FakeElement(env.document, 'form');
+    form.appendChild(env.input);
+    const disabled = addStop(form);
+    disabled.disabled = true;
+    const live = addStop(form);
+    const handler = await installEngine(env);
+    dispatchAdapter(handler, { provider, adapterVersion });
+    expect(env.emitted.at(-1)?.payload).toMatchObject({ thinking: true });
+    (window as unknown as { __MAC_ENGINE__: { stop(): void } }).__MAC_ENGINE__.stop();
+    expect([other.clickCount, disabled.clickCount, live.clickCount]).toEqual([0, 0, 1]);
+  });
+
+  it('never clicks ChatGPT recording, queue or steer actions as Stop or Send', async () => {
+    vi.useFakeTimers();
+    const env = createEnv({ inputKind: 'textarea', sendButton: null });
+    const form = new FakeElement(env.document, 'form');
+    form.appendChild(env.input);
+    const recording = new FakeElement(env.document, 'div');
+    recording.setAttribute('data-dictation-recording-controls', '');
+    form.appendChild(recording);
+    const audio = new FakeElement(env.document, 'button');
+    audio.setAttribute('aria-label', 'Stop');
+    audio.setAttribute('data-composer-primary-action', '');
+    recording.appendChild(audio);
+    const handler = await installEngine(env);
+    dispatchAdapter(handler, bundledChatGptAdapter({ inputSelectors: ['#editor'] }));
+    const engine = (window as unknown as { __MAC_ENGINE__: { stop(): void } }).__MAC_ENGINE__;
+    engine.stop();
+    expect(audio.clickCount).toBe(0);
+    audio.hidden = true;
+    const queue = new FakeElement(env.document, 'button');
+    queue.setAttribute('type', 'submit');
+    queue.setAttribute('data-composer-primary-action', '');
+    form.appendChild(queue);
+    for (const label of ['加入佇列', 'Steer']) {
+      queue.setAttribute('aria-label', label);
+      send(handler, 'do not queue', 'chatgpt');
+      await vi.advanceTimersByTimeAsync(PRE_SEND_DELAY_MS);
+      expect(env.input.textContent).toBe('');
+      expect(errorDone(env)?.payload).toContain('still generating');
+      engine.stop();
+      expect(queue.clickCount).toBe(0);
+    }
+  });
+
+  it('uses the localized ChatGPT primary submit button and ignores the voice control', async () => {
+    vi.useFakeTimers();
+    const env = createEnv({ inputKind: 'textarea', sendButton: null });
+    const form = new FakeElement(env.document, 'form');
+    form.appendChild(env.input);
+    const voice = new FakeElement(env.document, 'button');
+    voice.setAttribute('data-composer-primary-action', '');
+    voice.setAttribute('type', 'button');
+    voice.setAttribute('id', 'composer-submit-button');
+    form.appendChild(voice);
+    const submit = new FakeElement(env.document, 'button');
+    submit.setAttribute('data-composer-primary-action', '');
+    submit.setAttribute('type', 'submit');
+    submit.setAttribute('aria-label', '傳送');
+    form.appendChild(submit);
+    const handler = await installEngine(env);
+    dispatchAdapter(handler, bundledChatGptAdapter({ inputSelectors: ['#editor'] }));
+    send(handler, 'hello', 'chatgpt');
+    await vi.advanceTimersByTimeAsync(PRE_SEND_DELAY_MS);
+    expect([voice.clickCount, submit.clickCount]).toEqual([0, 1]);
+  });
+
+  it('tracks animation on the newest ChatGPT reply only', async () => {
+    vi.useFakeTimers();
+    const env = createEnv({ inputKind: 'textarea' });
+    const reply = new FakeElement(env.document, 'div');
+    reply.setAttribute('data-markdown-text-style', 'assistant-message');
+    reply.setAttribute('data-markdown-animated', '');
+    const handler = await installEngine(env);
+    dispatchAdapter(handler, bundledChatGptAdapter());
+    expect(env.emitted.at(-1)?.payload).toMatchObject({ thinking: true });
+    const user = new FakeElement(env.document, 'div');
+    user.setAttribute('data-user-message-bubble', '');
+    handler({ v: 1, action: 'CHECK_STATUS', provider: 'chatgpt' });
+    expect(env.emitted.at(-1)?.payload).toMatchObject({ thinking: false });
+  });
+
+  it('does not send to another Claude form or fall back to Enter on a disabled local Send', async () => {
+    vi.useFakeTimers();
+    const env = createEnv({ inputKind: 'textarea', sendButton: null });
+    const form = new FakeElement(env.document, 'form');
+    form.appendChild(env.input);
+    const other = new FakeElement(env.document, 'form');
+    const foreign = new FakeElement(env.document, 'button');
+    foreign.setAttribute('aria-label', 'Send');
+    other.appendChild(foreign);
+    const local = new FakeElement(env.document, 'button');
+    local.setAttribute('aria-label', '傳送訊息');
+    local.disabled = true;
+    form.appendChild(local);
+    const handler = await installEngine(env);
+    dispatchAdapter(handler, { provider: 'claude', adapterVersion: 6, sendButtonSelectors: ['button[aria-label="Send"]'] });
+    send(handler, 'one', 'claude');
+    await vi.advanceTimersByTimeAsync(6_000);
+    expect([foreign.clickCount, local.clickCount, keyEventCount(env.input)]).toEqual([0, 0, 0]);
+    expect(errorDone(env)?.payload).toContain('disabled');
+  });
+
+  it('skips both Send and Stop controls owned by a second editor in one Claude form', async () => {
+    vi.useFakeTimers();
+    const env = createEnv({ inputKind: 'textarea', sendButton: null });
+    const form = new FakeElement(env.document, 'form');
+    form.appendChild(env.input);
+    const other = new FakeElement(env.document, 'div');
+    other.appendChild(new FakeTextAreaElement(env.document, 'textarea'));
+    form.appendChild(other);
+    const foreignSend = new FakeElement(env.document, 'button');
+    foreignSend.setAttribute('aria-label', 'Send');
+    other.appendChild(foreignSend);
+    const foreignStop = new FakeElement(env.document, 'button');
+    foreignStop.setAttribute('aria-label', 'Stop');
+    other.appendChild(foreignStop);
+    const local = new FakeElement(env.document, 'button');
+    local.setAttribute('aria-label', '送出');
+    form.appendChild(local);
+    const handler = await installEngine(env);
+    dispatchAdapter(handler, {
+      provider: 'claude', adapterVersion: 6, stopButtonSelectors: ['button[aria-label="Stop"]'],
+      thinkingDetectors: ['button[aria-label="Stop"]'], sendButtonSelectors: ['button[aria-label="Send"]'],
+    });
+    expect(env.emitted.at(-1)?.payload).toMatchObject({ thinking: false });
+    (window as unknown as { __MAC_ENGINE__: { stop(): void } }).__MAC_ENGINE__.stop();
+    send(handler, 'one', 'claude');
+    await vi.advanceTimersByTimeAsync(PRE_SEND_DELAY_MS);
+    expect([foreignStop.clickCount, foreignSend.clickCount, local.clickCount]).toEqual([0, 0, 1]);
+  });
+
+  it('detects a Gemini answer through Stop during cooldown without clicking it', async () => {
+    vi.useFakeTimers();
+    const env = createEnv({ inputKind: 'textarea' });
+    const form = new FakeElement(env.document, 'form');
+    form.appendChild(env.input);
+    const button = new FakeElement(env.document, 'button');
+    button.setAttribute('data-test-id', 'stop-button');
+    button.setAttribute('data-stop-cooldown', '');
+    button.setAttribute('aria-label', 'Stop');
+    form.appendChild(button);
+    const handler = await installEngine(env);
+    dispatchAdapter(handler, { provider: 'gemini', adapterVersion: 2, stopButtonSelectors: geminiAdapterSeed.stopButtonSelectors });
+    expect(env.emitted.at(-1)?.payload).toMatchObject({ thinking: true });
+    (window as unknown as { __MAC_ENGINE__: { stop(): void } }).__MAC_ENGINE__.stop();
+    expect(button.clickCount).toBe(0);
+  });
+
+  it('retires the primary ChatGPT action labels after an adapter upgrade', async () => {
+    vi.useFakeTimers();
+    const env = createEnv({ inputKind: 'textarea' });
+    const form = new FakeElement(env.document, 'form');
+    form.appendChild(env.input);
+    const button = new FakeElement(env.document, 'button');
+    button.setAttribute('data-composer-primary-action', '');
+    button.setAttribute('aria-label', '停止');
+    form.appendChild(button);
+    const handler = await installEngine(env);
+    dispatchAdapter(handler, { provider: 'chatgpt', adapterVersion: 9 });
+    expect(env.emitted.at(-1)?.payload).toMatchObject({ thinking: true });
+    dispatchAdapter(handler, { provider: 'chatgpt', adapterVersion: 10 });
+    expect(env.emitted.at(-1)?.payload).toMatchObject({ thinking: false });
+    (window as unknown as { __MAC_ENGINE__: { stop(): void } }).__MAC_ENGINE__.stop();
+    expect(button.clickCount).toBe(0);
+  });
+
+  it('compares Quill paragraphs without dropping indentation or joining lines', async () => {
+    vi.useFakeTimers();
+    const env = createEnv({ inputKind: 'contenteditable' });
+    Object.defineProperty(env.input, 'childNodes', { get: () => env.input.children });
+    const handler = await installEngine(env);
+    dispatchAdapter(handler, { provider: 'gemini', inputStrategy: 'quill-angular' });
+    send(handler, 'one\n  two\n\nthree', 'gemini');
+    await vi.advanceTimersByTimeAsync(PRE_SEND_DELAY_MS);
+    expect(env.sendButton!.clickCount).toBe(1);
+    expect(errorDone(env)).toBeUndefined();
+  });
+
+  it('allows rich-editor nonbreaking spaces without accepting a changed indent', async () => {
+    vi.useFakeTimers();
+    const env = createEnv({ inputKind: 'contenteditable' });
+    env.input.onDispatch = event => {
+      if (event.type === 'paste') env.input.setVisibleText('one\n\u00a0 two');
+    };
+    const handler = await installEngine(env);
+    dispatchAdapter(handler, { provider: 'claude', inputStrategy: 'prosemirror-paste' });
+    send(handler, 'one\n  two', 'claude');
+    await vi.advanceTimersByTimeAsync(PRE_SEND_DELAY_MS - 1);
+    expect(errorDone(env)).toBeUndefined();
+    env.input.setVisibleText('one\n\u00a0two');
+    await vi.advanceTimersByTimeAsync(1);
+    expect(env.sendButton!.clickCount).toBe(0);
+    expect(errorDone(env)?.payload).toContain('composer changed');
+  });
+
+  it('keeps drafts restored between selecting the input and starting injection', async () => {
+    vi.useFakeTimers();
+    const env = createEnv({ inputKind: 'textarea' });
+    const handler = await installEngine(env);
+    dispatchAdapter(handler);
+    send(handler, 'new prompt');
+    env.input.setVisibleText('restored');
+    await vi.advanceTimersByTimeAsync(PRE_SEND_DELAY_MS);
+    expect(env.input.textContent).toBe('restored');
+    expect(env.sendButton!.clickCount).toBe(0);
+    expect(errorDone(env)?.payload).toContain('composer changed');
+  });
+
+  it('never uses the Gemini stop variant of send-button to submit a new turn', async () => {
+    vi.useFakeTimers();
+    const env = createEnv({ inputKind: 'textarea' });
+    const scope = new FakeElement(env.document, 'div');
+    scope.setAttribute('class', 'input-area');
+    scope.appendChild(env.input);
+    env.sendButton!.setAttribute('class', 'send-button stop');
+    scope.appendChild(env.sendButton!);
+    const handler = await installEngine(env);
+    dispatchAdapter(handler, { provider: 'gemini', adapterVersion: 2, sendButtonSelectors: ['button.send-button'] });
+    send(handler, 'next', 'gemini');
+    await vi.advanceTimersByTimeAsync(PRE_SEND_DELAY_MS);
+    expect(env.sendButton!.clickCount).toBe(0);
+    expect(env.input.textContent).toBe('');
+    expect(errorDone(env)?.payload).toContain('still generating');
+  });
+
+  it.each(['default', 'prosemirror-paste', 'quill-angular'] as const)(
+    'keeps a different draft restored on focus during %s injection', async (inputStrategy) => {
+      vi.useFakeTimers();
+      const env = createEnv({ inputKind: inputStrategy === 'quill-angular' ? 'contenteditable' : 'textarea' });
+      vi.spyOn(env.input, 'focus').mockImplementation(() => env.input.setVisibleText('  draft'));
+      const handler = await installEngine(env);
+      dispatchAdapter(handler, { inputStrategy });
+      send(handler, 'draft');
+      await vi.advanceTimersByTimeAsync(PRE_SEND_DELAY_MS);
+      expect(env.input.textContent).toBe('  draft');
+      expect(env.sendButton!.clickCount).toBe(0);
+      expect(errorDone(env)?.payload).toContain('composer changed');
+    },
+  );
+
+  it.each(['claude', 'gemini', 'chatgpt', 'grok', 'meta'] as const)(
+    'does not submit a %s draft edited during the activation delay', async (provider) => {
+      vi.useFakeTimers();
+      const env = createEnv({ inputKind: 'textarea' });
+      const handler = await installEngine(env);
+      dispatchAdapter(handler, { provider });
+      send(handler, 'a b', provider);
+      await flushMicrotasks();
+      env.input.setVisibleText('ab');
+      await vi.advanceTimersByTimeAsync(6_000);
+      expect([env.sendButton!.clickCount, keyEventCount(env.input)]).toEqual([0, 0]);
+      expect(errorDone(env)?.payload).toContain('composer changed');
+    },
+  );
+
   it('stops a ChatGPT turn through the current composer stop button', async () => {
     vi.useFakeTimers();
     const env = createEnv({ inputKind: 'textarea' });
@@ -6054,6 +6342,8 @@ class FakeElement {
   readonly dispatchThrowTypes = new Set<string>();
   readonly children: FakeElement[] = [];
   private parent: FakeElement | null = null;
+  get parentElement() { return this.parent; }
+  get nodeName() { return this.tagName.toUpperCase(); }
   private readonly attrs = new Map<string, string>();
   private readonly documentOrder: number;
   private readonly tagLower: string;

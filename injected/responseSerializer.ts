@@ -40,7 +40,13 @@ export function serializeResponseText(root: Element, omitSelector?: string, omit
   // A replacer function, not a replacement string: $&, $', $` and $$ inside a code block are
   // expanded by String.replace substitution rules and would rewrite the block with other content.
   return context.protectedBlocks.reduce(
-    (text, block, index) => text.replace(protectedToken(index), () => block),
+    (text, block, index) => text.replace(protectedToken(index), (_, offset: number) => {
+      // The placeholder occupies one line. Carry the quote and list indentation
+      // through the body and closing fence without repeating list markers.
+      const prefix = text.slice(text.lastIndexOf('\n', offset) + 1, offset);
+      const continuation = prefix.replace(/[^ >]/g, ' ');
+      return continuation ? block.split('\n').join('\n' + continuation) : block;
+    }),
     serialized,
   );
 }
@@ -84,7 +90,7 @@ function serializeNode(node: Node, context: SerializationContext): string {
   if (tag === 'TABLE') return block(tableToMarkdown(element, context));
   if (tag === 'CODE') return inlineCode(literalText(element, context));
   if (tag === 'A') return serializeLink(element, context);
-  if (tag === 'UL' || tag === 'OL') return block(serializeList(element, tag === 'OL', context, 0));
+  if (tag === 'UL' || tag === 'OL') return block(serializeList(element, tag === 'OL', context));
   if (tag === 'BLOCKQUOTE') return block(serializeBlockquote(element, context));
   if (/^H[1-6]$/.test(tag)) {
     const content = serializeChildren(element, context).trim();
@@ -154,39 +160,46 @@ function serializeBlockquote(element: Element, context: SerializationContext): s
     .join('\n');
 }
 
-function serializeList(element: Element, ordered: boolean, context: SerializationContext, depth: number): string {
-  const items = directChildElements(element, context).filter((child) => tagName(child) === 'LI');
+function serializeList(element: Element, ordered: boolean, context: SerializationContext, indent = ''): string {
+  const items = directChildElements(element, context).filter(
+    (child) => tagName(child) === 'LI' && attribute(child, 'aria-hidden') !== 'true',
+  );
+  const start = Number.parseInt(attribute(element, 'start') ?? '1', 10);
+  const first = Number.isSafeInteger(start) ? start : 1;
   return items
-    .map((item, index) => serializeListItem(item, ordered ? `${index + 1}.` : '-', context, depth))
-    .filter(Boolean)
+    .map((item, index) => serializeListItem(item, ordered ? String(first + index) + '.' : '-', context, indent))
     .join('\n');
 }
 
-function serializeListItem(item: Element, marker: string, context: SerializationContext, depth: number): string {
+function serializeListItem(item: Element, marker: string, context: SerializationContext, indent: string): string {
+  const continuation = indent + ' '.repeat(marker.length + 1);
+  const lines: string[] = [];
   let content = '';
-  const nested: string[] = [];
+  const flush = () => {
+    const [first, ...rest] = normalizeDocument(content).split('\n');
+    content = '';
+    if (!lines.length) lines.push(indent + marker + (first ? ' ' + first : ''));
+    else if (first) lines.push('', continuation + first);
+    for (const line of rest) lines.push(continuation + line);
+  };
   for (const child of Array.from(item.childNodes ?? [])) {
     if (child.nodeType === ELEMENT_NODE) {
-      const childElement = child as Element;
-      if (omitted(childElement, context)) continue;
-      const childTag = tagName(childElement);
-      if (childTag === 'UL' || childTag === 'OL') {
-        const nestedList = serializeList(childElement, childTag === 'OL', context, depth + 1);
-        if (nestedList) nested.push(nestedList);
+      const list = child as Element;
+      const tag = tagName(list);
+      if (tag === 'UL' || tag === 'OL') {
+        if (omitted(list, context) || attribute(list, 'aria-hidden') === 'true') continue;
+        const nested = serializeList(list, tag === 'OL', context, continuation);
+        if (nested) {
+          flush();
+          lines.push(nested);
+        }
         continue;
       }
     }
     content += serializeNode(child, context);
   }
-
-  const indent = '  '.repeat(depth);
-  const continuationIndent = `${indent}${' '.repeat(marker.length + 1)}`;
-  const lines = normalizeDocument(content).split('\n').filter((line, index, all) => line || (index > 0 && index < all.length - 1));
-  const first = lines.shift() ?? '';
-  const output = [`${indent}${marker}${first ? ` ${first}` : ''}`];
-  output.push(...lines.map((line) => `${continuationIndent}${line}`));
-  output.push(...nested);
-  return output.join('\n');
+  flush();
+  return lines.join('\n');
 }
 
 function tableToMarkdown(table: Element, context: SerializationContext): string {
@@ -209,6 +222,7 @@ function tableRows(table: Element, context: SerializationContext): Element[] {
   const visit = (container: Element) => {
     for (const child of directChildElements(container, context)) {
       const tag = tagName(child);
+      if (attribute(child, 'aria-hidden') === 'true') continue;
       if (tag === 'TR') rows.push(child);
       else if (TABLE_SECTION_TAGS.has(tag)) visit(child);
     }

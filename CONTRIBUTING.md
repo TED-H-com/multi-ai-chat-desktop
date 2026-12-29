@@ -17,22 +17,23 @@ Before opening a pull request, read [`SECURITY.md`](./SECURITY.md) and the curre
 Follow these steps for selector or timing updates.
 
 1. In the provider pane header, click **⋯** (accessible name “More provider actions”) and choose **Report**. In versions before v1.9.10, the provider page can cover this menu in **Real page** view; switch the pane to **Text** first. Report needs a loaded page that is not reported as blocked, for example by a security check; otherwise the app says it couldn't prepare the report, and you can fill out the **Adapter broken** form by hand. Review the **Report preview**. If **Actionable selector failure** lists a field, click **Open GitHub issue** to open a new issue prefilled with the report. If the button is disabled, or the preview still says “Couldn't open the GitHub issue” after a retry (for example because the report is too long for a link), fill out the **Adapter broken** form by hand. You can also open a pull request with the reviewed report and proposed selectors.
-2. Agree on the change with the maintainer. **Check the built-in selectors before increasing `adapterVersion`.** [The engine](./injected/engine.ts) supplies the following selectors only for specific adapter versions. Increasing any of these four bundled versions by 1 disables the corresponding additions, even for a timing-only change.
+2. Agree on the change with the maintainer. **Check the built-in selectors before increasing `adapterVersion`.** [The engine](./injected/engine.ts) supplies the following selectors only for specific adapter versions. Increasing any of these five bundled versions by 1 disables the corresponding additions, even for a timing-only change.
 
    | Provider | Adapter versions | Bundled | What the engine adds |
    |---|---|---|---|
    | Grok | v7–v8 | v8 | Textarea selectors for input and login. The engine checks `chat-stop-button` first when stopping and also uses it to detect login and thinking. |
-   | ChatGPT | v7–v9 | v9 | Extra send selectors. Version 9 also adds response and stop selectors. |
+   | ChatGPT | v7–v9 | v9 | Extra send selectors. Version 9 also checks response and stop selectors, localized primary actions, queue and steer controls, and animation on the latest reply. |
    | Meta AI | v3 | v3 | Input and login selectors for the `composer-input` field once the page loads it. |
-   | Claude | v5–v6 | v6 | Selectors for transcript and reply bodies that the JSON does not already list. The engine prefers the whole transcript over nested reply fragments. |
+   | Claude | v5–v6 | v6 | Selectors for transcript and reply bodies that the JSON does not already list. The engine prefers the whole transcript over nested reply fragments. Version 6 also checks the identity of Send and recognizes localized Stop controls. |
+   | Gemini | v2 | v2 | Localized Stop controls and the Stop variant of the Send button. During cooldown, Stop still signals activity but cannot be clicked. |
 
-   See `effectiveAdapter` and `visibleStopButton` for the exact selectors. Copy any you still need into the adapter JSON. Retest activity detection on Grok and ChatGPT. For Claude, test replies that mix prose and code. Copying selectors alone cannot preserve the engine's preference for the whole transcript.
+   See `effectiveAdapter`, `querySendButton`, `liveStopButton` and `chatGptStreaming` for the exact selectors and filters. Copy any you still need into the adapter JSON. Retest activity detection on Grok, ChatGPT, Claude and Gemini. For Claude, test replies that mix prose and code. Copying selectors alone cannot preserve the engine's preference for the whole transcript.
 
 3. Increase `adapterVersion` by 1. Update `adapters/<provider>.json`, the expected values in `scripts/check-adapters.mjs` and the table in `docs/SPEC.md` §5.1 (or §5.2 for `meta`) together. Keep `schemaVersion` unchanged unless parser compatibility changes. Preserve the following behavior.
 
    - Grok uses the last visible input in document order. Meta AI uses the first usable input. Other providers use the first match in selector order.
    - Send searches the nearest form, fieldset or composer container before the document. The engine checks whether the chosen button is disabled separately.
-   - Stop uses the first visible match.
+   - Stop uses the first visible, enabled match that belongs to the active editor. Check for controls inside other forms, dialogs and recording bars.
    - Login, logged-out and thinking detectors require a visible match that passes any text filters. Challenges take precedence. Meta AI checks for a usable composer. Other providers check logged-out detectors before login detectors.
    - The engine joins `responseSelectors` into one query and reads response groups from newest to oldest. It skips user messages and likely prompt echoes. Broad selectors can still capture unrelated content.
    - Only ChatGPT uses the current user message as an anchor. When the engine finds it, it reads only groups after that message. Without an anchor, the engine uses the page state before sending to filter out old replies while a reply is pending. ChatGPT must also show signs of generation before the engine can read without an anchor.

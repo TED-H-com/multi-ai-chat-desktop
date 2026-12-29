@@ -1,0 +1,45 @@
+// Exact ChatGPT composer labels from TED-H-com/multi-ai-chat @ 92bf7c2 (MIT).
+// Copyright (c) 2026 Theodore Huang. See NOTICE.md and LICENSE.
+// Never match translated text outside the primary composer action.
+export const CHATGPT_STOP_LABELS = new Set([
+  'Stop', 'ለማቆም', 'አቁም', 'إيقاف', 'Спиране',
+  'বন্ধ করুন', 'Zaustavi', 'Atura', 'Zastavit', 'Stoppen',
+  'Διακοπή', 'Detener', 'Peata', 'توقف', 'Pysäytä',
+  'Arrêter', 'બંધ કરો', 'रोकें', 'Leállítás', 'Դադարեցնել',
+  'Hentikan', 'Stöðva', 'Interrompi', '停止', 'გაჩერება',
+  'Тоқтату', 'ನಿಲ್ಲಿಸಿ', '중지', 'Sustabdyti', 'Apturēt',
+  'Запри', 'നിർത്തുക', 'Зогсоох', 'थांबवा', 'Berhenti',
+  'ရပ်ရန်', 'Stopp', 'ਰੋਕੋ', 'Zatrzymaj', 'Parar',
+  'Oprește', 'Остановить', 'Zastaviť', 'Ustavi', 'Jooji',
+  'Ndalo', 'Заустави', 'Stoppa', 'Sitisha', 'Simamisha',
+  'நிறுத்தும்', 'நிறுத்து', 'నిలిపివేయి', 'หยุด', 'Itigil',
+  'Durdur', 'Зупинити', 'روکیں', 'Ngừng',
+]);
+
+export const CHATGPT_FOLLOW_UP_LABELS = new Set([
+  'Queue', 'Steer', 'ወረፋ አስይዝ', 'አቅጣጫ ስጥ', 'إضافة إلى قائمة الانتظار',
+  'توجيه', 'На опашка', 'Насочване', 'অপেক্ষায় রাখুন', 'পুনরায় চালু করুন',
+  'Stavi u red', 'Usmjeri', 'Posa a la cua', 'Redirigeix', 'Do fronty',
+  'Usměrnit', 'Sæt i kø', 'Styr', 'In Warteschlange einreihen', 'Steuern',
+  'Σε ουρά', 'Ανακατεύθυνση', 'Poner en cola', 'Redirigir', 'Järjekorda',
+  'Suuna', 'در صف قرار دادن', 'تغییر مسیر پاسخ', 'Aseta jonoon', 'Aloita keskustelu uudelleen',
+  'Mettre en file d’attente', 'Orienter', 'Réorienter', 'કતારમાં મૂકો', 'દિશા આપો',
+  'क्यू में रखें', 'दिशा बदलें', 'Stavi u red čekanja', 'Sorba állítás', 'Átirányít',
+  'Հերթագրել', 'Ուղղորդել', 'Antrekan', 'Arahkan', 'Setja í biðröð',
+  'Stýra', 'Metti in coda', 'Reindirizza', 'キューに追加', '今すぐ反映',
+  'რიგში ჩაყენება', 'კორექტირება', 'Кезекке қою', 'Бағыттау', 'ಸರದಿಗೆ ಸೇರಿಸಿ',
+  'ಮರುನಿರ್ದೇಶಿಸಿ', '대기열에 추가', '현재 작업 조정', 'Įtraukti į eilę', 'Nukreipti',
+  'Pievienot rindai', 'Virzīt', 'Стави во редица', 'Насочи', 'ക്യൂവിൽ ചേർക്കുക',
+  'ദിശ മാറ്റുക', 'Дараалалд оруулах', 'Шууд чиглүүлэх', 'रांगेत ठेवा', 'मार्गदर्शन करा',
+  'Baris gilir', 'Halakan', 'တန်းစီထားရန်', 'လမ်းညွှန်', 'Sett i kø',
+  'ਕਤਾਰ', 'ਤੱਤਕਾਲ', 'Kolejkuj', 'Wykonaj', 'Enfileirar',
+  'Redirecionar', 'Colocar na fila', 'Orientar', 'Coadă', 'Redirecționează',
+  'Поставить в очередь', 'Скорректировать', 'Pridať do poradia', 'Usmerniť', 'Dodaj v čakalno vrsto',
+  'Usmeri', 'Saf sugitaan', 'Jihee', 'Shto në radhë', 'Ridrejto',
+  'Стави у ред', 'Усмери', 'Köa', 'Weka kwenye foleni', 'Elekeza upya',
+  'வரிசையில் சேர்', 'வழிநடத்துக', 'క్యూ', 'మార్గనిర్దేశం చేయండి', 'เข้าคิว',
+  'เปลี่ยนคำสั่ง', 'I-queue', 'I-steer', 'Sıraya al', 'Yönlendir',
+  'Поставити в чергу', 'Скерувати', 'قطار میں لگائیں', 'فوراً شروع کریں', 'Chờ lượt',
+  'Chuyển hướng', '排队', '引导', '加入佇列', '引導',
+  'Стани у ред',
+]);
