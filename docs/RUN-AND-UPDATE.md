@@ -49,7 +49,7 @@ node scripts/agent/stop.mjs --json
 - Windows 安裝版請執行 `*_x64-setup.exe`。若缺少 WebView2 Runtime，安裝程式可下載安裝。
 - Windows 免安裝版需要先安裝 WebView2 Evergreen Runtime。完整解壓縮 ZIP 後執行 `.exe`，並保留同一資料夾中的 `PORTABLE` 檔案。
 - macOS 請開啟 `.dmg`，將應用程式拖到「應用程式」資料夾。
-- Linux 請在下載目錄執行 `chmod +x Multi-AI.Chat.Desktop_1.9.11_amd64.AppImage`，再執行 `./Multi-AI.Chat.Desktop_1.9.11_amd64.AppImage`。建議使用 Ubuntu 24.04、Debian 13 或更新版本，需要 glibc 2.38 以上及系統的 Wayland 用戶端函式庫。Ubuntu 26.04 可移除舊啟動指令前的 `LD_PRELOAD`。
+- Linux 請在下載目錄執行 `chmod +x Multi-AI.Chat.Desktop_1.9.12_amd64.AppImage`，再執行 `./Multi-AI.Chat.Desktop_1.9.12_amd64.AppImage`。建議使用 Ubuntu 24.04、Debian 13 或更新版本，需要 glibc 2.38 以上及系統的 Wayland 用戶端函式庫。Ubuntu 26.04 可移除舊啟動指令前的 `LD_PRELOAD`。
 
 ## 更新方法
 
