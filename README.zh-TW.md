@@ -4,21 +4,21 @@
 
 只要提問一次，四家各自以你本人帳號登入的 AI 服務就會分工回答、互相審查、提出質疑，並琢磨彼此的成果。**預設陣容為 ChatGPT、Claude、Gemini 與 Grok；Meta AI 則是實驗性的第五個選項，可從「設定」替換啟用。** Multi-AI Chat Desktop 是以 Tauri 2 打造的工作流程應用程式，而不只是將四個聊天視窗並排擺放。
 
-[**前往官方網站 →**](https://ted-h-com.github.io/multi-ai-chat-desktop/?lang=zh-TW) · [下載 v1.9.11](https://github.com/TED-H-com/multi-ai-chat-desktop/releases/tag/v1.9.11) · [所有版本](https://github.com/TED-H-com/multi-ai-chat-desktop/releases) · MIT · 免 API 金鑰 · 無分析追蹤
+[**前往官方網站 →**](https://ted-h-com.github.io/multi-ai-chat-desktop/?lang=zh-TW) · [下載 v1.9.12](https://github.com/TED-H-com/multi-ai-chat-desktop/releases/tag/v1.9.12) · [所有版本](https://github.com/TED-H-com/multi-ai-chat-desktop/releases) · MIT · 免 API 金鑰 · 無分析追蹤
 
 > 本應用程式會自動操作你平時使用的供應商網頁。當供應商更改網頁時，自動化功能可能會暫時失效，直到 adapter 更新或新版本應用程式發布為止；此外，自動化操作可能受各家供應商的使用條款規範。請僅使用你有權使用的帳號與內容。本應用程式絕不會繞過登入、訂閱、年齡、速率限制或安全驗證。
 
-> **專案狀態：** 功能範圍已凍結，包含六組預設方案、五種工作流程模式、快照與重播工具，以及選用的「AI-Sister 紀念版」主題。v1.9.11 在 Ubuntu 26.04 上可直接啟動。這次更新也讓輸入框更寬，並在儲存空間不足時保護已儲存的對話。
+> **專案狀態：** 功能範圍已凍結，包含六組預設方案、五種工作流程模式、快照與重播工具，以及選用的「AI-Sister 紀念版」主題。v1.9.12 會在自動送出前保護草稿。這次更新也改善了多語系按鈕辨識，並保留回覆中的清單與程式碼格式。
 
 ## 安裝
 
-請從 [**v1.9.11 發布頁面**](https://github.com/TED-H-com/multi-ai-chat-desktop/releases/tag/v1.9.11)下載目前版本。
+請從 [**v1.9.12 發布頁面**](https://github.com/TED-H-com/multi-ai-chat-desktop/releases/tag/v1.9.12)下載目前版本。
 
 | 平台 | 檔案 | 說明 |
 |---|---|---|
-| **Windows 10/11 x64** | `Multi-AI.Chat.Desktop_1.9.11_x64-setup.exe`（安裝版）或 `Multi-AI-Chat-Desktop-1.9.11-windows-portable.zip` | 檔案未經程式碼簽章，因此 SmartScreen 可能會顯示警告。若系統缺少 WebView2，安裝程式會自動下載。免安裝 ZIP 版需要系統已安裝 WebView2；請完整解壓縮，並將 `PORTABLE` 檔案保留在主程式旁邊。 |
-| **macOS Apple Silicon** | `Multi-AI.Chat.Desktop_1.9.11_aarch64.dmg` | 已做臨時簽章，未經 Apple 公證。沒有 Intel 版本。請參閱 [macOS](#macos)。 |
-| **Linux x86_64** | `Multi-AI.Chat.Desktop_1.9.11_amd64.AppImage` | 需要 Ubuntu 24.04、Debian 13 或更新版本（glibc 2.38 以上）；Debian 12 與 Ubuntu 22.04 版本過舊。請參閱 [Linux](#linux)。 |
+| **Windows 10/11 x64** | `Multi-AI.Chat.Desktop_1.9.12_x64-setup.exe`（安裝版）或 `Multi-AI-Chat-Desktop-1.9.12-windows-portable.zip` | 檔案未經程式碼簽章，因此 SmartScreen 可能會顯示警告。若系統缺少 WebView2，安裝程式會自動下載。免安裝 ZIP 版需要系統已安裝 WebView2；請完整解壓縮，並將 `PORTABLE` 檔案保留在主程式旁邊。 |
+| **macOS Apple Silicon** | `Multi-AI.Chat.Desktop_1.9.12_aarch64.dmg` | 已做臨時簽章，未經 Apple 公證。沒有 Intel 版本。請參閱 [macOS](#macos)。 |
+| **Linux x86_64** | `Multi-AI.Chat.Desktop_1.9.12_amd64.AppImage` | 需要 Ubuntu 24.04、Debian 13 或更新版本（glibc 2.38 以上）；Debian 12 與 Ubuntu 22.04 版本過舊。請參閱 [Linux](#linux)。 |
 
 請先將各個供應商窗格開啟一次，並直接在該供應商自己的頁面上登入。Multi-AI Chat Desktop 絕不會詢問你的密碼。若要使用實驗性的 Meta AI，請在 Meta 窗格內以 Meta 提供的任一方式完成登入；在其他瀏覽器中的登入狀態不會帶入本應用程式。
 
@@ -35,8 +35,8 @@
 1. 將檔案設為可執行並啟動：
 
    ```sh
-   chmod +x Multi-AI.Chat.Desktop_1.9.11_amd64.AppImage
-   ./Multi-AI.Chat.Desktop_1.9.11_amd64.AppImage
+   chmod +x Multi-AI.Chat.Desktop_1.9.12_amd64.AppImage
+   ./Multi-AI.Chat.Desktop_1.9.12_amd64.AppImage
    ```
 
 2. 若之前在 Ubuntu 26.04 上使用舊啟動指令，請移除前面的 `LD_PRELOAD`。系統需提供 `libwayland-client.so.0`。
@@ -49,19 +49,20 @@
 - **Adapter 採自動更新。** Adapter 是小型 JSON 檔案，用來告訴應用程式如何操作各家供應商的頁面。應用程式會在啟動時以及每六小時檢查是否有較新版本；請參閱[隱私與安全](#隱私與安全)。
 - 在舊版上直接安裝新版，應會保留你的設定、登入狀態與已儲存的對話，因為這些資料都儲存在你的使用者設定檔資料夾中，而非主程式旁邊。v1.9.11 在 Xvfb 下確認過：以 v1.9.10 寫入的資料資料夾啟動 Linux AppImage 時，設定與四家供應商的設定檔都有保留（沒有登入任何帳號）。若供應商要求重新登入，請在該供應商的窗格內登入。
 
-## v1.9.11 更新重點
+## v1.9.12 更新重點
 
-- **Linux 啟動** — AppImage 改用系統的 Wayland 用戶端函式庫。Ubuntu 26.04 可移除舊啟動指令前的 LD_PRELOAD。供應商頁面改由 Tauri 直接定位。
-- **960×640 下有更多空間** — 窗格較窄時，輸入框在按鈕上方獨占一列。放大視窗會恢復原本的欄寬。開啟 ⋯ 選單時不再露出開發用文字。
-- **準備期間也能停止** — 供應商正在開啟新對話時，按停止即可繼續編輯。遲到的結果不會清空下一份草稿，遭主機拒絕的送出要求也不會單憑嘗試就標為已送出。
-- **保留最近 30 筆對話** — 已有 30 筆對話時，新建空白對話會保留全部紀錄，直到加入第一則訊息。空間不足時，單純切換預設不再刪除對話。修復設定前必須成功備份。
+- **保留變更後的草稿** — 如果網頁在輸入框取得焦點時還原草稿，或你在送出前改了內容，應用程式會停止這次送出，把變更後的文字留在輸入框。
+- **ChatGPT 控制項** — 應用程式能區分送出、停止、語音、加入佇列與調整回覆方向等操作，並檢查最新一則回覆是否仍在生成。
+- **Claude 與 Gemini** — 應用程式會略過其他輸入框的按鈕，辨識更多語言的「停止」，並檢查 Gemini 的「送出」是否已切換成「停止」。
+- **回覆格式** — 擷取回覆時會保留清單起始編號、巢狀項目的順序，以及引言和清單內的程式碼縮排。
 
-請安裝 v1.9.11 以取得上述修正；adapter 更新無法提供這些修正。內建 adapter 與 v1.9.10 相同。v1.9.11 在任何平台上皆未以已登入的供應商工作階段測試，也未在 Windows 或 Apple Silicon 上進行人工測試。
+請安裝 v1.9.12 以取得這些修正。五份內建 adapter 維持不變。已用模擬網頁測試，登入後操作與 Windows、Apple Silicon 人工驗證仍待確認。
 
-[v1.9.11 發布說明](https://github.com/TED-H-com/multi-ai-chat-desktop/releases/tag/v1.9.11)
+[v1.9.12 發布說明](https://github.com/TED-H-com/multi-ai-chat-desktop/releases/tag/v1.9.12)
 
 ## 先前版本
 
+- **v1.9.11** 修正 Ubuntu 26.04 的啟動問題，改善小視窗操作並保護已儲存的對話。
 - **v1.9.10** 修正 Linux 頁面重疊問題，並讓「真實頁面」檢視中的 ⋯ 選單可正常使用。
 - **v1.9.9** 更新了針對目前 ChatGPT 與 Claude 頁面的回覆擷取功能（已在模擬頁面上測試，尚未於已登入帳號實測），在按下「停止」或逾時後保留部分回覆，在儲存空間已滿時保護已儲存的歷史紀錄，強化了 adapter 更新限制，並加快了長篇對話中檢查新回覆的速度。[發布說明](https://github.com/TED-H-com/multi-ai-chat-desktop/releases/tag/v1.9.9)
 - **v1.9.8** 在找不到對應的使用者訊息時仍會保留有效的 ChatGPT 回覆、新增 Claude adapter v5，並防止舊回合延遲送達的確認訊號影響下一輪對話。[發布說明](https://github.com/TED-H-com/multi-ai-chat-desktop/releases/tag/v1.9.8)
@@ -136,8 +137,8 @@
 
 - 供應商網站可能隨時改版而不另行通知。頁面或登入流程一旦變動，自動輸入、送出或回覆偵測就可能失效，直到 adapter 更新或新版本應用程式發布為止。
 - 供應商帳號、訂閱方案、用量上限、地區供應情形、使用條款與安全驗證依然適用；應用程式既不會代為處理，也不會繞過這些機制。Claude 需要登入帳號才能使用。若 Google 在 Gemini 窗格顯示 `/sorry` 頁面，應用程式會提供在瀏覽器中開啟 Gemini 的選項，但這不會讓應用程式內完成登入。Grok 的安全驗證請在該窗格內自行完成。
-- **Linux x86_64** — Linux 版已在 Ubuntu 24.04、Debian 13、Ubuntu 25.10 和 Ubuntu 26.04 的 Xvfb 下確認啟動，仍歡迎實際桌面回報。
-- **Windows x64：** 較早版本曾在實體 Windows 裝置上啟動驗證；v1.9.11 未經人工測試。檔案未簽章，可能會觸發 SmartScreen。
+- **Linux x86_64** — 已在 Ubuntu 26.04.1 的 Xvfb 下檢查 v1.9.12 AppImage，實際桌面上的供應商網頁窗格仍待驗證。
+- **Windows x64** — 社群成員已在 Windows 10 22H2 啟動 v1.9.11 免安裝版。v1.9.12 的兩種下載檔仍待人工驗證，檔案未簽章，SmartScreen 可能顯示警告。
 - **macOS Apple Silicon：** v1.0.1 的回報成功登入了 ChatGPT、Claude 與 Gemini，而 Grok 則停留在 Cloudflare 驗證畫面。v1.9.8 的回報（[#152](https://github.com/TED-H-com/multi-ai-chat-desktop/issues/152)）發現 ChatGPT 登入會跳離應用程式並卡住；自 v1.9.9 起該步驟會留在窗格內，但未經人工測試。沒有 Intel 版本。
 - **尚未於已登入帳號上確認的項目：** ChatGPT（[#132](https://github.com/TED-H-com/multi-ai-chat-desktop/issues/132)）與 Claude（[#154](https://github.com/TED-H-com/multi-ai-chat-desktop/issues/154)）的回覆擷取；macOS 上的 ChatGPT 登入（[#152](https://github.com/TED-H-com/multi-ai-chat-desktop/issues/152)）；Meta AI 上的「停止」、新對話重設與保持登入狀態；以及 Grok Heavy。
 - 每個步驟的每次嘗試在供應商無活動時最多等待 10 分鐘，總計最多等待 60 分鐘。若供應商頁面凍結但未重新載入，可能會讓該步驟一直等待直到觸及上述時限。

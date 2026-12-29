@@ -1,5 +1,44 @@
 # Compatibility and Smoke-Test Matrix / 相容性與人工測試矩陣
 
+## 2026-12-29 v1.9.12 release
+
+[PR #169](https://github.com/TED-H-com/multi-ai-chat-desktop/pull/169) · [Tagged commit](https://github.com/TED-H-com/multi-ai-chat-desktop/commit/ed9de9f4d75b564a71a34440889fa6595a3e89d5) · [CI](https://github.com/TED-H-com/multi-ai-chat-desktop/actions/runs/52474018693) · [Release build](https://github.com/TED-H-com/multi-ai-chat-desktop/actions/runs/52517474596) · [Downloads and checksums](https://github.com/TED-H-com/multi-ai-chat-desktop/releases/tag/v1.9.12) · [Release notes](./RELEASE_NOTES_v1.9.12.md)
+
+### Verification / 驗證範圍
+
+All three builds passed 1,163 frontend tests, 22 agent tests and 151 Rust library tests each. The 27 new regression tests cover provider controls, drafts and captured replies. The release workflow verified the ad-hoc signature inside the macOS DMG. We checked the four application downloads against SHA256SUMS.txt and all five assets against GitHub’s digests.
+
+The AppImage opened on Ubuntu 26.04.1 under Xvfb without a preload and retained the language setting from v1.9.11. At 960×640, the signed-out Grok page stayed in its pane, but some of the page’s own text overlapped. Enlarge the window or expand the pane for more room. Signed-in provider sessions and manual Windows and Apple Silicon tests remain unverified for v1.9.12.
+
+各平台均通過 1,163 項前端、22 項 Agent 及 151 項 Rust 測試。已核對全部五個附件的 SHA-256。Ubuntu 26.04.1 的 Xvfb 測試可直接開啟 AppImage，並保留 v1.9.11 的語言設定。960×640 下，Grok 未登入頁面留在窗格內，但頁面本身部分文字重疊，建議放大視窗或展開窗格。此版尚未實測登入後操作，也未在 Windows 或 Apple Silicon 人工啟動。
+
+#### Linux startup / Linux 啟動時間
+
+| Median time to first visible window / 視窗出現時間中位數 | v1.9.11 | v1.9.12 |
+| --- | ---: | ---: |
+| Ubuntu 26.04.1, Xvfb 1440×980 | 1,011 ms | 958 ms |
+
+Each AppImage had one warm-up and five measured launches with fresh profiles, alternating the order. The ranges overlap. These measurements end when the window appears, before the web pages finish loading.
+
+同一台主機上，兩版各暖機一次，交替順序各測五次，每次使用全新的設定檔。兩組時間範圍重疊。計時到視窗出現為止，不含網頁載入與 AI 回應。
+
+Individual times in milliseconds were 954, 1039, 1011, 1238, 790 for v1.9.11 and 993, 736, 934, 958, 1001 for v1.9.12. We sampled X11 window visibility at approximately 20 ms intervals.
+
+### Scope and remaining checks
+
+- All five public GitHub downloads matched the verified draft. In the v1.9.11 Linux AppImage, **Settings → Check for updates** offered v1.9.12 and its download page.
+- Local verification passed type checking, lint, adapter schema and seed checks, the frontend build, Rust formatting and Clippy with warnings denied. The source launcher dry run made zero writes. The default capability remains restricted to the main webview.
+- Chromium fixtures for all five providers covered 10 multiline sends across two whitespace styles and nine control or draft checks. The five adapter files are unchanged. The fixes require the v1.9.12 executable.
+- Both Windows downloads contain version 1.9.12.0. The portable ZIP passed the CRC test and includes PORTABLE. The two executable payloads differ only in Tauri’s bundle marker. Both macOS bundle versions read 1.9.12. The AppImage omits the Wayland client library. Each application contains the expected injected scripts, adapter files and frontend asset names.
+- With a separate signed-out test profile on Ubuntu 26.04.1, we switched v1.9.11 to German, opened v1.9.12 using that profile and confirmed the German UI. We opened the four default provider panes. The Grok page stayed in its pane at 1280×800, 960×640 and 1380×930. The ⋯ menu opened, Escape restored the page and the expanded pane provided more space.
+- This release follows the earlier limited verification scope. Physical desktop checks, Windows installer and portable launches, Apple Silicon first launch, Grok verification and signed-in account checks including the Meta AI standby swap remain open. See [#132](https://github.com/TED-H-com/multi-ai-chat-desktop/issues/132), [#152](https://github.com/TED-H-com/multi-ai-chat-desktop/issues/152), [#154](https://github.com/TED-H-com/multi-ai-chat-desktop/issues/154) and [#156](https://github.com/TED-H-com/multi-ai-chat-desktop/issues/156).
+
+### 2026-12-29 community follow-up for v1.9.11 only
+
+A [Windows 10 Enterprise 22H2 x64 report](https://github.com/TED-H-com/multi-ai-chat-desktop/issues/156#issuecomment-8184874269) covers build 19045 and WebView2 159.0.4402.78. The contributor checked the v1.9.11 portable ZIP against the checksum list, launched it from the command line, saw the Chinese interface, six presets and four provider cards, and closed it normally after about 27 seconds. The report did not cover provider pages, sign-in, the installer, Windows 11 or SmartScreen on double-click.
+
+[社群實測](https://github.com/TED-H-com/multi-ai-chat-desktop/issues/156#issuecomment-8184874269)確認 v1.9.11 免安裝版可在 Windows 10 企業版 22H2 x64 由命令列啟動，中文、六組預設與四張連線卡均有顯示，約 27 秒後正常關閉。未測試登入、供應商網頁、安裝版、Windows 11 或雙擊時的 SmartScreen 提示。這份回報只涵蓋 v1.9.11。
+
 ## 2026-12-24 v1.9.11 release
 
 [PR #166](https://github.com/TED-H-com/multi-ai-chat-desktop/pull/166) · [CI on main](https://github.com/TED-H-com/multi-ai-chat-desktop/actions/runs/51521837870) · [Release build 51522899544](https://github.com/TED-H-com/multi-ai-chat-desktop/actions/runs/51522899544) · [Changes since v1.9.10](https://github.com/TED-H-com/multi-ai-chat-desktop/compare/v1.9.10...v1.9.11)
